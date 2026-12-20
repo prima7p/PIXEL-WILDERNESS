@@ -80,6 +80,10 @@ const RECIPES = [
     ingredients: { wood: 6, stone: 4 }
   },
   {
+    id: 'craft_torch', outputItem: 'torch', outputQty: 3, category: 'building',
+    ingredients: { wood: 3, fiber: 2 }
+  },
+  {
     id: 'craft_storage_chest', outputItem: 'storage_chest', outputQty: 1, category: 'building',
     ingredients: { wood: 10, iron_ore: 2 }
   },

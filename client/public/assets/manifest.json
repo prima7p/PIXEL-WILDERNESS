@@ -1,0 +1,7 @@
+{
+  "note": "Drop Blender / Blockbench (.glb/.gltf) 3D voxel models, custom pixel textures (.png), audio (.ogg/.mp3), or icons into the matching subfolders.",
+  "models": {},
+  "textures": {},
+  "audio": {},
+  "icons": {}
+}

@@ -23,9 +23,10 @@ export class BuildPreview {
     this.activeType = buildingType;
     this.rotation = 0;
     const texKey = this.scene.textures.exists(`bld_${buildingType}`) ? `bld_${buildingType}` : 'bld_wooden_wall';
-    this.ghostSprite.setTexture(texKey);
+    this.ghostSprite.setTexture(texKey, 0);
     this.ghostSprite.setAngle(0);
-    this.ghostSprite.setY(buildingDef?.isTower ? -4 : 0);
+    this.ghostSprite.setScale(buildingDef?.isTower ? 0.84 : 0.92);
+    this.ghostSprite.setY(buildingDef?.isTower ? -9 : 0);
 
     if (buildingDef?.isTower && buildingDef.range) {
       this.rangeCircle.setRadius(buildingDef.range).setVisible(true);

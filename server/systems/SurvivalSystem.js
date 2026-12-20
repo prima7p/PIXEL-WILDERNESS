@@ -109,7 +109,7 @@ class SurvivalSystem {
       const bx = b.gridX * TILE_SIZE + TILE_SIZE / 2;
       const by = b.gridY * TILE_SIZE + TILE_SIZE / 2;
       const dist = Math.hypot(player.x - bx, player.y - by);
-      if (b.type === 'campfire' && dist <= (def.warmthRadius || 150)) {
+      if ((b.type === 'campfire' || b.type === 'torch') && dist <= (def.warmthRadius || 150)) {
         nearCampfire = true;
       }
       if (def.providesShelter && dist <= TILE_SIZE * 1.4) {

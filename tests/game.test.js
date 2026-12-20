@@ -84,6 +84,27 @@ test('Pixel Wilderness Full End-to-End, Frontend Integrity & 4-Player Multiplaye
 
     assert.deepEqual(missingImports, [], 'No broken relative ES module imports');
     assert.deepEqual(missingIds, [], 'No missing DOM element IDs in index.html');
+
+    // Also verify 3D TypeScript client DOM element ID bindings!
+    const html3d = fs.readFileSync(path.resolve(__dirname, '../client/index.html'), 'utf8');
+    const html3dIds = new Set([...html3d.matchAll(/id="([^"]+)"/g)].map((m) => m[1]));
+    const tsFiles = [];
+    const walkTs = (dir) => {
+      for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+        const full = path.join(dir, entry.name);
+        if (entry.isDirectory()) walkTs(full);
+        else if (entry.name.endsWith('.ts')) tsFiles.push(full);
+      }
+    };
+    walkTs(path.resolve(__dirname, '../client/src'));
+    const missing3dIds = [];
+    for (const file of tsFiles) {
+      const src = fs.readFileSync(file, 'utf8');
+      for (const m of src.matchAll(/getElementById\(['"]([^'"]+)['"]\)/g)) {
+        if (!html3dIds.has(m[1])) missing3dIds.push(`${path.basename(file)} -> #${m[1]}`);
+      }
+    }
+    assert.deepEqual(missing3dIds, [], 'No missing DOM element IDs in client/index.html (3D)');
   });
 
   await t.test('2. Deterministic World Generation covers all 5 Biomes and 5 Boss Shrines', () => {
@@ -208,9 +229,12 @@ test('Pixel Wilderness Full End-to-End, Frontend Integrity & 4-Player Multiplaye
     const gx = Math.floor(p1.x / 32) + 1;
     const gy = Math.floor(p1.y / 32);
 
-    // Place Storage Chest + deposit & withdraw
+    // Place Storage Chest + Base Torch (walkable light source)
     const chestRes = await emitAck(sockets[0], 'building:place', { type: 'storage_chest', gridX: gx, gridY: gy });
     assert.equal(chestRes.ok, true);
+    const torchRes = await emitAck(sockets[0], 'building:place', { type: 'torch', gridX: gx, gridY: gy + 1 });
+    assert.equal(torchRes.ok, true, 'Base Torch must be placeable');
+    assert.equal(world.buildingSystem.isBlockedForEntity(gx * 32 + 16, (gy + 1) * 32 + 16, true), false, 'Players can walk past Torches');
     // Reject overlapping build
     assert.equal((await emitAck(sockets[0], 'building:place', { type: 'wooden_wall', gridX: gx, gridY: gy })).ok, false);
     // Reject non-owner demolishing

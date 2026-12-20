@@ -1,6 +1,6 @@
 /**
- * Client-side Building and Defensive Tower sprite with rotation,
- * upgrade level badge, damage HP bar, and farm ready indicator.
+ * 32-Bit Building & Animated Defensive Tower Sprite.
+ * Plays 4-frame animations for all 6 Defensive Towers, Campfire, and Base Torch.
  */
 export class BuildingSprite {
   constructor(scene, data) {
@@ -11,16 +11,26 @@ export class BuildingSprite {
     this.container = scene.add.container(data.x, data.y);
 
     const texKey = scene.textures.exists(`bld_${data.type}`) ? `bld_${data.type}` : 'bld_wooden_wall';
-    this.sprite = scene.add.sprite(0, data.isTower ? -4 : 0, texKey);
+    this.sprite = scene.add.sprite(0, data.isTower ? -9 : 0, texKey, 0);
     this.sprite.setOrigin(0.5, 0.5);
+    if (data.isTower) {
+      this.sprite.setScale(0.84);
+    } else if (data.type !== 'floor' && data.type !== 'roof') {
+      this.sprite.setScale(0.92);
+    }
     this.sprite.setAngle(data.rotation || 0);
     this.sprite.setInteractive({ useHandCursor: true });
     this.sprite.setData('buildingUid', data.uid);
 
+    // Play lively 4-frame 32-bit animations for Campfires, Torches, and all 6 Towers
+    const animKey = `anim_${data.type}`;
+    if (scene.anims.exists(animKey)) {
+      this.sprite.play(animKey);
+    }
+
     this.container.add(this.sprite);
 
-    // Upgrade level badge
-    this.levelBadge = scene.add.text(11, -15, `L${data.level || 1}`, {
+    this.levelBadge = scene.add.text(12, data.isTower ? -22 : -15, `L${data.level || 1}`, {
       fontFamily: '"Courier New", monospace',
       fontSize: '9px',
       fontStyle: 'bold',
@@ -30,12 +40,10 @@ export class BuildingSprite {
     }).setOrigin(0.5);
     this.container.add(this.levelBadge);
 
-    // Health bar (shown when damaged)
     this.hpBg = scene.add.rectangle(0, 17, 28, 4, 0x0f172a, 0.9);
     this.hpFill = scene.add.rectangle(-13, 17, 26, 2, 0x38bdf8, 1).setOrigin(0, 0.5);
     this.container.add([this.hpBg, this.hpFill]);
 
-    // Ready harvest indicator for Farm Plots
     this.readyDot = scene.add.circle(0, -14, 4, 0xef4444, 1).setVisible(false);
     this.container.add(this.readyDot);
 
@@ -57,7 +65,6 @@ export class BuildingSprite {
 
     this.readyDot.setVisible(Boolean(data.type === 'farm_plot' && data.state?.ready));
 
-    // Depth layering: floors below players, roofs above players, walls/towers Y-sorted
     if (data.type === 'floor' || data.type === 'farm_plot') {
       this.container.setDepth(5);
     } else if (data.type === 'roof') {
@@ -69,10 +76,11 @@ export class BuildingSprite {
   }
 
   pulseFire() {
+    const baseScale = this.data.isTower ? 0.84 : 0.92;
     this.scene.tweens.add({
       targets: this.sprite,
-      scaleX: 1.18,
-      scaleY: 0.9,
+      scaleX: baseScale * 1.18,
+      scaleY: baseScale * 0.9,
       duration: 75,
       yoyo: true
     });

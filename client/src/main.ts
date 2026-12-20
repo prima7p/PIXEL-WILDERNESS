@@ -1,0 +1,209 @@
+import './styles/main.css';
+import { DEFAULT_SETTINGS } from './core/constants.ts';
+import type {
+  BuildingState,
+  EquipmentState,
+  GameSettings,
+  InventoryData,
+  QuestProgress,
+  RoomState,
+  WorldInitPayload,
+  WorldSnapshotPayload
+} from './core/types.ts';
+import { isWebGLAvailable } from './core/Renderer.ts';
+import { NetworkClient } from './network/NetworkClient.ts';
+import { AudioEngine } from './systems/AudioEngine.ts';
+import { GameWorld3D } from './scenes/GameWorld3D.ts';
+import { HUD3D } from './ui/HUD3D.ts';
+import { Panels3D } from './ui/Panels3D.ts';
+import { MenuController3D } from './ui/MenuController3D.ts';
+
+/**
+ * Pixel Wilderness 3D — Application Bootstrap (Three.js + TypeScript + Vite).
+ */
+class PixelWilderness3DApp {
+  private readonly settings: GameSettings = { ...DEFAULT_SETTINGS };
+  private readonly network = new NetworkClient();
+  private readonly audio = new AudioEngine();
+  private world: GameWorld3D | null = null;
+  private hud!: HUD3D;
+  private panels!: Panels3D;
+  private menu!: MenuController3D;
+
+  private state: {
+    selfPlayerId: number | null;
+    inventory: InventoryData | null;
+    equipment: EquipmentState;
+    resources: Record<string, number>;
+    quests: QuestProgress[];
+    achievements: Array<{ code: string }>;
+  } = {
+    selfPlayerId: null,
+    inventory: null,
+    equipment: {},
+    resources: {},
+    quests: [],
+    achievements: []
+  };
+
+  async start(): Promise<void> {
+    if (!isWebGLAvailable()) {
+      document.getElementById('screen-main-menu')?.classList.remove('active');
+      document.getElementById('webgl-fallback')?.classList.add('active');
+      return;
+    }
+
+    this.hud = new HUD3D(
+      () => this.world?.textures.itemIcons || {},
+      () => this.world,
+      (slotIdx) => {
+        if (this.state.inventory?.slots?.[slotIdx]) {
+          this.panels.useSlot(slotIdx);
+        }
+        this.hud.updateInventoryHUD(this.state.inventory, this.state.resources, this.network.catalog?.items || {});
+      },
+      () => this.menu.openModal('panel-quests')
+    );
+
+    this.panels = new Panels3D(
+      this.network,
+      this.audio,
+      this.hud,
+      () => this.world,
+      () => this.state,
+      (msg, type) => this.menu.toast(msg, type),
+      () => this.menu.closeAllModals(),
+      (id) => this.menu.openModal(id)
+    );
+
+    this.menu = new MenuController3D(
+      this.network,
+      this.audio,
+      this.hud,
+      this.panels,
+      this.settings,
+      () => this.world,
+      (ids, emptyMsg) => {
+        const slots = this.state.inventory?.slots || [];
+        for (const id of ids) {
+          const idx = slots.findIndex((s) => s && s.itemId === id && s.quantity > 0);
+          if (idx !== -1) { this.panels.useSlot(idx); return; }
+        }
+        this.menu.toast(emptyMsg, 'info');
+      }
+    );
+
+    // Mount live Three.js 3D Voxel Engine immediately (with rotating forest island diorama behind Main Menu!)
+    this.world = new GameWorld3D({
+      container: document.getElementById('canvas-3d')!,
+      dmgOverlay: document.getElementById('dmg-overlay')!,
+      hoverTooltipEl: document.getElementById('hover-tooltip')!,
+      network: this.network,
+      audio: this.audio,
+      isBlocked: () => this.menu.activeScreen !== 'playing' || this.menu.hasOpenModal(),
+      onInspectBuilding: (b) => this.panels.openInspect(b),
+      onBuildChanged: (name) => this.hud.setBuildHint(name),
+      onToast: (msg, type) => this.menu.toast(msg, type)
+    });
+
+    await this.network.loadCatalog();
+    if (await this.network.restoreSession()) {
+      try { await this.network.connectSocket(); } catch {}
+    }
+    this.menu.syncAuthStatus();
+    this._bindNetworkToUI();
+  }
+
+  private _bindNetworkToUI(): void {
+    const net = this.network;
+
+    net.on('room:updated', (room: RoomState) => {
+      if (this.menu.activeScreen === 'screen-lobby') this.menu.renderLobby(room);
+    });
+    net.on('room:started', () => {
+      this.menu.showScreen('playing');
+      this.panels.addChatMessage({
+        system: true,
+        text: 'Welcome to Pixel Wilderness 3D! Gather resources, build walls & 6 towers before nightfall. Type /help for commands.'
+      });
+    });
+    net.on('room:kicked', (ev: { reason?: string }) => {
+      this.audio.stopBgm();
+      this.world?.resetWorld();
+      this.menu.showScreen('screen-main-menu');
+      this.menu.toast(ev.reason || 'Removed from room.', 'error');
+    });
+
+    net.on('world:init', (data: WorldInitPayload) => {
+      this.state.selfPlayerId = data.selfPlayerId;
+      this.hud.overviewMap = data.overviewMap;
+      this.menu.showScreen('playing');
+    });
+
+    net.on('world:snapshot', (snap: WorldSnapshotPayload) => {
+      this.hud.updateSnapshot(
+        snap,
+        this.state.selfPlayerId,
+        net.currentRoom?.code || null,
+        this.settings,
+        net.catalog?.biomes || {}
+      );
+      if (!document.getElementById('panel-map')!.classList.contains('hidden')) this.panels.renderWorldMap();
+      if (!document.getElementById('panel-character')!.classList.contains('hidden')) this.panels.renderCharacterStats();
+    });
+
+    net.on('inventory:update', (ev: { inventory: InventoryData; equipment: EquipmentState; resources: Record<string, number> }) => {
+      this.state.inventory = ev.inventory;
+      this.state.equipment = ev.equipment || {};
+      this.state.resources = ev.resources || {};
+      this.hud.updateInventoryHUD(ev.inventory, this.state.resources, net.catalog?.items || {});
+      if (!document.getElementById('panel-inventory')!.classList.contains('hidden')) this.panels.renderInventory();
+      if (!document.getElementById('panel-crafting')!.classList.contains('hidden')) this.panels.renderCrafting();
+    });
+
+    net.on('building:updated', (b: BuildingState) => {
+      if (!document.getElementById('panel-inspect')!.classList.contains('hidden') && this.panels.inspectingUid === b.uid) {
+        this.panels.renderInspect(b);
+      }
+    });
+
+    net.on('quests:update', (ev: { quests: QuestProgress[]; achievements: Array<{ code: string }> }) => {
+      this.state.quests = ev.quests || [];
+      this.state.achievements = ev.achievements || [];
+      this.hud.updateQuestTracker(this.state.quests);
+      if (!document.getElementById('panel-quests')!.classList.contains('hidden')) this.panels.renderQuests();
+    });
+
+    net.on('quest:completed', (q: { title: string }) => {
+      this.audio.playSfx('levelup');
+      this.menu.toast(`Quest Completed: ${q.title}! Open [Q] to claim!`, 'success');
+    });
+    net.on('achievement:unlocked', (a: { title: string }) => {
+      this.audio.playSfx('levelup');
+      this.menu.toast(`🏆 Achievement Unlocked: ${a.title}!`, 'success');
+    });
+    net.on('world:announcement', (ev: { text: string; type?: string }) => {
+      this.hud.showAnnouncement(ev.text, ev.type);
+      this.panels.addChatMessage({ system: true, text: ev.text });
+    });
+    net.on('player:died', (ev: { playerId: number; cause: string }) => {
+      if (ev.playerId === this.state.selfPlayerId) {
+        this.hud.showAnnouncement(`You were defeated by ${ev.cause}! Respawning...`, 'danger');
+      }
+    });
+    net.on('player:respawned', (ev: { playerId: number }) => {
+      if (ev.playerId === this.state.selfPlayerId) this.menu.toast('Respawned safely at your base!', 'info');
+    });
+    net.on('chat:message', (msg: { sender?: string; text: string; system?: boolean }) => this.panels.addChatMessage(msg));
+    net.on('socket:disconnected', () => {
+      if (this.menu.activeScreen === 'playing') this.menu.toast('Connection lost — reconnecting...', 'warning');
+    });
+    net.on('socket:connected', () => {
+      if (this.menu.activeScreen === 'playing') this.menu.toast('Reconnected to server!', 'success');
+    });
+  }
+}
+
+new PixelWilderness3DApp().start().catch((err) => {
+  console.error('Failed to boot Pixel Wilderness 3D:', err);
+});

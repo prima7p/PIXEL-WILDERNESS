@@ -15,7 +15,7 @@
     <section id="screen-main-menu" class="screen-overlay active">
       <div class="menu-backdrop">
         <div class="title-banner">
-          <div class="pixel-badge">16-BIT MULTIPLAYER SURVIVAL + TOWER DEFENSE</div>
+          <div class="pixel-badge">32-BIT HD PIXEL ART • MULTIPLAYER SURVIVAL + TOWER DEFENSE</div>
           <h1>PIXEL WILDERNESS</h1>
           <p class="subtitle">Explore 5 Biomes • Gather &amp; Craft • Build Your Base • Defend Against Night Waves &amp; Bosses</p>
         </div>
@@ -242,7 +242,11 @@
         <div class="hud-micro-row">
           <span id="hud-temp">🌡 21°C</span>
           <span id="hud-poison" class="poison-pill hidden">☠ POISONED</span>
+          <span id="hud-night-alert" class="night-pill hidden">🌙 NIGHT RAID ACTIVE</span>
           <span id="hud-build-hint" class="build-pill hidden">BUILD MODE (R: Rotate • RMB: Cancel)</span>
+        </div>
+        <div id="hud-quest-tracker" class="quest-tracker-pill" title="Click to open Quests [Q]">
+          📜 Quest: Loading...
         </div>
       </div>
 
@@ -298,7 +302,7 @@
           <button class="px-btn px-btn-xs" id="btn-hud-save">💾 Save</button>
           <button class="px-btn px-btn-xs" id="btn-hud-pause">[Esc] Menu</button>
         </div>
-        <div class="controls-hint">WASD/Arrows: Move • Shift: Run • Click: Attack/Gather/Inspect • E: Quick Gather/Drink Water • 1-8: Hotbar</div>
+        <div class="controls-hint">WASD/Arrows: Move • Shift: Run • Hold Click: Attack/Gather • E: Gather/Drink • F: Eat • H: Heal • 1-8: Hotbar</div>
       </div>
     </div>
 
@@ -433,7 +437,7 @@
       </div>
       <p><strong>Pixel Wilderness</strong> — Complete 2D Open World Survival Tower Defense Multiplayer Game.</p>
       <ul class="credits-list">
-        <li>Engine: Phaser 3 (HTML5 Canvas 16-bit Pixel Art)</li>
+        <li>Engine: Phaser 3 (HTML5 Canvas 32-Bit HD Pixel Art + Dynamic Lighting)</li>
         <li>Multiplayer Server: Node.js + Express + Socket.IO</li>
         <li>Persistence: SQLite (12-Table Schema, PostgreSQL-Ready)</li>
         <li>Audio: Built-in Web Audio 16-bit Chiptune Synthesizer</li>

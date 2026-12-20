@@ -1,25 +1,23 @@
 import { GAME_WIDTH, GAME_HEIGHT } from '../config/clientConfig.js';
+import { LightingSystem } from './LightingSystem.js';
 
 /**
- * Handles Visual Effects: floating damage numbers, tower projectiles,
- * explosions, Tesla lightning arcs, boss AoE rings, healing sparkles,
- * level-up bursts, Day/Night screen tint, and Weather particles.
+ * Handles Visual Effects: Dynamic Night Lighting (delegated to LightingSystem),
+ * floating damage numbers, pixel particle bursts (wood chips, ore sparks, dust,
+ * level-up sparkles), tower projectiles, explosions, Tesla lightning arcs,
+ * boss AoE rings, micro camera shake, and Weather particles.
  */
 export class VFXSystem {
   constructor(scene) {
     this.scene = scene;
     this.showDamageNumbers = true;
 
-    // Screen-space Day/Night lighting & Weather overlay
-    this.nightOverlay = scene.add.rectangle(0, 0, GAME_WIDTH * 2, GAME_HEIGHT * 2, 0x070d24, 0)
-      .setScrollFactor(0)
-      .setOrigin(0)
-      .setDepth(900);
+    this.lighting = new LightingSystem(scene);
 
     this.weatherGraphics = scene.add.graphics().setScrollFactor(0).setDepth(910);
     this.weatherType = 'clear';
     this.particles = [];
-    for (let i = 0; i < 65; i++) {
+    for (let i = 0; i < 72; i++) {
       this.particles.push({
         x: Math.random() * GAME_WIDTH,
         y: Math.random() * GAME_HEIGHT,
@@ -28,34 +26,72 @@ export class VFXSystem {
         size: 2 + Math.random() * 2
       });
     }
+
+    // Active pixel burst particles in world-space (lightweight pool, zero GC pressure)
+    this.burstGraphics = scene.add.graphics().setDepth(480);
+    this.worldParticles = [];
   }
 
   setWeather(weather) {
     this.weatherType = weather || 'clear';
   }
 
+  setBiome(biome) {
+    this.lighting.setBiome(biome);
+  }
+
   updateDayNight(timeOfDay) {
-    // Compute smooth darkness alpha across Dawn -> Day -> Dusk -> Night
-    let alpha = 0;
-    let color = 0x070d24;
-    if (timeOfDay >= 0.72 || timeOfDay < 0.20) {
-      alpha = 0.42;
-      color = 0x060b1f;
-    } else if (timeOfDay >= 0.65 && timeOfDay < 0.72) {
-      // Dusk warm amber into twilight
-      const t = (timeOfDay - 0.65) / 0.07;
-      alpha = t * 0.42;
-      color = t < 0.5 ? 0x451a03 : 0x0f172a;
-    } else if (timeOfDay >= 0.20 && timeOfDay < 0.28) {
-      // Dawn fade out
-      const t = 1 - (timeOfDay - 0.20) / 0.08;
-      alpha = t * 0.42;
-      color = 0x1e1b4b;
+    this.lighting.setTimeOfDay(timeOfDay);
+  }
+
+  shake(intensity = 0.004, duration = 120) {
+    this.scene.cameras.main.shake(duration, intensity, false);
+  }
+
+  spawnPixelBurst(x, y, colorHex = 0xffffff, count = 8, speed = 75) {
+    for (let i = 0; i < count; i++) {
+      if (this.worldParticles.length > 160) this.worldParticles.shift();
+      const angle = Math.random() * Math.PI * 2;
+      const spd = speed * (0.4 + Math.random() * 0.8);
+      this.worldParticles.push({
+        x,
+        y,
+        vx: Math.cos(angle) * spd,
+        vy: Math.sin(angle) * spd - 22,
+        life: 0.32 + Math.random() * 0.25,
+        maxLife: 0.55,
+        size: 2 + Math.floor(Math.random() * 2),
+        color: colorHex
+      });
     }
-    this.nightOverlay.setFillStyle(color, alpha);
+  }
+
+  spawnFootDust(x, y) {
+    this.spawnPixelBurst(x, y + 12, 0xd6d3d1, 2, 26);
   }
 
   update(dtSec) {
+    // 1. Update Dynamic Night & Torch Lighting
+    this.lighting.update(dtSec, this.scene);
+
+    // 2. Update world-space pixel burst particles
+    this.burstGraphics.clear();
+    for (let i = this.worldParticles.length - 1; i >= 0; i--) {
+      const p = this.worldParticles[i];
+      p.life -= dtSec;
+      if (p.life <= 0) {
+        this.worldParticles.splice(i, 1);
+        continue;
+      }
+      p.x += p.vx * dtSec;
+      p.y += p.vy * dtSec;
+      p.vy += 120 * dtSec; // gentle pixel gravity
+      const alpha = Math.max(0, Math.min(1, p.life / p.maxLife));
+      this.burstGraphics.fillStyle(p.color, alpha);
+      this.burstGraphics.fillRect(Math.floor(p.x), Math.floor(p.y), p.size, p.size);
+    }
+
+    // 3. Weather overlay particles
     this.weatherGraphics.clear();
     if (this.weatherType === 'clear') return;
 
@@ -71,7 +107,7 @@ export class VFXSystem {
     }
 
     for (const p of this.particles) {
-      const mult = this.weatherType === 'snow' ? 0.35 : this.weatherType === 'sandstorm' ? 1.5 : 1.0;
+      const mult = this.weatherType === 'snow' ? 0.35 : this.weatherType === 'sandstorm' ? 1.55 : 1.0;
       p.x += (this.weatherType === 'sandstorm' ? -280 : p.vx) * dtSec * mult;
       p.y += (this.weatherType === 'sandstorm' ? 50 : p.vy) * dtSec * mult;
 
@@ -79,19 +115,34 @@ export class VFXSystem {
       if (p.x < 0) { p.x = GAME_WIDTH + 8; p.y = Math.random() * GAME_HEIGHT; }
 
       if (this.weatherType === 'rain') {
-        this.weatherGraphics.lineStyle(1, 0x93c5fd, 0.55);
+        this.weatherGraphics.lineStyle(1, 0x93c5fd, 0.58);
         this.weatherGraphics.lineBetween(p.x, p.y, p.x - 4, p.y + 11);
       } else if (this.weatherType === 'snow') {
-        this.weatherGraphics.fillStyle(0xf8fafc, 0.78);
+        this.weatherGraphics.fillStyle(0xf8fafc, 0.82);
         this.weatherGraphics.fillRect(p.x, p.y, p.size, p.size);
       } else if (this.weatherType === 'sandstorm') {
-        this.weatherGraphics.fillStyle(0xfcd34d, 0.48);
+        this.weatherGraphics.fillStyle(0xfcd34d, 0.52);
         this.weatherGraphics.fillRect(p.x, p.y, 12, 2);
       }
     }
   }
 
   spawnDamageNumber(x, y, amount, kind = 'player') {
+    // Pixel impact particles matching hit type
+    if (kind === 'gather') {
+      this.spawnPixelBurst(x, y, 0xc29563, 6, 75);
+    } else if (kind === 'crit') {
+      this.spawnPixelBurst(x, y, 0xfde047, 10, 105);
+      this.shake(0.0035, 90);
+    } else if (kind === 'player_hurt') {
+      this.spawnPixelBurst(x, y, 0xef4444, 7, 85);
+      this.shake(0.0045, 110);
+    } else if (kind === 'heal') {
+      this.spawnPixelBurst(x, y, 0x4ade80, 8, 60);
+    } else {
+      this.spawnPixelBurst(x, y, 0xf87171, 5, 70);
+    }
+
     if (!this.showDamageNumbers) return;
     const colorMap = {
       player: '#fef08a',
@@ -123,22 +174,31 @@ export class VFXSystem {
 
     this.scene.tweens.add({
       targets: txt,
-      y: y - 44,
+      y: y - 46,
       alpha: 0,
-      duration: 720,
+      duration: 740,
       ease: 'Cubic.easeOut',
       onComplete: () => txt.destroy()
     });
   }
 
   spawnSlashEffect(x, y, angle) {
-    const arc = this.scene.add.arc(x + Math.cos(angle) * 20, y + Math.sin(angle) * 20, 22, Phaser.Math.RadToDeg(angle) - 55, Phaser.Math.RadToDeg(angle) + 55, false, 0xfef9c3, 0.55);
+    const arc = this.scene.add.arc(
+      x + Math.cos(angle) * 20,
+      y + Math.sin(angle) * 20,
+      24,
+      Phaser.Math.RadToDeg(angle) - 58,
+      Phaser.Math.RadToDeg(angle) + 58,
+      false,
+      0xfef9c3,
+      0.62
+    );
     arc.setDepth(450);
     this.scene.tweens.add({
       targets: arc,
-      scale: 1.35,
+      scale: 1.38,
       alpha: 0,
-      duration: 180,
+      duration: 175,
       onComplete: () => arc.destroy()
     });
   }
@@ -160,8 +220,13 @@ export class VFXSystem {
         proj.destroy();
         if (splashRadius > 0) {
           this.spawnExplosionRing(toX, toY, splashRadius, projectileType === 'fireball' ? 0xf97316 : 0xfacc15);
+          this.spawnPixelBurst(toX, toY, projectileType === 'fireball' ? 0xf97316 : 0xfde047, 14, 120);
+          this.shake(0.004, 110);
         } else if (projectileType === 'frost') {
           this.spawnExplosionRing(toX, toY, 26, 0x38bdf8);
+          this.spawnPixelBurst(toX, toY, 0x7dd3fc, 8, 80);
+        } else if (projectileType === 'arcane') {
+          this.spawnPixelBurst(toX, toY, 0xc084fc, 7, 85);
         }
       }
     });
@@ -174,10 +239,11 @@ export class VFXSystem {
     for (let i = 0; i < points.length - 1; i++) {
       const a = points[i];
       const b = points[i + 1];
-      const midX = (a.x + b.x) / 2 + (Math.random() - 0.5) * 18;
-      const midY = (a.y + b.y) / 2 + (Math.random() - 0.5) * 18;
+      const midX = (a.x + b.x) / 2 + (Math.random() - 0.5) * 20;
+      const midY = (a.y + b.y) / 2 + (Math.random() - 0.5) * 20;
       g.lineBetween(a.x, a.y, midX, midY);
       g.lineBetween(midX, midY, b.x, b.y);
+      this.spawnPixelBurst(b.x, b.y, 0x7dd3fc, 5, 70);
     }
     g.lineStyle(1.5, 0xfef08a, 1);
     for (let i = 0; i < points.length - 1; i++) {
@@ -214,10 +280,13 @@ export class VFXSystem {
     };
     const color = colorMap[skillType] || 0xf43f5e;
     this.spawnExplosionRing(x, y, radius, color);
+    this.spawnPixelBurst(x, y, color, 18, 150);
+    this.shake(0.007, 220);
   }
 
   spawnLevelUpEffect(x, y, level) {
     this.spawnExplosionRing(x, y, 64, 0xfde047);
+    this.spawnPixelBurst(x, y, 0xfde047, 18, 115);
     const txt = this.scene.add.text(x, y - 34, `LEVEL UP! Lv.${level}`, {
       fontFamily: '"Courier New", monospace',
       fontSize: '15px',
@@ -228,9 +297,9 @@ export class VFXSystem {
     }).setOrigin(0.5).setDepth(520);
     this.scene.tweens.add({
       targets: txt,
-      y: y - 72,
+      y: y - 74,
       alpha: 0,
-      duration: 1400,
+      duration: 1450,
       onComplete: () => txt.destroy()
     });
   }

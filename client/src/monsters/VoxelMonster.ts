@@ -1,0 +1,246 @@
+import * as THREE from 'three';
+import { toWorldX, toWorldZ } from '../core/constants.ts';
+import type { MonsterState } from '../core/types.ts';
+import type { VoxelModels } from '../world/VoxelModels.ts';
+
+/**
+ * 64-Bit Low-Poly 3D Monsters (16 Biome Monsters) & 5 Colossal 3D Bosses.
+ */
+export class VoxelMonster {
+  public readonly uid: string;
+  public readonly type: string;
+  public readonly isBoss: boolean;
+  public readonly root = new THREE.Group();
+  private readonly body = new THREE.Group();
+  private readonly models: VoxelModels;
+  private wings: THREE.Object3D[] = [];
+  private hpFill: THREE.Mesh;
+  private auraRing?: THREE.Mesh;
+
+  public targetPos = new THREE.Vector3();
+  private targetYaw = 0;
+  private phase = Math.random() * Math.PI * 2;
+  private state = 'idle';
+
+  constructor(models: VoxelModels, data: MonsterState) {
+    this.models = models;
+    this.uid = data.uid;
+    this.type = data.type;
+    this.isBoss = Boolean(data.isBoss);
+    this.root.userData.monsterUid = data.uid;
+
+    this.root.add(this.body);
+    this._buildMonster64();
+
+    const barY = this.isBoss ? 3.8 : 1.78;
+    const barW = this.isBoss ? 2.3 : 0.92;
+
+    const label = models.createNameSprite(data.name, this.isBoss ? '#fde047' : '#fca5a5');
+    label.position.set(0, barY + 0.36, 0);
+    if (this.isBoss) label.scale.set(3.9, 0.72, 1);
+    this.root.add(label);
+
+    const hpBg = models.box(barW + 0.06, 0.12, 0.06, models.mat(0x0f172a), 0, barY, 0, false);
+    this.hpFill = models.box(barW, 0.09, 0.08, models.mat(this.isBoss ? 0xf59e0b : 0xef4444), 0, barY, 0, false);
+    this.root.add(hpBg, this.hpFill);
+
+    if (this.isBoss) {
+      const ringGeo = new THREE.RingGeometry(1.25, 1.55, 28);
+      const ringMat = new THREE.MeshBasicMaterial({ color: 0xf59e0b, side: THREE.DoubleSide, transparent: true, opacity: 0.45 });
+      this.auraRing = new THREE.Mesh(ringGeo, ringMat);
+      this.auraRing.rotation.x = -Math.PI / 2;
+      this.auraRing.position.y = 0.05;
+      this.root.add(this.auraRing);
+    }
+
+    this.sync(data, true);
+  }
+
+  private _buildMonster64(): void {
+    const m = this.models;
+    const styles: Record<string, { color: number; hi: number; eye: number; kind: string }> = {
+      slime: { color: 0x22c55e, hi: 0x86efac, eye: 0x052e16, kind: 'slime' },
+      ice_slime: { color: 0x38bdf8, hi: 0xbae6fd, eye: 0x0c4a6e, kind: 'slime' },
+      poison_slime: { color: 0x84cc16, hi: 0xd9f99d, eye: 0x1a2e05, kind: 'slime' },
+      goblin: { color: 0x529c3f, hi: 0x7bc767, eye: 0xef4444, kind: 'humanoid' },
+      desert_raider: { color: 0xc27836, hi: 0xe6a360, eye: 0xfde047, kind: 'humanoid' },
+      swamp_zombie: { color: 0x54704f, hi: 0x7b9976, eye: 0xbef264, kind: 'humanoid' },
+      skeleton: { color: 0xe5e7eb, hi: 0xffffff, eye: 0xef4444, kind: 'humanoid' },
+      dark_knight: { color: 0x312e81, hi: 0x6366f1, eye: 0xf43f5e, kind: 'humanoid' },
+      wolf: { color: 0x64748b, hi: 0x94a3b8, eye: 0xfacc15, kind: 'beast' },
+      frost_wolf: { color: 0x60a5fa, hi: 0xdbeafe, eye: 0x1d4ed8, kind: 'beast' },
+      scorpion: { color: 0xb45309, hi: 0xf59e0b, eye: 0x111827, kind: 'scorpion' },
+      sand_worm: { color: 0xd97706, hi: 0xfbbf24, eye: 0x451a03, kind: 'golem' },
+      snow_golem: { color: 0xcbd5e1, hi: 0xf8fafc, eye: 0x0284c7, kind: 'golem' },
+      shadow_creature: { color: 0x4c1d95, hi: 0xa855f7, eye: 0xf0abfc, kind: 'golem' },
+      ancient_guardian: { color: 0x5b21b6, hi: 0xc4b5fd, eye: 0xfde047, kind: 'golem' },
+      forest_guardian: { color: 0x15803d, hi: 0x4ade80, eye: 0xfef08a, kind: 'boss' },
+      frost_king: { color: 0x0284c7, hi: 0x7dd3fc, eye: 0xffffff, kind: 'boss' },
+      desert_colossus: { color: 0xb45309, hi: 0xfcd34d, eye: 0xef4444, kind: 'boss' },
+      swamp_abomination: { color: 0x3f6212, hi: 0xa3e635, eye: 0xe879f9, kind: 'boss' },
+      ancient_dragon: { color: 0x991b1b, hi: 0xf97316, eye: 0xfde047, kind: 'dragon' }
+    };
+
+    const s = styles[this.type] || styles.slime;
+    const bodyMat = m.mat(s.color);
+    const hiMat = m.mat(s.hi);
+    const eyeMat = m.mat(s.eye, s.eye);
+
+    if (s.kind === 'slime') {
+      // Glossy translucent low-poly gelatinous dome + inner nucleus!
+      const dome = m.mesh(new THREE.IcosahedronGeometry(0.46, 1), m.mat(s.color, 0x000000, 0.85), 0, 0.34, 0);
+      dome.scale.set(1.08, 0.78, 1.08);
+      this.body.add(dome);
+      this.body.add(m.dodec(0.22, hiMat, 0, 0.32, 0, false));
+      this.body.add(m.box(0.1, 0.1, 0.06, eyeMat, -0.15, 0.4, 0.42, false));
+      this.body.add(m.box(0.1, 0.1, 0.06, eyeMat, 0.15, 0.4, 0.42, false));
+    } else if (s.kind === 'humanoid') {
+      this.body.add(m.cyl(0.09, 0.08, 0.42, 6, m.mat(0x1f2937), -0.14, 0.21, 0));
+      this.body.add(m.cyl(0.09, 0.08, 0.42, 6, m.mat(0x1f2937), 0.14, 0.21, 0));
+      this.body.add(m.cyl(0.25, 0.2, 0.56, 7, hiMat, 0, 0.68, 0));
+      this.body.add(m.dodec(0.24, bodyMat, 0, 1.18, 0));
+      this.body.add(m.box(0.08, 0.08, 0.05, eyeMat, -0.09, 1.2, 0.22, false));
+      this.body.add(m.box(0.08, 0.08, 0.05, eyeMat, 0.09, 1.2, 0.22, false));
+      // Weapon spear/club + shield
+      this.body.add(m.cyl(0.04, 0.05, 0.9, 5, m.mat(0xcbd5e1), 0.38, 0.8, 0.12));
+      this.body.add(m.cyl(0.24, 0.24, 0.07, 7, m.mat(0x78350f), -0.34, 0.72, 0.16));
+      this.body.children[this.body.children.length - 1].rotation.x = Math.PI / 2;
+    } else if (s.kind === 'beast') {
+      const torso = m.cyl(0.22, 0.24, 0.84, 7, bodyMat, 0, 0.46, 0);
+      torso.rotation.x = Math.PI / 2;
+      this.body.add(torso);
+      this.body.add(m.dodec(0.22, hiMat, 0, 0.7, 0.44));
+      const snout = m.cone(0.12, 0.26, 6, hiMat, 0, 0.66, 0.66);
+      snout.rotation.x = Math.PI / 2;
+      this.body.add(snout);
+      this.body.add(m.cone(0.06, 0.18, 5, bodyMat, -0.12, 0.92, 0.4));
+      this.body.add(m.cone(0.06, 0.18, 5, bodyMat, 0.12, 0.92, 0.4));
+      this.body.add(m.box(0.07, 0.07, 0.05, eyeMat, -0.1, 0.76, 0.6, false));
+      this.body.add(m.box(0.07, 0.07, 0.05, eyeMat, 0.1, 0.76, 0.6, false));
+      for (const [lx, lz] of [[-0.17, -0.28], [0.17, -0.28], [-0.17, 0.28], [0.17, 0.28]]) {
+        this.body.add(m.cyl(0.06, 0.05, 0.34, 5, m.mat(0x1f2937), lx, 0.17, lz));
+      }
+    } else if (s.kind === 'scorpion') {
+      const carapace = m.dodec(0.36, bodyMat, 0, 0.34, 0);
+      carapace.scale.set(1.0, 0.62, 1.35);
+      this.body.add(carapace);
+      // Segmented curving scorpion stinger tail!
+      this.body.add(m.dodec(0.16, bodyMat, 0, 0.56, -0.48));
+      this.body.add(m.dodec(0.14, hiMat, 0, 0.86, -0.44));
+      const stinger = m.cone(0.09, 0.3, 5, m.mat(0xef4444, 0x7f1d1d), 0, 1.06, -0.22);
+      stinger.rotation.x = 1.15;
+      this.body.add(stinger);
+      // Twin pincers
+      this.body.add(m.cone(0.12, 0.34, 5, hiMat, -0.32, 0.36, 0.52));
+      this.body.add(m.cone(0.12, 0.34, 5, hiMat, 0.32, 0.36, 0.52));
+    } else if (s.kind === 'golem') {
+      // Sculpted rocky boulder titan with heavy fists
+      this.body.add(m.dodec(0.56, bodyMat, 0, 0.76, 0));
+      this.body.add(m.dodec(0.28, hiMat, -0.58, 0.7, 0.1));
+      this.body.add(m.dodec(0.28, hiMat, 0.58, 0.7, 0.1));
+      this.body.add(m.octa(0.11, eyeMat, -0.18, 0.92, 0.48, false));
+      this.body.add(m.octa(0.11, eyeMat, 0.18, 0.92, 0.48, false));
+    } else if (s.kind === 'boss') {
+      // Colossal 64-Bit Low-Poly Boss Titan!
+      this.body.add(m.cyl(0.75, 0.62, 1.85, 8, bodyMat, 0, 1.15, 0));
+      this.body.add(m.dodec(0.56, hiMat, -1.02, 1.48, 0));
+      this.body.add(m.dodec(0.56, hiMat, 1.02, 1.48, 0));
+      this.body.add(m.dodec(0.58, bodyMat, 0, 2.22, 0));
+      // Ornate conical golden crown spikes
+      const gold = m.mat(0xfbbf24, 0x78350f);
+      this.body.add(m.cone(0.16, 0.62, 6, gold, -0.36, 2.86, 0));
+      this.body.add(m.cone(0.2, 0.82, 6, gold, 0, 2.98, 0));
+      this.body.add(m.cone(0.16, 0.62, 6, gold, 0.36, 2.86, 0));
+      // Glowing elemental chest core & eyes
+      this.body.add(m.octa(0.32, hiMat, 0, 1.25, 0.72, false));
+      this.body.add(m.box(0.22, 0.14, 0.08, eyeMat, -0.24, 2.28, 0.54, false));
+      this.body.add(m.box(0.22, 0.14, 0.08, eyeMat, 0.24, 2.28, 0.54, false));
+    } else if (s.kind === 'dragon') {
+      // Colossal 64-Bit Low-Poly Ancient Dragon with snout, curved horns, tail & bat-wings!
+      const torso = m.cyl(0.66, 0.78, 2.1, 8, bodyMat, 0, 1.42, 0);
+      torso.rotation.x = Math.PI / 2 - 0.15;
+      this.body.add(torso);
+      // Molten orange belly core
+      this.body.add(m.dodec(0.62, hiMat, 0, 1.05, 0.22, false));
+      // Sculpted Dragon Head + Snout + Golden Curved Horns
+      this.body.add(m.dodec(0.58, bodyMat, 0, 2.25, 1.05));
+      const snout = m.cone(0.38, 0.85, 6, bodyMat, 0, 2.12, 1.72);
+      snout.rotation.x = Math.PI / 2;
+      this.body.add(snout);
+      const hL = m.cone(0.14, 0.82, 6, m.mat(0xfbbf24, 0x78350f), -0.36, 2.92, 0.88);
+      hL.rotation.set(-0.35, 0, 0.22);
+      const hR = m.cone(0.14, 0.82, 6, m.mat(0xfbbf24, 0x78350f), 0.36, 2.92, 0.88);
+      hR.rotation.set(-0.35, 0, -0.22);
+      this.body.add(hL, hR);
+      // Segmented spiked tail
+      const tail = m.cone(0.42, 1.8, 6, bodyMat, 0, 0.95, -1.75);
+      tail.rotation.x = -Math.PI / 2 + 0.25;
+      this.body.add(tail);
+      // Blazing eyes
+      this.body.add(m.box(0.22, 0.15, 0.08, eyeMat, -0.28, 2.38, 1.54, false));
+      this.body.add(m.box(0.22, 0.15, 0.08, eyeMat, 0.28, 2.38, 1.54, false));
+
+      // Wide sweeping low-poly Dragon Wings
+      const wingMat = m.mat(0x7f1d1d);
+      const leftWing = new THREE.Group();
+      leftWing.position.set(-0.72, 1.75, 0.1);
+      leftWing.add(m.box(1.9, 0.1, 1.35, wingMat, -0.95, 0, 0));
+      leftWing.add(m.cone(0.42, 1.4, 4, m.mat(0x450a0a), -1.75, 0.15, -0.2));
+      const rightWing = new THREE.Group();
+      rightWing.position.set(0.72, 1.75, 0.1);
+      rightWing.add(m.box(1.9, 0.1, 1.35, wingMat, 0.95, 0, 0));
+      rightWing.add(m.cone(0.42, 1.4, 4, m.mat(0x450a0a), 1.75, 0.15, -0.2));
+      this.body.add(leftWing, rightWing);
+      this.wings = [leftWing, rightWing];
+    }
+  }
+
+  sync(data: MonsterState, snap = false): void {
+    const wx = toWorldX(data.x);
+    const wz = toWorldZ(data.y);
+    if (!snap) {
+      const dx = wx - this.targetPos.x;
+      const dz = wz - this.targetPos.z;
+      if (Math.hypot(dx, dz) > 0.015) this.targetYaw = Math.atan2(dx, dz);
+    }
+    this.targetPos.set(wx, 0, wz);
+    if (snap) this.root.position.copy(this.targetPos);
+    this.state = data.state || 'idle';
+
+    const ratio = Math.max(0.01, Math.min(1, data.hp / Math.max(1, data.maxHp)));
+    const fullW = this.isBoss ? 2.3 : 0.92;
+    this.hpFill.scale.x = ratio;
+    this.hpFill.position.x = -(fullW / 2) * (1 - ratio);
+
+    if (data.state === 'take_damage') this.body.scale.set(1.14, 0.86, 1.14);
+    else this.body.scale.set(1, 1, 1);
+  }
+
+  update(dtSec: number): void {
+    this.root.position.lerp(this.targetPos, Math.min(1, dtSec * 12));
+    const diff = Math.atan2(Math.sin(this.targetYaw - this.body.rotation.y), Math.cos(this.targetYaw - this.body.rotation.y));
+    this.body.rotation.y += diff * Math.min(1, dtSec * 10);
+
+    const speed = this.state === 'chase' || this.state === 'attack' ? 9 : 4;
+    this.phase += dtSec * speed;
+
+    // Squash & stretch bounce for Slimes, floating bob for others
+    if (this.type.includes('slime')) {
+      const bounce = Math.abs(Math.sin(this.phase));
+      this.body.position.y = bounce * 0.24;
+      this.body.scale.set(1 + (1 - bounce) * 0.12, 0.9 + bounce * 0.18, 1 + (1 - bounce) * 0.12);
+    } else {
+      this.body.position.y = Math.abs(Math.sin(this.phase)) * (this.isBoss ? 0.18 : 0.12);
+    }
+
+    if (this.wings.length === 2) {
+      const flap = Math.sin(this.phase * 0.85) * 0.45;
+      this.wings[0].rotation.z = flap;
+      this.wings[1].rotation.z = -flap;
+    }
+    if (this.auraRing) {
+      const pulse = 1 + Math.sin(this.phase * 0.5) * 0.08;
+      this.auraRing.scale.set(pulse, pulse, 1);
+    }
+  }
+}

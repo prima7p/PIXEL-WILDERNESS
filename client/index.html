@@ -1,0 +1,401 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Pixel Wilderness 3D — 3D Voxel Open World Survival Tower Defense</title>
+</head>
+<body>
+  <div id="app-shell">
+    <!-- Three.js 3D Voxel Viewport -->
+    <div id="canvas-3d"></div>
+
+    <!-- Projected Floating 3D Damage Numbers & Hover Tooltip -->
+    <div id="dmg-overlay" class="dmg-overlay"></div>
+    <div id="hover-tooltip" class="hover-tooltip hidden"></div>
+
+    <!-- Graceful WebGL Fallback Banner -->
+    <div id="webgl-fallback" class="screen-overlay">
+      <div class="pixel-panel modal-sm">
+        <h2>WEBGL NOT AVAILABLE</h2>
+        <p class="muted-text">Your browser or graphics driver does not support WebGL required for Pixel Wilderness 3D. Please enable hardware acceleration or try the 2D version.</p>
+        <a href="/2d" class="px-btn px-btn-primary full-width" style="display:block;text-align:center;text-decoration:none">OPEN CLASSIC 2D VERSION</a>
+      </div>
+    </div>
+
+    <!-- === MAIN MENU & SURVIVOR PROFILE === -->
+    <section id="screen-main-menu" class="screen-overlay active">
+      <div class="menu-backdrop">
+        <div class="title-banner">
+          <div class="pixel-badge">64-BIT LOW-POLY 3D • 64×64 PIXEL TEXTURES • THREE.JS + MULTIPLAYER</div>
+          <h1>PIXEL WILDERNESS 3D</h1>
+          <p class="subtitle">3D Voxel Open World Survival • 5 Biomes • Base Building • 6 Automated Towers • 5 Colossal Bosses</p>
+        </div>
+
+        <div class="menu-grid">
+          <div class="pixel-panel menu-actions-panel">
+            <h2>MAIN MENU</h2>
+            <button id="btn-menu-play" class="px-btn px-btn-primary">▶ PLAY (QUICK START)</button>
+            <button id="btn-menu-multiplayer" class="px-btn">⚔ MULTIPLAYER ROOMS</button>
+            <button id="btn-menu-create" class="px-btn">🌍 CREATE ROOM / WORLD</button>
+            <button id="btn-menu-join" class="px-btn">🔗 JOIN ROOM BY CODE</button>
+            <button id="btn-menu-character" class="px-btn">🛡 CHARACTER &amp; SKIN</button>
+            <button id="btn-menu-settings" class="px-btn">⚙ SETTINGS</button>
+            <button id="btn-menu-credits" class="px-btn">★ CREDITS</button>
+            <a href="/2d" class="px-btn px-btn-sm" style="text-align:center;text-decoration:none">↩ SWITCH TO 2D EDITION</a>
+          </div>
+
+          <div class="pixel-panel profile-panel" id="profile-section">
+            <div class="panel-header-row">
+              <h2>SURVIVOR PROFILE</h2>
+              <span id="auth-status-pill" class="status-pill">Not Signed In</span>
+            </div>
+
+            <div class="tab-row">
+              <button class="px-tab active" data-auth-tab="guest">Quick Guest</button>
+              <button class="px-tab" data-auth-tab="login">Login</button>
+              <button class="px-tab" data-auth-tab="register">Register</button>
+            </div>
+
+            <div id="auth-tab-guest" class="auth-tab-pane active">
+              <label>Display Name
+                <input id="input-guest-name" type="text" maxlength="20" placeholder="VoxelHero" />
+              </label>
+              <button id="btn-auth-guest" class="px-btn px-btn-accent">ENTER AS GUEST</button>
+            </div>
+
+            <div id="auth-tab-login" class="auth-tab-pane">
+              <label>Username <input id="input-login-user" type="text" maxlength="20" placeholder="Username" /></label>
+              <label>Password <input id="input-login-pass" type="password" placeholder="Password" /></label>
+              <button id="btn-auth-login" class="px-btn px-btn-accent">LOGIN &amp; LOAD SAVE</button>
+            </div>
+
+            <div id="auth-tab-register" class="auth-tab-pane">
+              <label>Username <input id="input-reg-user" type="text" maxlength="20" placeholder="Choose username" /></label>
+              <label>Password <input id="input-reg-pass" type="password" placeholder="Min 4 chars" /></label>
+              <button id="btn-auth-register" class="px-btn px-btn-primary">CREATE ACCOUNT</button>
+            </div>
+
+            <div class="divider"></div>
+            <div class="custom-row">
+              <label>Hero Name <input id="input-hero-name" type="text" maxlength="20" placeholder="Survivor" /></label>
+              <label>Voxel Class
+                <select id="select-hero-class">
+                  <option value="ranger">Ranger (+Speed, +Bow)</option>
+                  <option value="knight">Knight (+HP, +Melee)</option>
+                  <option value="mage">Arcanist (+Stamina, +XP)</option>
+                  <option value="builder">Engineer (+Gather, +Base HP)</option>
+                </select>
+              </label>
+            </div>
+            <div class="skin-picker-wrap">
+              <span class="field-label">3D Tunic Skin Color:</span>
+              <div id="skin-swatch-row" class="skin-swatch-row"></div>
+            </div>
+            <div class="inline-btns">
+              <button id="btn-save-profile" class="px-btn px-btn-sm hidden">SAVE PROFILE</button>
+              <button id="btn-signout" class="px-btn px-btn-danger px-btn-sm hidden">SIGN OUT</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- === CREATE ROOM SCREEN === -->
+    <section id="screen-create-room" class="screen-overlay">
+      <div class="pixel-panel modal-lg">
+        <div class="panel-header-row">
+          <h2>CREATE 3D WORLD &amp; MULTIPLAYER ROOM</h2>
+          <button class="px-btn px-btn-sm" data-close-screen="screen-main-menu">← BACK</button>
+        </div>
+        <div class="form-grid">
+          <label>Room Name <input id="create-room-name" type="text" maxlength="32" value="Voxel Forest Base" /></label>
+          <label>World Seed (blank = random) <input id="create-world-seed" type="number" placeholder="e.g. 202630" /></label>
+          <label>Max Players (2–10)
+            <select id="create-max-players">
+              <option value="2">2 Players</option>
+              <option value="4" selected>4 Players (Recommended)</option>
+              <option value="6">6 Players</option>
+              <option value="8">8 Players</option>
+              <option value="10">10 Players</option>
+            </select>
+          </label>
+          <label>Difficulty
+            <select id="create-difficulty">
+              <option value="easy">Easy</option>
+              <option value="normal" selected>Normal</option>
+              <option value="hard">Hard</option>
+            </select>
+          </label>
+          <label>Day/Night Cycle Length
+            <select id="create-day-length">
+              <option value="120">Fast (2 min/day)</option>
+              <option value="240" selected>Standard (4 min/day)</option>
+              <option value="360">Relaxed (6 min/day)</option>
+            </select>
+          </label>
+          <label>Or Load Saved SQLite World
+            <select id="create-saved-world">
+              <option value="">-- Create Brand New Seeded World --</option>
+            </select>
+          </label>
+        </div>
+        <div class="action-footer">
+          <button id="btn-confirm-create-room" class="px-btn px-btn-primary">OPEN ROOM LOBBY</button>
+          <button id="btn-confirm-create-instant" class="px-btn px-btn-accent">CREATE &amp; LAUNCH 3D WORLD</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- === JOIN / MULTIPLAYER ROOMS SCREEN === -->
+    <section id="screen-join-room" class="screen-overlay">
+      <div class="pixel-panel modal-lg">
+        <div class="panel-header-row">
+          <h2>MULTIPLAYER ROOMS</h2>
+          <div class="inline-btns">
+            <button id="btn-refresh-rooms" class="px-btn px-btn-sm">↻ REFRESH</button>
+            <button class="px-btn px-btn-sm" data-close-screen="screen-main-menu">← BACK</button>
+          </div>
+        </div>
+        <div class="join-code-bar">
+          <input id="join-room-code" type="text" maxlength="8" placeholder="Enter 6-letter Room Code..." />
+          <button id="btn-join-by-code" class="px-btn px-btn-primary">JOIN CODE</button>
+        </div>
+        <div id="room-list-container" class="room-list"></div>
+      </div>
+    </section>
+
+    <!-- === ROOM LOBBY SCREEN === -->
+    <section id="screen-lobby" class="screen-overlay">
+      <div class="pixel-panel modal-lg">
+        <div class="panel-header-row">
+          <div>
+            <h2 id="lobby-room-title">ROOM LOBBY</h2>
+            <p class="muted-text">
+              Room Code: <strong id="lobby-room-code" class="code-pill">------</strong>
+              <button id="btn-copy-code" class="px-btn px-btn-xs">COPY</button>
+              • Seed: <span id="lobby-world-seed">0</span>
+            </p>
+          </div>
+          <button id="btn-leave-lobby" class="px-btn px-btn-danger px-btn-sm">LEAVE ROOM</button>
+        </div>
+        <div class="lobby-columns">
+          <div>
+            <h3>PLAYERS (<span id="lobby-player-count">0/4</span>)</h3>
+            <div id="lobby-player-list" class="lobby-players"></div>
+          </div>
+          <div>
+            <h3>HOST WORLD SETTINGS</h3>
+            <div class="form-stack">
+              <label>Difficulty
+                <select id="lobby-set-difficulty">
+                  <option value="easy">Easy</option>
+                  <option value="normal">Normal</option>
+                  <option value="hard">Hard</option>
+                </select>
+              </label>
+              <label>Day Length (sec)
+                <select id="lobby-set-daylen">
+                  <option value="120">120s</option>
+                  <option value="240">240s</option>
+                  <option value="360">360s</option>
+                </select>
+              </label>
+              <label>Max Players
+                <select id="lobby-set-max">
+                  <option value="2">2</option>
+                  <option value="4">4</option>
+                  <option value="6">6</option>
+                  <option value="8">8</option>
+                  <option value="10">10</option>
+                </select>
+              </label>
+              <button id="btn-apply-lobby-settings" class="px-btn px-btn-sm">APPLY SETTINGS</button>
+            </div>
+            <div class="divider"></div>
+            <button id="btn-start-game" class="px-btn px-btn-primary full-width">▶ START 3D ADVENTURE</button>
+            <p id="lobby-waiting-hint" class="muted-text hidden">Waiting for Room Host to launch the world...</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- === IN-GAME 3D HUD === -->
+    <div id="hud-root" class="hud-layer hidden">
+      <div class="hud-top-left pixel-panel-compact">
+        <div class="hud-hero-line">
+          <span id="hud-player-name" class="gold-text">Survivor</span>
+          <span id="hud-level-badge" class="lvl-badge">LV 1</span>
+          <span id="hud-biome-badge" class="biome-badge">Green Forest</span>
+        </div>
+        <div class="stat-bar-row"><span class="bar-lbl">HP</span><div class="bar-track"><div id="bar-hp" class="bar-fill hp"></div><span id="txt-hp" class="bar-val">100/100</span></div></div>
+        <div class="stat-bar-row"><span class="bar-lbl">ST</span><div class="bar-track"><div id="bar-stamina" class="bar-fill stamina"></div><span id="txt-stamina" class="bar-val">100</span></div></div>
+        <div class="stat-bar-row"><span class="bar-lbl">FD</span><div class="bar-track"><div id="bar-hunger" class="bar-fill hunger"></div><span id="txt-hunger" class="bar-val">100</span></div></div>
+        <div class="stat-bar-row"><span class="bar-lbl">WT</span><div class="bar-track"><div id="bar-thirst" class="bar-fill thirst"></div><span id="txt-thirst" class="bar-val">100</span></div></div>
+        <div class="stat-bar-row"><span class="bar-lbl">XP</span><div class="bar-track"><div id="bar-xp" class="bar-fill xp"></div><span id="txt-xp" class="bar-val">0/100</span></div></div>
+        <div class="hud-micro-row">
+          <span id="hud-temp">🌡 21°C</span>
+          <span id="hud-poison" class="poison-pill hidden">☠ POISONED</span>
+          <span id="hud-night-alert" class="night-pill hidden">🌙 NIGHT RAID</span>
+          <span id="hud-build-hint" class="build-pill hidden">BUILD MODE</span>
+        </div>
+        <div id="hud-quest-tracker" class="quest-tracker-pill" title="Click to open Quests [Q]">📜 Quest: Loading...</div>
+      </div>
+
+      <div class="hud-top-center">
+        <div id="boss-bar-wrap" class="boss-bar-box hidden">
+          <div class="boss-bar-head">
+            <span id="boss-bar-name">BOSS</span>
+            <span id="boss-bar-hp">1000 / 1000</span>
+          </div>
+          <div class="boss-track"><div id="boss-bar-fill" class="boss-fill"></div></div>
+        </div>
+        <div id="announcement-banner" class="announcement-banner hidden"></div>
+      </div>
+
+      <div class="hud-top-right">
+        <div class="pixel-panel-compact hud-world-meta">
+          <div class="meta-row">
+            <span id="hud-day-phase">☀ Day 1 • 06:45</span>
+            <span id="hud-weather">CLEAR</span>
+          </div>
+          <div class="meta-row">
+            <span id="hud-player-count">👥 1 Online</span>
+            <span id="hud-room-code" class="code-pill-sm">ROOM</span>
+          </div>
+          <div id="hud-resource-strip" class="res-strip"></div>
+        </div>
+        <div id="minimap-box" class="minimap-box">
+          <canvas id="minimap-canvas" width="136" height="136"></canvas>
+        </div>
+      </div>
+
+      <div class="hud-bottom-left">
+        <div id="chat-messages" class="chat-log"></div>
+        <form id="chat-form" class="chat-form">
+          <input id="chat-input" type="text" maxlength="220" placeholder="Enter to chat (/help)..." autocomplete="off" />
+          <button type="submit" class="px-btn px-btn-xs">SEND</button>
+        </form>
+      </div>
+
+      <div class="hud-bottom-center">
+        <div id="hotbar-slots" class="hotbar-row"></div>
+        <div class="hud-menu-strip">
+          <button class="px-btn px-btn-xs" data-panel="inventory">[I] Bag</button>
+          <button class="px-btn px-btn-xs" data-panel="crafting">[C] Craft</button>
+          <button class="px-btn px-btn-xs" data-panel="building">[B] Build &amp; Towers</button>
+          <button class="px-btn px-btn-xs" data-panel="quests">[Q] Quests</button>
+          <button class="px-btn px-btn-xs" data-panel="map">[M] Map</button>
+          <button class="px-btn px-btn-xs" data-panel="character">[P] Stats</button>
+          <button class="px-btn px-btn-xs" id="btn-hud-save">💾 Save</button>
+          <button class="px-btn px-btn-xs" id="btn-hud-pause">[Esc] Pause</button>
+        </div>
+        <div class="controls-hint">WASD: Move • Shift: Run • Scroll: Zoom • Hold LMB: Attack/Gather • RMB: Cancel • E: Interact • F: Eat • H: Heal • 1-8: Hotbar</div>
+      </div>
+    </div>
+
+    <!-- === IN-GAME MODALS === -->
+    <div id="panel-inventory" class="game-modal pixel-panel hidden">
+      <div class="panel-header-row"><h2>INVENTORY &amp; EQUIPMENT</h2><button class="px-btn px-btn-xs" data-close-modal>✖</button></div>
+      <div class="inv-layout">
+        <div>
+          <h3>EQUIPPED</h3>
+          <div id="equip-slots" class="equip-slots"></div>
+          <div id="item-tooltip" class="item-tooltip">Hover or click an item to inspect, equip, consume, or drag-and-drop slots.</div>
+        </div>
+        <div>
+          <h3>BACKPACK (24 SLOTS — DRAG &amp; DROP)</h3>
+          <div id="inventory-grid" class="inv-grid"></div>
+        </div>
+      </div>
+    </div>
+
+    <div id="panel-crafting" class="game-modal pixel-panel hidden">
+      <div class="panel-header-row"><h2>CRAFTING BENCH</h2><button class="px-btn px-btn-xs" data-close-modal>✖</button></div>
+      <div id="craft-category-tabs" class="tab-row"></div>
+      <div id="crafting-list" class="recipe-list"></div>
+    </div>
+
+    <div id="panel-building" class="game-modal pixel-panel hidden">
+      <div class="panel-header-row"><h2>3D BASE BUILDING &amp; 6 DEFENSIVE TOWERS</h2><button class="px-btn px-btn-xs" data-close-modal>✖</button></div>
+      <p class="muted-text">Select a structure or tower to enter 3D Build Mode. Press <strong>R</strong> to rotate, <strong>Left-Click</strong> to place, <strong>Right-Click</strong> to exit.</p>
+      <h3>DEFENSIVE TOWERS</h3>
+      <div id="build-towers-grid" class="build-grid"></div>
+      <h3>BASE STRUCTURES</h3>
+      <div id="build-structures-grid" class="build-grid"></div>
+    </div>
+
+    <div id="panel-inspect" class="game-modal pixel-panel hidden">
+      <div class="panel-header-row"><h2 id="inspect-title">STRUCTURE</h2><button class="px-btn px-btn-xs" data-close-modal>✖</button></div>
+      <div id="inspect-body"></div>
+    </div>
+
+    <div id="panel-quests" class="game-modal pixel-panel hidden">
+      <div class="panel-header-row"><h2>QUESTS &amp; ACHIEVEMENTS</h2><button class="px-btn px-btn-xs" data-close-modal>✖</button></div>
+      <div class="tab-row">
+        <button class="px-tab active" data-quest-tab="quests">Active Quests</button>
+        <button class="px-tab" data-quest-tab="achievements">Achievements</button>
+      </div>
+      <div id="quests-list" class="quest-list"></div>
+      <div id="achievements-list" class="quest-list hidden"></div>
+    </div>
+
+    <div id="panel-map" class="game-modal pixel-panel hidden">
+      <div class="panel-header-row"><h2>3D WORLD MAP (5 BIOMES &amp; BOSS SHRINES)</h2><button class="px-btn px-btn-xs" data-close-modal>✖</button></div>
+      <div class="map-layout">
+        <canvas id="worldmap-canvas" width="360" height="360"></canvas>
+        <div>
+          <h3>BIOMES</h3>
+          <div class="legend-item"><span class="swatch" style="background:#3d8c40"></span> Green Forest (Spawn)</div>
+          <div class="legend-item"><span class="swatch" style="background:#cfe6f7"></span> Snow Mountain (NW)</div>
+          <div class="legend-item"><span class="swatch" style="background:#e0bd6d"></span> Desert &amp; Oasis (SW)</div>
+          <div class="legend-item"><span class="swatch" style="background:#3a5241"></span> Dark Swamp (SE)</div>
+          <div class="legend-item"><span class="swatch" style="background:#4a3d5c"></span> Ancient Dungeon (NE)</div>
+          <div class="divider"></div>
+          <div id="map-boss-list" class="muted-text"></div>
+        </div>
+      </div>
+    </div>
+
+    <div id="panel-character" class="game-modal pixel-panel hidden">
+      <div class="panel-header-row"><h2>CHARACTER OVERVIEW</h2><button class="px-btn px-btn-xs" data-close-modal>✖</button></div>
+      <div id="character-stats-body"></div>
+    </div>
+
+    <div id="panel-pause" class="game-modal pixel-panel modal-sm hidden">
+      <h2>PAUSED</h2>
+      <button id="btn-pause-resume" class="px-btn px-btn-primary full-width">▶ RESUME 3D WORLD</button>
+      <button id="btn-pause-save" class="px-btn full-width">💾 SAVE WORLD &amp; INVENTORY</button>
+      <button id="btn-pause-settings" class="px-btn full-width">⚙ SETTINGS</button>
+      <button id="btn-pause-leave" class="px-btn px-btn-danger full-width">🚪 LEAVE TO MAIN MENU</button>
+    </div>
+
+    <div id="panel-settings" class="game-modal pixel-panel modal-sm hidden">
+      <div class="panel-header-row"><h2>SETTINGS</h2><button class="px-btn px-btn-xs" data-close-modal>✖</button></div>
+      <div class="form-stack">
+        <label>Master Volume <input id="set-master-vol" type="range" min="0" max="1" step="0.05" value="0.55" /></label>
+        <label>Music Volume <input id="set-bgm-vol" type="range" min="0" max="1" step="0.05" value="0.35" /></label>
+        <label>SFX Volume <input id="set-sfx-vol" type="range" min="0" max="1" step="0.05" value="0.75" /></label>
+        <label class="checkbox-row"><input id="set-mute" type="checkbox" /> Mute All Audio</label>
+        <label class="checkbox-row"><input id="set-shadows" type="checkbox" checked /> 3D Voxel Shadows</label>
+        <label class="checkbox-row"><input id="set-minimap" type="checkbox" checked /> Show Minimap</label>
+        <label class="checkbox-row"><input id="set-dmg-nums" type="checkbox" checked /> Floating Damage Numbers</label>
+      </div>
+    </div>
+
+    <div id="panel-credits" class="game-modal pixel-panel modal-sm hidden">
+      <div class="panel-header-row"><h2>CREDITS</h2><button class="px-btn px-btn-xs" data-close-modal>✖</button></div>
+      <p><strong>Pixel Wilderness 3D</strong> — 3D Voxel Open World Survival Tower Defense Multiplayer Game.</p>
+      <ul class="credits-list">
+        <li>3D Engine: Three.js + TypeScript + Vite (WebGL Baseline)</li>
+        <li>Multiplayer Server: Node.js + Express + Socket.IO</li>
+        <li>Database: SQLite (12-Table Schema, PostgreSQL-Ready)</li>
+        <li>Audio: Built-in Web Audio 16-bit Chiptune Synthesizer</li>
+      </ul>
+    </div>
+
+    <div id="toast-stack" class="toast-stack"></div>
+  </div>
+  <script type="module" src="/src/main.ts"></script>
+</body>
+</html>

@@ -1,0 +1,378 @@
+import * as THREE from 'three';
+import type { TextureFactory } from '../core/TextureFactory.ts';
+
+/**
+ * 64-Bit Low-Poly 3D Model Factory (N64 / Valheim / Tunic retro-modern aesthetic).
+ * Uses sculpted low-poly primitives (Cylinders, Cones, Dodecahedrons, Octahedrons,
+ * Torus coils) with flatShading + 64x64 crisp pixel textures.
+ */
+export class VoxelModels {
+  private readonly textures: TextureFactory;
+  private readonly colorMatCache = new Map<string, THREE.MeshLambertMaterial>();
+
+  constructor(textures: TextureFactory) {
+    this.textures = textures;
+  }
+
+  mat(color: number, emissive = 0x000000, opacity = 1): THREE.MeshLambertMaterial {
+    const key = `${color}_${emissive}_${opacity}`;
+    const cached = this.colorMatCache.get(key);
+    if (cached) return cached;
+    const m = new THREE.MeshLambertMaterial({
+      color,
+      emissive,
+      flatShading: true,
+      transparent: opacity < 1,
+      opacity
+    });
+    this.colorMatCache.set(key, m);
+    return m;
+  }
+
+  mesh(geo: THREE.BufferGeometry, material: THREE.Material, x = 0, y = 0, z = 0, castShadow = true): THREE.Mesh {
+    const m = new THREE.Mesh(geo, material);
+    m.position.set(x, y, z);
+    m.castShadow = castShadow;
+    m.receiveShadow = true;
+    return m;
+  }
+
+  box(w: number, h: number, d: number, material: THREE.Material, x = 0, y = 0, z = 0, castShadow = true): THREE.Mesh {
+    return this.mesh(new THREE.BoxGeometry(w, h, d), material, x, y, z, castShadow);
+  }
+
+  cyl(rt: number, rb: number, h: number, segs: number, material: THREE.Material, x = 0, y = 0, z = 0, castShadow = true): THREE.Mesh {
+    return this.mesh(new THREE.CylinderGeometry(rt, rb, h, segs), material, x, y, z, castShadow);
+  }
+
+  cone(r: number, h: number, segs: number, material: THREE.Material, x = 0, y = 0, z = 0, castShadow = true): THREE.Mesh {
+    return this.mesh(new THREE.ConeGeometry(r, h, segs), material, x, y, z, castShadow);
+  }
+
+  dodec(r: number, material: THREE.Material, x = 0, y = 0, z = 0, castShadow = true): THREE.Mesh {
+    return this.mesh(new THREE.DodecahedronGeometry(r, 0), material, x, y, z, castShadow);
+  }
+
+  octa(r: number, material: THREE.Material, x = 0, y = 0, z = 0, castShadow = true): THREE.Mesh {
+    return this.mesh(new THREE.OctahedronGeometry(r, 0), material, x, y, z, castShadow);
+  }
+
+  // === 14 64-BIT LOW-POLY RESOURCE NODES ===
+  createResourceMesh(type: string): THREE.Group {
+    const g = new THREE.Group();
+    const bark = this.textures.getVoxelMaterial('wood_bark');
+    const oakLeaves = this.textures.getVoxelMaterial('leaves_oak');
+    const pineLeaves = this.textures.getVoxelMaterial('leaves_pine');
+    const deadWood = this.textures.getVoxelMaterial('leaves_dead');
+    const stone = this.textures.getVoxelMaterial('stone_block');
+
+    if (type === 'tree') {
+      // Tapered 7-sided oak trunk + flared roots + sculpted low-poly canopy domes
+      g.add(this.cyl(0.14, 0.25, 1.05, 7, bark, 0, 0.52, 0));
+      g.add(this.dodec(0.68, oakLeaves, 0, 1.38, 0));
+      g.add(this.dodec(0.46, this.mat(0x3a9440), -0.35, 1.18, 0.22));
+      g.add(this.dodec(0.44, this.mat(0x286e2e), 0.34, 1.2, -0.2));
+      g.add(this.dodec(0.42, this.mat(0x52bd56), 0.05, 1.82, 0.06));
+    } else if (type === 'pine_tree') {
+      // Classic 64-bit layered conical Snow Pine!
+      g.add(this.cyl(0.12, 0.2, 0.75, 6, bark, 0, 0.38, 0));
+      g.add(this.cone(0.74, 0.85, 7, pineLeaves, 0, 0.96, 0));
+      g.add(this.cone(0.58, 0.78, 7, pineLeaves, 0, 1.48, 0));
+      g.add(this.cone(0.42, 0.68, 7, pineLeaves, 0, 1.94, 0));
+      g.add(this.cone(0.24, 0.36, 7, this.mat(0xeef7ff), 0, 2.24, 0));
+    } else if (type === 'dead_tree') {
+      const trunk = this.cyl(0.1, 0.24, 1.55, 6, deadWood, 0, 0.76, 0);
+      trunk.rotation.z = 0.08;
+      const b1 = this.cyl(0.05, 0.1, 0.78, 5, deadWood, 0.28, 1.18, 0);
+      b1.rotation.z = -0.85;
+      const b2 = this.cyl(0.04, 0.09, 0.68, 5, deadWood, -0.26, 1.05, 0.14);
+      b2.rotation.z = 0.78;
+      g.add(trunk, b1, b2);
+    } else if (type === 'rock' || type === 'desert_rock') {
+      const rockMat = type === 'desert_rock' ? this.mat(0xc79658) : stone;
+      const main = this.dodec(0.48, rockMat, 0, 0.32, 0);
+      main.scale.set(1.15, 0.78, 1.05);
+      const sub = this.dodec(0.3, rockMat, 0.28, 0.22, 0.2);
+      g.add(main, sub);
+    } else if (type === 'iron_vein' || type === 'gold_vein' || type === 'coal_vein') {
+      const oreKey = type === 'iron_vein' ? 'iron_ore' : type === 'gold_vein' ? 'gold_ore' : 'coal_ore';
+      const nuggetColor = type === 'iron_vein' ? 0xd98a52 : type === 'gold_vein' ? 0xffd230 : 0x1e2028;
+      const nuggetEmissive = type === 'gold_vein' ? 0x6b4c00 : 0x000000;
+      const main = this.dodec(0.5, this.textures.getVoxelMaterial(oreKey), 0, 0.34, 0);
+      main.scale.set(1.12, 0.82, 1.08);
+      g.add(main);
+      const nMat = this.mat(nuggetColor, nuggetEmissive);
+      g.add(this.octa(0.18, nMat, -0.26, 0.56, 0.18));
+      g.add(this.octa(0.16, nMat, 0.26, 0.48, -0.14));
+      g.add(this.octa(0.14, nMat, 0.05, 0.68, 0.05));
+    } else if (type === 'crystal_node') {
+      const cry = this.textures.getVoxelMaterial('crystal');
+      const main = this.octa(0.34, cry, 0, 0.62, 0);
+      main.scale.set(0.75, 1.9, 0.75);
+      const s1 = this.octa(0.24, this.mat(0x6366f1, 0x312e81), -0.28, 0.38, 0.14);
+      s1.scale.set(0.75, 1.6, 0.75);
+      s1.rotation.z = 0.35;
+      const s2 = this.octa(0.24, this.mat(0x7dd3fc, 0x0284c7), 0.26, 0.42, -0.14);
+      s2.scale.set(0.75, 1.65, 0.75);
+      s2.rotation.z = -0.3;
+      g.add(main, s1, s2);
+    } else if (type === 'fiber_bush' || type === 'berry_bush') {
+      g.add(this.dodec(0.42, oakLeaves, 0, 0.32, 0));
+      g.add(this.dodec(0.28, this.mat(0x4cb550), 0.24, 0.26, 0.16));
+      g.add(this.dodec(0.26, this.mat(0x286e2e), -0.22, 0.26, -0.14));
+      if (type === 'berry_bush') {
+        const berry = this.mat(0xef4444, 0x450a0a);
+        for (const [bx, by, bz] of [[0.24, 0.48, 0.24], [-0.22, 0.46, 0.2], [0.06, 0.68, -0.12], [-0.14, 0.56, -0.22]]) {
+          g.add(this.octa(0.08, berry, bx, by, bz, false));
+        }
+      }
+    } else if (type === 'cactus') {
+      const cMat = this.mat(0x2f8a3c);
+      g.add(this.cyl(0.16, 0.19, 1.2, 6, cMat, 0, 0.6, 0));
+      const armL = this.cyl(0.1, 0.11, 0.45, 6, cMat, -0.28, 0.76, 0);
+      const jL = this.box(0.22, 0.16, 0.16, cMat, -0.18, 0.58, 0);
+      const armR = this.cyl(0.1, 0.11, 0.48, 6, cMat, 0.28, 0.64, 0);
+      const jR = this.box(0.22, 0.16, 0.16, cMat, 0.18, 0.46, 0);
+      g.add(armL, jL, armR, jR, this.octa(0.12, this.mat(0xf43f5e, 0x4c0519), 0, 1.26, 0, false));
+    } else if (type === 'wild_animal') {
+      const fur = this.mat(0xb37644);
+      const leg = this.mat(0x6b4223);
+      const body = this.cyl(0.2, 0.22, 0.66, 7, fur, 0, 0.52, 0);
+      body.rotation.z = Math.PI / 2;
+      g.add(body);
+      g.add(this.cyl(0.1, 0.14, 0.36, 6, this.mat(0xc78954), 0.34, 0.72, 0));
+      g.add(this.dodec(0.16, this.mat(0xc78954), 0.44, 0.88, 0));
+      g.add(this.cone(0.05, 0.28, 5, leg, 0.45, 1.1, 0.09, false));
+      g.add(this.cone(0.05, 0.28, 5, leg, 0.45, 1.1, -0.09, false));
+      for (const [lx, lz] of [[-0.22, -0.11], [-0.22, 0.11], [0.22, -0.11], [0.22, 0.11]]) {
+        g.add(this.cyl(0.05, 0.04, 0.44, 5, leg, lx, 0.22, lz));
+      }
+    } else if (type === 'dungeon_chest') {
+      g.add(this.box(0.78, 0.36, 0.56, this.textures.getVoxelMaterial('wood_plank'), 0, 0.18, 0));
+      // Vaulted cylindrical chest lid!
+      const lid = this.cyl(0.28, 0.28, 0.78, 8, this.textures.getVoxelMaterial('wood_bark'), 0, 0.36, 0);
+      lid.rotation.z = Math.PI / 2;
+      g.add(lid);
+      g.add(this.box(0.16, 0.24, 0.62, this.mat(0xfde047, 0x78350f), 0, 0.34, 0, false));
+    } else {
+      g.add(this.dodec(0.45, stone, 0, 0.3, 0));
+    }
+
+    return g;
+  }
+
+  // === 10 64-BIT LOW-POLY BASE BUILDINGS & 6 CASTLE TOWERS ===
+  createBuildingMesh(type: string): { root: THREE.Group; animPart?: THREE.Object3D; turretHead?: THREE.Object3D } {
+    const root = new THREE.Group();
+    const plank = this.textures.getVoxelMaterial('wood_plank');
+    const stone = this.textures.getVoxelMaterial('stone_block');
+    const bark = this.textures.getVoxelMaterial('wood_bark');
+    const roof = this.textures.getVoxelMaterial('roof_red');
+
+    if (type === 'wooden_wall') {
+      // Pointed log palisade wall!
+      for (const lx of [-0.36, -0.12, 0.12, 0.36]) {
+        root.add(this.cyl(0.11, 0.12, 0.96, 6, bark, lx, 0.48, 0));
+        root.add(this.cone(0.11, 0.22, 6, plank, lx, 1.07, 0));
+      }
+      root.add(this.box(0.96, 0.14, 0.26, plank, 0, 0.42, 0));
+      root.add(this.box(0.96, 0.14, 0.26, plank, 0, 0.78, 0));
+      return { root };
+    }
+    if (type === 'stone_wall') {
+      root.add(this.box(0.98, 1.18, 0.92, stone, 0, 0.59, 0));
+      root.add(this.box(0.32, 0.24, 0.32, stone, -0.32, 1.28, -0.28));
+      root.add(this.box(0.32, 0.24, 0.32, stone, 0.32, 1.28, 0.28));
+      return { root };
+    }
+    if (type === 'gate') {
+      root.add(this.cyl(0.13, 0.16, 1.35, 6, bark, -0.38, 0.67, 0));
+      root.add(this.cyl(0.13, 0.16, 1.35, 6, bark, 0.38, 0.67, 0));
+      root.add(this.box(1.02, 0.2, 0.28, bark, 0, 1.34, 0));
+      root.add(this.box(0.58, 0.82, 0.12, plank, 0, 0.44, 0));
+      return { root };
+    }
+    if (type === 'floor') {
+      root.add(this.box(1.0, 0.12, 1.0, plank, 0, 0.04, 0, false));
+      return { root };
+    }
+    if (type === 'roof') {
+      // Pitched 4-sided pyramid shingle roof!
+      const pir = this.cone(0.76, 0.56, 4, roof, 0, 1.98, 0);
+      pir.rotation.y = Math.PI / 4;
+      root.add(pir);
+      return { root };
+    }
+    if (type === 'storage_chest') {
+      root.add(this.box(0.76, 0.36, 0.56, plank, 0, 0.18, 0));
+      const lid = this.cyl(0.28, 0.28, 0.76, 8, bark, 0, 0.36, 0);
+      lid.rotation.z = Math.PI / 2;
+      root.add(lid);
+      root.add(this.box(0.16, 0.22, 0.62, this.mat(0xfde047), 0, 0.32, 0, false));
+      return { root };
+    }
+    if (type === 'workbench') {
+      root.add(this.box(0.88, 0.18, 0.76, plank, 0, 0.58, 0));
+      for (const [lx, lz] of [[-0.32, -0.26], [0.32, -0.26], [-0.32, 0.26], [0.32, 0.26]]) {
+        root.add(this.cyl(0.07, 0.08, 0.52, 6, bark, lx, 0.26, lz));
+      }
+      // Mini anvil & hammer on workbench
+      root.add(this.box(0.28, 0.16, 0.16, this.mat(0x475569), -0.18, 0.75, 0.04, false));
+      root.add(this.cyl(0.04, 0.04, 0.3, 5, this.mat(0xcbd5e1), 0.18, 0.72, -0.06, false));
+      return { root };
+    }
+    if (type === 'campfire') {
+      for (let i = 0; i < 7; i++) {
+        const a = (i / 7) * Math.PI * 2;
+        root.add(this.dodec(0.14, stone, Math.cos(a) * 0.36, 0.1, Math.sin(a) * 0.36));
+      }
+      const l1 = this.cyl(0.07, 0.07, 0.58, 6, bark, 0, 0.12, 0);
+      l1.rotation.z = Math.PI / 2;
+      const l2 = this.cyl(0.07, 0.07, 0.58, 6, bark, 0, 0.14, 0);
+      l2.rotation.x = Math.PI / 2;
+      root.add(l1, l2);
+      const flame = new THREE.Group();
+      flame.add(this.cone(0.24, 0.56, 6, this.mat(0xf97316, 0xea580c), 0, 0.42, 0, false));
+      flame.add(this.cone(0.14, 0.38, 5, this.mat(0xfde047, 0xfacc15), 0, 0.48, 0, false));
+      root.add(flame);
+      return { root, animPart: flame };
+    }
+    if (type === 'torch') {
+      root.add(this.cyl(0.06, 0.09, 0.94, 6, bark, 0, 0.47, 0));
+      root.add(this.cyl(0.11, 0.08, 0.14, 6, this.mat(0x475569), 0, 0.96, 0));
+      const flame = new THREE.Group();
+      flame.add(this.cone(0.14, 0.34, 6, this.mat(0xf97316, 0xea580c), 0, 1.15, 0, false));
+      flame.add(this.cone(0.08, 0.22, 5, this.mat(0xfef08a, 0xfacc15), 0, 1.18, 0, false));
+      root.add(flame);
+      return { root, animPart: flame };
+    }
+    if (type === 'farm_plot') {
+      root.add(this.box(0.96, 0.14, 0.96, this.textures.getVoxelMaterial('farm_soil'), 0, 0.07, 0, false));
+      const crops = new THREE.Group();
+      for (const [cx, cz] of [[-0.24, -0.24], [0.24, -0.24], [-0.24, 0.24], [0.24, 0.24]]) {
+        crops.add(this.cone(0.14, 0.32, 5, this.mat(0x4ade80), cx, 0.26, cz, false));
+      }
+      root.add(crops);
+      return { root, animPart: crops };
+    }
+
+    // === 6 ICONIC 64-BIT LOW-POLY CASTLE TOWERS ===
+    const towerMat =
+      type === 'archer_tower' ? plank :
+      type === 'magic_tower' ? this.mat(0x524378) :
+      type === 'ice_tower' ? this.mat(0x4f8cb8) :
+      type === 'fire_tower' ? this.mat(0x5e3636) :
+      type === 'tesla_tower' ? this.mat(0x475569) : stone;
+
+    // Octagonal 64-bit castle pedestal + tapered cylindrical shaft + battlement ring
+    root.add(this.cyl(0.5, 0.56, 0.38, 8, stone, 0, 0.19, 0));
+    root.add(this.cyl(0.36, 0.44, 1.18, 8, towerMat, 0, 0.95, 0));
+    root.add(this.cyl(0.48, 0.42, 0.22, 8, stone, 0, 1.62, 0));
+
+    const turretHead = new THREE.Group();
+    turretHead.position.set(0, 1.78, 0);
+    root.add(turretHead);
+
+    let animPart: THREE.Object3D | undefined;
+
+    if (type === 'archer_tower') {
+      // Conical medieval watchtower roof on 4 corner posts + rotating crossbow!
+      for (const [px, pz] of [[-0.28, -0.28], [0.28, -0.28], [-0.28, 0.28], [0.28, 0.28]]) {
+        root.add(this.cyl(0.05, 0.05, 0.58, 5, bark, px, 2.0, pz));
+      }
+      root.add(this.cone(0.58, 0.52, 8, roof, 0, 2.52, 0));
+      turretHead.add(this.box(0.56, 0.1, 0.12, bark, 0, 0.12, 0));
+      turretHead.add(this.cyl(0.05, 0.05, 0.65, 6, this.mat(0xe2e8f0), 0, 0.14, 0.14));
+      turretHead.children[1].rotation.x = Math.PI / 2;
+    } else if (type === 'cannon_tower') {
+      // Cylindrical iron fortress turret + heavy tilted cannon barrel + brass ring!
+      turretHead.add(this.cyl(0.34, 0.38, 0.32, 8, this.mat(0x272c36), 0, 0.14, 0));
+      const barrel = this.cyl(0.14, 0.19, 0.88, 8, this.mat(0x16191f), 0, 0.26, 0.28);
+      barrel.rotation.x = Math.PI / 2 - 0.18;
+      const ring = this.mesh(new THREE.TorusGeometry(0.17, 0.04, 6, 10), this.mat(0xf59e0b), 0, 0.24, 0.18, false);
+      turretHead.add(barrel, ring);
+    } else if (type === 'magic_tower') {
+      // Golden arcane halo ring + floating spinning octahedral violet crystal!
+      const halo = this.mesh(new THREE.TorusGeometry(0.38, 0.04, 6, 12), this.mat(0xfbbf24, 0x78350f), 0, 0.45, 0, false);
+      halo.rotation.x = Math.PI / 2;
+      const crystal = this.octa(0.34, this.mat(0xa855f7, 0x6b21a8), 0, 0.54, 0, false);
+      crystal.scale.set(0.85, 1.45, 0.85);
+      turretHead.add(halo, crystal);
+      animPart = crystal;
+    } else if (type === 'ice_tower') {
+      // Crown of frost spikes + floating spinning frost diamond!
+      for (let i = 0; i < 6; i++) {
+        const a = (i / 6) * Math.PI * 2;
+        const sp = this.cone(0.1, 0.34, 5, this.mat(0x7dd3fc, 0x0284c7), Math.cos(a) * 0.36, 0.14, Math.sin(a) * 0.36, false);
+        turretHead.add(sp);
+      }
+      const crystal = this.octa(0.36, this.mat(0x38bdf8, 0x0369a1), 0, 0.58, 0, false);
+      crystal.scale.set(0.8, 1.5, 0.8);
+      turretHead.add(crystal);
+      animPart = crystal;
+    } else if (type === 'fire_tower') {
+      // Flared obsidian brazier bowl + roaring conical flames!
+      turretHead.add(this.cyl(0.46, 0.28, 0.28, 8, this.mat(0x261515), 0, 0.14, 0));
+      const blaze = new THREE.Group();
+      blaze.add(this.cone(0.36, 0.68, 7, this.mat(0xef4444, 0xdc2626), 0, 0.52, 0, false));
+      blaze.add(this.cone(0.22, 0.48, 6, this.mat(0xfde047, 0xf97316), 0, 0.58, 0, false));
+      turretHead.add(blaze);
+      animPart = blaze;
+    } else if (type === 'tesla_tower') {
+      // Copper coil torus stack + faceted crackling plasma sphere!
+      turretHead.add(this.cyl(0.08, 0.12, 0.78, 8, this.mat(0xcbd5e1), 0, 0.38, 0));
+      for (const [ry, rad] of [[0.2, 0.34], [0.42, 0.28], [0.62, 0.22]]) {
+        const coil = this.mesh(new THREE.TorusGeometry(rad, 0.045, 6, 12), this.mat(0xf59e0b, 0x78350f), 0, ry, 0, false);
+        coil.rotation.x = Math.PI / 2;
+        turretHead.add(coil);
+      }
+      const orb = this.mesh(new THREE.IcosahedronGeometry(0.26, 0), this.mat(0x38bdf8, 0x0ea5e9), 0, 0.9, 0, false);
+      turretHead.add(orb);
+      animPart = orb;
+    }
+
+    return { root, animPart, turretHead };
+  }
+
+  createNameSprite(text: string, color = '#fde047'): THREE.Sprite {
+    const canvas = document.createElement('canvas');
+    canvas.width = 256;
+    canvas.height = 48;
+    const ctx = canvas.getContext('2d')!;
+    ctx.font = 'bold 20px "Courier New", monospace';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.lineWidth = 5;
+    ctx.strokeStyle = '#090c14';
+    ctx.strokeText(text, 128, 24);
+    ctx.fillStyle = color;
+    ctx.fillText(text, 128, 24);
+
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.magFilter = THREE.NearestFilter;
+    tex.minFilter = THREE.NearestFilter;
+    const mat = new THREE.SpriteMaterial({ map: tex, transparent: true, depthTest: false });
+    const sprite = new THREE.Sprite(mat);
+    sprite.scale.set(2.8, 0.52, 1);
+    sprite.renderOrder = 999;
+    return sprite;
+  }
+
+  updateNameSprite(sprite: THREE.Sprite, text: string, color = '#fde047'): void {
+    const mat = sprite.material as THREE.SpriteMaterial;
+    const tex = mat.map as THREE.CanvasTexture | null;
+    const canvas = tex?.image as HTMLCanvasElement | undefined;
+    if (!canvas) return;
+    const ctx = canvas.getContext('2d')!;
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    ctx.font = 'bold 20px "Courier New", monospace';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.lineWidth = 5;
+    ctx.strokeStyle = '#090c14';
+    ctx.strokeText(text, 128, 24);
+    ctx.fillStyle = color;
+    ctx.fillText(text, 128, 24);
+    tex!.needsUpdate = true;
+  }
+}

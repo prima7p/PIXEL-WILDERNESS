@@ -154,6 +154,10 @@ const ITEMS = {
     id: 'campfire', name: 'Campfire', category: 'building', rarity: 'common', maxStack: 10,
     buildingType: 'campfire', description: 'Provides warmth, light at night, and gentle health regeneration.'
   },
+  torch: {
+    id: 'torch', name: 'Base Torch', category: 'building', rarity: 'common', maxStack: 30,
+    buildingType: 'torch', description: 'Casts warm flickering light through nightfall and dark dungeons.'
+  },
   farm_plot: {
     id: 'farm_plot', name: 'Farm Plot', category: 'building', rarity: 'uncommon', maxStack: 20,
     buildingType: 'farm_plot', description: 'Grows wild berries automatically over time for sustainable food.'

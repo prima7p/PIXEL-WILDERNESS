@@ -120,6 +120,7 @@ class PixelWildernessApp {
     net.on('quests:update', ({ quests, achievements }) => {
       this.state.quests = quests || [];
       this.state.achievements = achievements || [];
+      this.ui.hud.updateQuestTracker(this.state.quests);
       if (!document.getElementById('panel-quests').classList.contains('hidden')) {
         this.ui.questMapUI.renderQuests();
       }

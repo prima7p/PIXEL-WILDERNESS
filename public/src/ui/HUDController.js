@@ -16,6 +16,29 @@ export class HUDController {
     this.minimapCtx = this.minimapCanvas.getContext('2d');
     this.minimapBox = document.getElementById('minimap-box');
     this.announcementTimer = null;
+
+    document.getElementById('hud-quest-tracker')?.addEventListener('click', () => {
+      this.app.ui.openModal('panel-quests');
+    });
+  }
+
+  updateQuestTracker(quests = []) {
+    const el = document.getElementById('hud-quest-tracker');
+    if (!el) return;
+    const claimable = quests.find((q) => q.completed && !q.claimed);
+    if (claimable) {
+      el.textContent = `🎁 Claim Reward: ${claimable.title}!`;
+      el.style.borderColor = '#4ade80';
+      return;
+    }
+    const active = quests.find((q) => !q.completed);
+    if (active) {
+      el.textContent = `📜 ${active.title} (${active.progress}/${active.targetCount})`;
+      el.style.borderColor = '#f5c542';
+    } else {
+      el.textContent = '🏆 All Quests Completed!';
+      el.style.borderColor = '#a855f7';
+    }
   }
 
   setVisible(visible) {
@@ -72,6 +95,7 @@ export class HUDController {
       const icon = s.isNight ? '🌙' : '☀';
       document.getElementById('hud-day-phase').textContent = `${icon} Day ${s.dayNumber} • ${s.timeLabel} (${s.phase})`;
       document.getElementById('hud-weather').textContent = s.weather.toUpperCase();
+      document.getElementById('hud-night-alert')?.classList.toggle('hidden', !s.isNight);
     }
 
     document.getElementById('hud-player-count').textContent = `👥 ${snap.players.length} Online`;

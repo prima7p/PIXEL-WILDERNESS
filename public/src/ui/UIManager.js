@@ -550,9 +550,23 @@ export class UIManager {
       else if (k === 'q') this.toggleModal('panel-quests');
       else if (k === 'm') this.toggleModal('panel-map');
       else if (k === 'p') this.toggleModal('panel-character');
+      else if (k === 'f') this._quickConsume(['cooked_meat', 'berries', 'raw_meat', 'water_flask'], 'No food/water in backpack!');
+      else if (k === 'h') this._quickConsume(['healing_potion', 'cooked_meat', 'berries'], 'No healing potion or food in backpack!');
       else if (e.key >= '1' && e.key <= '8') {
         this.hud.activateHotbarSlot(Number(e.key) - 1);
       }
     });
+  }
+
+  _quickConsume(priorityIds, emptyMsg) {
+    const slots = this.app.state.inventory?.slots || [];
+    for (const id of priorityIds) {
+      const idx = slots.findIndex((s) => s && s.itemId === id && s.quantity > 0);
+      if (idx !== -1) {
+        this.inventoryUI.useSlot(idx);
+        return;
+      }
+    }
+    this.toast(emptyMsg, 'info');
   }
 }

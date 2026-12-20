@@ -1,103 +1,113 @@
-# PIXEL WILDERNESS
-**Complete 2D Open World Survival + Tower Defense + Multiplayer Online Game (16-Bit Pixel Art)**
+# PIXEL WILDERNESS 3D
+**3D Voxel Open World Survival + Tower Defense + Multiplayer Online**
+*(Three.js + TypeScript + Vite + Node.js + Express + Socket.IO + SQLite — termasuk versi klasik 2D Phaser 3 di `/2d`)*
 
 ---
 
-## Ringkasan Teknologi (Framework Terbaik yang Digunakan)
+## Teknologi yang Digunakan
 
-| Lapisan | Teknologi | Alasan Dipilih |
-| :--- | :--- | :--- |
-| **Frontend Game Engine** | **Phaser 3** + HTML5 Canvas (`1280×720`, `pixelArt: true`) | Standar terbaik untuk game 2D browser; mendukung kamera top-down, animasi sprite, input keyboard/mouse, partikel, dan performa 60 FPS tanpa build step rumit. |
-| **UI & HUD** | **HTML5 + CSS3 Pixel Art Overlay** | Jauh lebih rapi, responsif, dan mudah dipelihara untuk Inventory Drag & Drop, Crafting, Chat, Room Lobby, dan Form Login/Register. |
-| **Backend & Multiplayer** | **Node.js + Express.js + Socket.IO** | Satu bahasa (JavaScript) untuk client & server, sinkronisasi real-time antar 2–10 pemain per room, reconnection otomatis, dan validasi server penuh. |
-| **Database** | **SQLite (`node:sqlite`, 12 tabel + siap migrasi PostgreSQL)** | Zero setup di Windows, menggunakan prepared statements aman, password di-hash dengan `scrypt` + random salt, mudah dipindah ke PostgreSQL cukup dengan mengganti `server/database/db.js`. |
-| **Audio & Pixel Art** | **Procedural 16-bit Pixel Art Generator + Web Audio Synth** | Langsung dapat dimainkan dengan grafis 16-bit konsisten & musik per-biome tanpa aset ilegal; mendukung drop-in sprite sheet PNG asli di `public/assets/`. |
+- **Frontend 3D**: **Three.js**, **TypeScript**, **Vite**, HTML5, CSS3 (WebGL baseline + fallback otomatis jika WebGL tidak tersedia)
+- **Visual Voxel**: Tekstur pixel art dengan `THREE.NearestFilter` (tajam tanpa blur), kamera **Orthographic Top-Down 3D**, shadow ringan, fog biome, `InstancedMesh` chunk terrain, dan folder aset siap pakai untuk model **Blender / Blockbench** (`client/public/assets/models/`).
+- **Backend & Multiplayer**: **Node.js**, **Express.js**, **Socket.IO** (Server-Authoritative, Room-based 2–10 pemain, anti-cheat validasi kecepatan/jarak/damage/crafting/building).
+- **Database**: **SQLite** (12 tabel + achievements, prepared statements, password hashing `scrypt` + random salt, siap dikembangkan ke PostgreSQL).
 
 ---
 
-## Fitur Utama yang Sudah Diimplementasikan
+## Fitur Utama
 
-1. **Karakter & Kontrol**: 8 animasi pixel-art (`Idle`, `Walk`, `Run`, `Attack`, `Gather`, `Build`, `Hurt`, `Death`), 4 kelas karakter (`Ranger`, `Knight`, `Arcanist`, `Engineer`), 6 warna skin, Name Tag, Level & XP, Respawn otomatis.
-2. **Open World 5 Biome (Seeded Chunk Streaming)**:
-   - **Green Forest** (Spawn aman, pohon, batu, danau, beri, rusa, Slime, Goblin, Wolf, Boss *Forest Guardian*)
-   - **Snow Mountain** (Salju, es, pinus, kristal, Ice Slime, Frost Wolf, Snow Golem, Boss *Frost King*)
-   - **Desert** (Pasir, kaktus, oasis air minum, bijih emas, Scorpion, Sand Worm, Desert Raider, Boss *Desert Colossus*)
-   - **Dark Swamp** (Lumpur, kolam racun, pohon mati, kabut, Poison Slime, Swamp Zombie, Shadow Creature, Boss *Swamp Abomination*)
-   - **Ancient Dungeon** (Ruangan & lorong batu, jebakan duri, peti harta, Skeleton, Dark Knight, Ancient Guardian, Boss *Ancient Dragon*)
-3. **Sistem Survival Server-Synced**: Day/Night cycle, cuaca dinamis (`Clear`, `Rain`, `Snow`, `Sandstorm`, `Fog`), `Health`, `Stamina`, `Hunger`, `Thirst`, `Temperature`, efek racun & kehangatan Campfire.
-4. **Resource Gathering & Inventory Drag-and-Drop**: 24 slot tas, 8 slot hotbar (`1–8`), 3 slot equipment (`Weapon`, `Armor`, `Tool`), tooltip rarity, dan penyimpanan otomatis ke SQLite.
-5. **Crafting & Base Building**: 25+ resep crafting, Grid Build Mode dengan ghost preview + rotasi (`R`), 9 bangunan markas (`Wooden Wall`, `Stone Wall`, `Gate`, `Floor`, `Roof`, `Storage Chest`, `Workbench`, `Campfire`, `Farm Plot`), upgrade, repair, dan hak akses pemilik.
-6. **Tower Defense (6 Tower Otomatis)**: `Archer Tower`, `Cannon Tower` (AoE), `Magic Tower` (jarak jauh), `Ice Tower` (slow 45%), `Fire Tower` (AoE + burn), dan `Tesla Tower` (chain lightning 3 target), lengkap dengan upgrade Lv.1–5 dan mode target (`Nearest`, `Lowest HP`, `Strongest`).
-7. **Multiplayer Online & Security**: Create/Join Room, Room Code, Lobby, Host controls (Start, Settings, Kick), Chat + slash commands (`/help`, `/unstuck`, `/save`, `/time`, `/weather`, `/boss`), validasi anti-cheat di server.
-8. **Quests, Achievements & Save System**: 8 quest berhadiah + 6 achievement + SQLite 12 tabel + Register/Login aman.
+1. **Dunia 3D Voxel 5 Biome (Seeded Chunk Streaming)**: *Green Forest*, *Snow Mountain*, *Desert (+ Oasis)*, *Dark Swamp*, dan *Ancient Dungeon (+ Jebakan & Peti)*.
+2. **Karakter 3D Voxel (8 Animasi & Gear Terlihat)**: 4 kelas (*Ranger, Knight, Arcanist, Engineer*), 6 warna skin, animasi `Idle`, `Walk`, `Run`, `Attack`, `Gather`, `Build`, `Hurt`, `Death`, Name Tag 3D, serta senjata & armor 3D yang langsung terlihat saat di-equip.
+3. **Survival Server-Synced**: Siklus Siang/Malam + pencahayaan matahari/bulan + lentera malam, Cuaca 3D (*Clear, Rain, Snow, Sandstorm, Fog*), `Health`, `Stamina`, `Hunger`, `Thirst`, `Temperature`.
+4. **Gathering, Inventory Drag-Drop & Crafting**: 10+ jenis resource, 24 slot tas, 8 slot hotbar (`1–8`), 3 slot equipment, 25+ resep crafting tervalidasi server.
+5. **Base Building 3D & 6 Tower Pertahanan Otomatis**: 10 bangunan (*Wooden/Stone Wall, Gate, Floor, Roof, Storage Chest, Workbench, Campfire, Base Torch, Farm Plot*) + 6 Tower beranimasi (*Archer, Cannon AoE, Magic, Ice Slow, Fire Burn, Tesla Chain Lightning*) dengan upgrade Lv.1–5 & pilihan target.
+6. **Monster AI 3D & 5 Boss Kolosal**: 16 monster biome (7-state AI + night raid) + 5 Boss (*Forest Guardian, Frost King, Desert Colossus, Swamp Abomination, Ancient Dragon* bersayap 3D) dengan Boss Health Bar & skill khusus.
+7. **Multiplayer Online, Quest & Save/Load SQLite**: Register/Login aman, Create/Join Room, Room Lobby + Host Controls (Start/Settings/Kick), Chat + `/help`, Quests & Achievements, dan auto-save saat bermain atau disconnect.
 
 ---
 
-## Cara Menjalankan Secara Lokal
+## Panduan Lengkap Menjalankan Game (Untuk Pemula)
 
-### Prasyarat
-- **Node.js v22+** (disarankan v24, sudah terpasang di mesin Anda)
+### 1. Memasang Node.js
+- Unduh dan pasang **Node.js v22 atau v24 LTS** dari https://nodejs.org.
+- Pastikan berhasil dengan membuka terminal:
+  ```powershell
+  node -v
+  npm -v
+  ```
 
-### Langkah Menjalankan
+### 2. Membuka Proyek di Visual Studio Code
+- Buka **VS Code** → **File → Open Folder** → pilih folder `PIXEL-WILDERNESS`.
+- Buka terminal terpadu di VS Code dengan menekan **`Ctrl + ` `** (atau menu **Terminal → New Terminal**).
+
+### 3. Menginstal Dependency
 ```powershell
-# 1. Install dependensi (cukup sekali)
 npm install
-
-# 2. (Opsional) Salin .env.example menjadi .env untuk mengatur PORT atau SESSION_SECRET
-Copy-Item .env.example .env
-
-# 3. Jalankan server game
-npm start
 ```
-Buka browser modern (Chrome / Edge / Firefox) dan kunjungi:
-**`http://localhost:3000`**
+
+### 4. Mengatur File Environment (`.env`)
+- Salin file contoh `.env.example` menjadi `.env`:
+  ```powershell
+  Copy-Item .env.example .env
+  ```
+- Anda bisa mengubah `PORT` (default `3000`) atau `SESSION_SECRET` di dalam `.env`.
+
+### 5. Menjalankan Frontend & Backend
+Ada dua cara yang sama-sama mudah:
+
+- **Cara A — Mode Development (Live Reload otomatis untuk 3D TypeScript + Server bersamaan)**:
+  ```powershell
+  npm run dev
+  ```
+  Lalu buka **`http://localhost:5173`** di browser! *(Vite otomatis menyambungkan `/api` dan `/socket.io` ke backend `localhost:3000`).*
+
+- **Cara B — Mode Build & Produksi (1 Server di port 3000)**:
+  ```powershell
+  npm run build
+  npm start
+  ```
+  Lalu buka **`http://localhost:3000`** di browser! *(Versi 2D klasik tetap dapat dibuka di `http://localhost:3000/2d`).*
+
+### 6. Membuka Game di Browser
+- Gunakan **Google Chrome**, **Microsoft Edge**, atau **Firefox** versi terbaru pada PC/Laptop.
+- Pastikan WebGL / Hardware Acceleration aktif (jika tidak tersedia, halaman fallback otomatis menawarkan versi 2D).
+
+### 7. Membuat Room
+1. Di **Main Menu**, masukkan nama di panel **Survivor Profile** (Guest, Login, atau Register).
+2. Klik **▶ PLAY (QUICK START)** untuk langsung masuk dunia 3D, **ATAU** klik **🌍 CREATE ROOM / WORLD** → atur Seed, Max Players (2–10), Difficulty → klik **OPEN ROOM LOBBY**.
+
+### 8. Menguji Multiplayer dengan Dua Browser
+1. Di **Browser 1 (Host)**: buat room lewat **CREATE ROOM / WORLD → OPEN ROOM LOBBY**, lalu salin **Room Code (6 huruf)**.
+2. Buka **Browser 2 / Jendela Incognito** ke URL yang sama (`http://localhost:5173` saat `npm run dev`, atau `http://localhost:3000` saat `npm start`).
+3. Di **Browser 2**: isi nama berbeda, klik **ENTER AS GUEST**, lalu klik **🔗 JOIN ROOM BY CODE**, tempel kode room, dan klik **JOIN CODE**.
+4. Di **Browser 1 (Host)**: klik **▶ START 3D ADVENTURE** — kedua pemain akan langsung muncul dan bergerak secara real-time di dunia 3D yang sama!
+
+### 9. Menghentikan Server
+- Klik jendela terminal VS Code tempat server berjalan, lalu tekan **`Ctrl + C`** (tekan `Y` lalu `Enter` jika diminta konfirmasi).
 
 ---
 
-## Cara Menguji Multiplayer (2–4 Pemain)
-
-1. Buka **`http://localhost:3000`** di browser utama Anda.
-2. Masuk sebagai Guest atau Register akun baru, lalu klik **CREATE WORLD / ROOM** → **OPEN ROOM LOBBY**.
-3. Salin **6-digit Room Code** yang tampil di Lobby.
-4. Buka tab baru / jendela **Incognito** (atau komputer lain di Wi-Fi yang sama) ke `http://localhost:3000`.
-5. Pilih nama/kelas berbeda, klik **JOIN ROOM BY CODE**, masukkan Room Code, lalu klik **JOIN CODE**.
-6. Di browser Host, klik **START ADVENTURE** — kedua pemain langsung masuk ke dunia yang sama secara real-time!
-
----
-
-## Kontrol Permainan
+## Kontrol Permainan 3D
 
 | Tombol | Fungsi |
 | :--- | :--- |
-| `W A S D` / `Arrow Keys` | Bergerak |
-| `Shift` | Lari (Sprint — menggunakan Stamina) |
-| `Klik Kiri` | Menyerang monster / Menebang-menambang resource / Memilih bangunan / Menempatkan bangunan (Build Mode) |
-| `Klik Kanan` / `Esc` | Keluar dari Build Mode / Tutup menu |
-| `E` | Quick Gather resource terdekat, panen Farm, atau ambil/minum air di dekat Danau/Oasis |
-| `R` | Putar rotasi bangunan saat Build Mode |
-| `1` – `8` | Gunakan / pasang item dari Hotbar |
-| `I` / `C` / `B` | Buka **Inventory**, **Crafting**, **Building & Towers** |
-| `Q` / `M` / `P` | Buka **Quests**, **World Map**, **Character Stats** |
-| `Enter` | Buka Chat Multiplayer (ketik `/help` untuk daftar perintah) |
+| `W A S D` / `Arrow Keys` | Bergerak searah kamera 3D |
+| `Shift` | Berlari (Sprint — memakai Stamina) |
 | `Scroll Mouse` | Zoom kamera masuk / keluar |
+| `Klik Kiri` (atau tahan) | Menyerang / Menebang / Menambang / Memilih bangunan / Menempatkan bangunan |
+| `Klik Kanan` / `Esc` | Keluar Build Mode / Pause Menu |
+| `R` | Putar bangunan saat Build Mode |
+| `E` | Interaksi cepat (tebang/panen/ambil air di dekat danau atau oasis) |
+| `F` / `H` | Makan cepat / Minum Healing Potion cepat |
+| `1` – `8` | Gunakan / pasang item dari Hotbar |
+| `I` / `C` / `B` / `Q` / `M` / `P` | Buka **Inventory**, **Crafting**, **Build & Towers**, **Quests**, **World Map**, **Stats** |
+| `Enter` | Chat Multiplayer (`/help`, `/unstuck`, `/save`, `/time night`, `/boss`) |
 
 ---
 
-## Menjalankan Automated Tests
+## Menjalankan Pengujian Otomatis
 
 ```powershell
+npm run typecheck
+npm run build
 npm test
 ```
-
----
-
-## Panduan Deployment Produksi
-
-1. Siapkan server VPS / Cloud (Railway, Render, Fly.io, atau Ubuntu VPS) dengan Node.js 24+.
-2. Set environment variables:
-   - `PORT=3000` (atau port platform)
-   - `SESSION_SECRET=<string acak minimal 64 karakter>`
-   - `DB_PATH=/var/data/pixel_wilderness.db` (volume persisten)
-3. Gunakan reverse proxy **Nginx** atau **Caddy** dengan HTTPS (WSS WebSocket support untuk Socket.IO).
-4. **Upgrade ke PostgreSQL**: ganti implementasi adapter query di `server/database/db.js` ke paket `pg` dengan menjaga metode `run/get/all/transaction`.
-5. **Mengganti Sprite Pixel Art Kustom**: letakkan file PNG/audio Anda di `public/assets/{sprites,tiles,monsters,towers,buildings,audio,ui}` dan daftarkan di `public/assets/manifest.json`.

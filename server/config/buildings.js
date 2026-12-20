@@ -43,8 +43,14 @@ const BUILDINGS = {
   campfire: {
     id: 'campfire', name: 'Campfire', isTower: false, solid: true, passableByPlayers: false,
     maxHp: 130, cost: { wood: 6, stone: 4 }, upgradeCost: { wood: 6, coal: 4 }, maxLevel: 3,
-    warmthRadius: 150, healPerSec: 2.5,
+    warmthRadius: 160, healPerSec: 2.5, lightRadius: 210,
     description: 'Keeps players warm, illuminates the night, and slowly restores HP.'
+  },
+  torch: {
+    id: 'torch', name: 'Base Torch', isTower: false, solid: false, passableByPlayers: true,
+    maxHp: 70, cost: { wood: 2, fiber: 1 }, upgradeCost: { wood: 3, coal: 2 }, maxLevel: 3,
+    warmthRadius: 75, lightRadius: 175,
+    description: 'Illuminates your base and dungeon paths with warm flickering flame.'
   },
   farm_plot: {
     id: 'farm_plot', name: 'Farm Plot', isTower: false, solid: false, passableByPlayers: true,

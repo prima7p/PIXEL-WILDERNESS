@@ -24,6 +24,8 @@ export class WorldScene extends Phaser.Scene {
     this.lastInputSent = '';
     this.lastInputAt = 0;
     this.currentBiome = 'green_forest';
+    this.lastHoldActionAt = 0;
+    this.lastDustAt = 0;
   }
 
   create() {
@@ -34,6 +36,20 @@ export class WorldScene extends Phaser.Scene {
     this.chunkRenderer = new ChunkRenderer(this);
     this.vfx = new VFXSystem(this);
     this.buildPreview = new BuildPreview(this);
+
+    // Interactive world-space hover tooltip & hovered tower range indicator
+    this.hoverRangeCircle = this.add.circle(0, 0, 120, 0x38bdf8, 0.06)
+      .setStrokeStyle(1.5, 0x38bdf8, 0.45)
+      .setDepth(410)
+      .setVisible(false);
+    this.hoverLabel = this.add.text(0, 0, '', {
+      fontFamily: '"Courier New", monospace',
+      fontSize: '11px',
+      fontStyle: 'bold',
+      color: '#fef9c3',
+      backgroundColor: 'rgba(10, 15, 24, 0.86)',
+      padding: { x: 6, y: 3 }
+    }).setOrigin(0.5, 1).setDepth(550).setVisible(false);
 
     // Keyboard controls: WASD + Arrow keys + Shift sprint + R rotate + E water/interact
     this.keys = this.input.keyboard.addKeys({
@@ -219,7 +235,13 @@ export class WorldScene extends Phaser.Scene {
     net.on('resource:depleted', (ev) => {
       const r = this.resources.get(ev.uid);
       if (r) {
-        this.vfx.spawnExplosionRing(ev.x, ev.y, 24, 0x86efac);
+        const burstColor =
+          ev.type?.includes('tree') ? 0x8a5832 :
+          ev.type === 'gold_vein' || ev.type === 'dungeon_chest' ? 0xfde047 :
+          ev.type === 'crystal_node' ? 0x38bdf8 :
+          ev.type === 'berry_bush' ? 0xef4444 : 0x94a3b8;
+        this.vfx.spawnExplosionRing(ev.x, ev.y, 24, burstColor);
+        this.vfx.spawnPixelBurst(ev.x, ev.y, burstColor, 12, 95);
         r.container.destroy();
         this.resources.delete(ev.uid);
       }
@@ -391,6 +413,7 @@ export class WorldScene extends Phaser.Scene {
       this._upsertPlayer(p, false);
       if (p.id === this.selfPlayerId && p.biome && p.biome !== this.currentBiome) {
         this.currentBiome = p.biome;
+        this.vfx.setBiome(p.biome);
         window.PW_APP?.audio.setBiome(p.biome);
       }
     }
@@ -462,7 +485,9 @@ export class WorldScene extends Phaser.Scene {
     if (!entry) {
       const container = this.add.container(node.x, node.y);
       const texKey = this.textures.exists(`res_${node.type}`) ? `res_${node.type}` : 'res_rock';
-      const sprite = this.add.image(0, node.type.includes('tree') ? -8 : 0, texKey).setOrigin(0.5, 0.55);
+      const sprite = this.add.image(0, node.type.includes('tree') ? -11 : -2, texKey)
+        .setOrigin(0.5, 0.58)
+        .setScale(0.84);
       const hpBg = this.add.rectangle(0, 16, 26, 4, 0x0f172a, 0.85).setVisible(false);
       const hpFill = this.add.rectangle(-12, 16, 24, 2, 0x4ade80, 1).setOrigin(0, 0.5).setVisible(false);
       container.add([sprite, hpBg, hpFill]);
@@ -553,10 +578,35 @@ export class WorldScene extends Phaser.Scene {
     for (const m of this.monsters.values()) m.update(dtSec);
 
     // Update grid Build Preview under cursor
+    const ptr = this.input.activePointer;
+    const wp = this.cameras.main.getWorldPoint(ptr.x, ptr.y);
     if (this.buildPreview.activeType) {
-      const ptr = this.input.activePointer;
-      const wp = this.cameras.main.getWorldPoint(ptr.x, ptr.y);
       this.buildPreview.update(wp.x, wp.y, this._selfX(), this._selfY());
+      this.hoverLabel.setVisible(false);
+      this.hoverRangeCircle.setVisible(false);
+    } else if (window.PW_APP && !window.PW_APP.isModalBlockingCanvas()) {
+      this._updateHoverInspection(wp.x, wp.y);
+
+      // Hold Left-Click for smooth auto-gather / auto-attack
+      const nowMs = performance.now();
+      if (ptr.leftButtonDown() && nowMs - this.lastHoldActionAt > 440) {
+        const m = this._findNearestMonsterAt(wp.x, wp.y, 44);
+        if (m) {
+          this.lastHoldActionAt = nowMs;
+          this._performAttack(wp.x, wp.y, m.uid);
+        } else {
+          const r = this._findResourceAt(wp.x, wp.y, 34);
+          if (r) {
+            this.lastHoldActionAt = nowMs;
+            window.PW_APP.network.send('resource:gather', { nodeUid: r.uid }).then((res) => {
+              if (res.ok) window.PW_APP.audio.playSfx('gather');
+            });
+          }
+        }
+      }
+    } else {
+      this.hoverLabel.setVisible(false);
+      this.hoverRangeCircle.setVisible(false);
     }
 
     // Send movement input to server only when changed or every 100ms while moving
@@ -574,12 +624,62 @@ export class WorldScene extends Phaser.Scene {
       sprint = this.keys.shift.isDown;
     }
 
-    const sig = `${dx},${dy},${sprint ? 1 : 0}`;
     const now = performance.now();
+    // Spawn crisp footstep dust puffs when sprinting!
+    if (sprint && (dx !== 0 || dy !== 0) && now - this.lastDustAt > 150) {
+      this.lastDustAt = now;
+      this.vfx.spawnFootDust(this._selfX(), this._selfY());
+    }
+
+    const sig = `${dx},${dy},${sprint ? 1 : 0}`;
     if (sig !== this.lastInputSent || ((dx !== 0 || dy !== 0) && now - this.lastInputAt > 120)) {
       this.lastInputSent = sig;
       this.lastInputAt = now;
       app.network.sendFast('player:input', { dx, dy, sprint });
     }
+  }
+
+  _updateHoverInspection(wx, wy) {
+    const monster = this._findNearestMonsterAt(wx, wy, 40);
+    if (monster) {
+      this.hoverRangeCircle.setVisible(false);
+      this.hoverLabel
+        .setText(`${monster.label.text} — Click to Attack`)
+        .setPosition(monster.container.x, monster.container.y - (monster.isBoss ? 54 : 36))
+        .setVisible(true);
+      return;
+    }
+
+    const bld = this._findBuildingAt(wx, wy, 24);
+    if (bld) {
+      const b = bld.data;
+      const hint = b.type === 'farm_plot' && b.state?.ready ? 'Click to Harvest!' : 'Click to Inspect / Upgrade';
+      this.hoverLabel
+        .setText(`${b.name} Lv.${b.level} (${b.hp}/${b.maxHp}) • ${hint}`)
+        .setPosition(b.x, b.y - 26)
+        .setVisible(true);
+
+      const def = window.PW_APP?.network.catalog?.buildings?.[b.type];
+      if (b.isTower && def?.range) {
+        const effRange = Math.round(def.range * (1 + (b.level - 1) * 0.08));
+        this.hoverRangeCircle.setPosition(b.x, b.y).setRadius(effRange).setVisible(true);
+      } else {
+        this.hoverRangeCircle.setVisible(false);
+      }
+      return;
+    }
+
+    const res = this._findResourceAt(wx, wy, 30);
+    if (res) {
+      this.hoverRangeCircle.setVisible(false);
+      this.hoverLabel
+        .setText(`${res.data.name} (${res.data.hp}/${res.data.maxHp}) • Hold Click / E`)
+        .setPosition(res.data.x, res.data.y - 26)
+        .setVisible(true);
+      return;
+    }
+
+    this.hoverLabel.setVisible(false);
+    this.hoverRangeCircle.setVisible(false);
   }
 }

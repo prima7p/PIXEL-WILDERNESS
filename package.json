@@ -1,19 +1,26 @@
 {
   "name": "pixel-wilderness",
-  "version": "1.0.0",
-  "description": "Pixel Wilderness — 2D Open World Survival Tower Defense Multiplayer Game (Phaser 3 + Node.js + Socket.IO + SQLite)",
+  "version": "2.0.0",
+  "description": "Pixel Wilderness 3D — 3D Voxel Open World Survival Tower Defense Multiplayer Game (Three.js + TypeScript + Vite + Node.js + Socket.IO + SQLite)",
   "main": "server/server.js",
   "scripts": {
+    "dev": "concurrently -k -n SERVER,CLIENT -c green,cyan \"node --watch server/server.js\" \"vite\"",
+    "dev:server": "node --watch server/server.js",
+    "dev:client": "vite",
+    "typecheck": "tsc --noEmit",
+    "build": "tsc --noEmit && vite build",
     "start": "node server/server.js",
-    "dev": "node --watch server/server.js",
     "test": "node --test tests/game.test.js"
   },
   "keywords": [
-    "phaser3",
+    "threejs",
+    "typescript",
+    "vite",
+    "voxel",
+    "3d-game",
     "multiplayer",
     "survival",
     "tower-defense",
-    "pixel-art",
     "socket.io",
     "sqlite"
   ],
@@ -21,9 +28,14 @@
   "dependencies": {
     "express": "^4.21.2",
     "phaser": "^3.88.2",
-    "socket.io": "^4.8.1"
+    "socket.io": "^4.8.1",
+    "socket.io-client": "^4.8.1",
+    "three": "^0.172.0"
   },
   "devDependencies": {
-    "socket.io-client": "^4.8.1"
+    "@types/three": "^0.172.0",
+    "concurrently": "^9.1.2",
+    "typescript": "^5.7.3",
+    "vite": "^6.1.0"
   }
 }

@@ -1,3 +1,4 @@
+const fs = require('fs');
 const path = require('path');
 const http = require('http');
 const express = require('express');
@@ -58,10 +59,25 @@ function createGameServer(options = {}) {
     });
   });
 
-  // Frontend static files
+  // Frontend static files: serve built 3D Voxel client at / and preserve classic 2D client at /2d
+  const clientDistDir = path.resolve(__dirname, '../client/dist');
   const publicDir = path.resolve(__dirname, '../public');
+  const has3DBuild = fs.existsSync(path.join(clientDistDir, 'index.html'));
+
+  app.use('/2d', express.static(publicDir));
+  app.get('/2d/*', (_req, res) => {
+    res.sendFile(path.join(publicDir, 'index.html'));
+  });
+
+  if (has3DBuild) {
+    app.use(express.static(clientDistDir));
+  }
   app.use(express.static(publicDir));
+
   app.get('*', (_req, res) => {
+    if (has3DBuild) {
+      return res.sendFile(path.join(clientDistDir, 'index.html'));
+    }
     res.sendFile(path.join(publicDir, 'index.html'));
   });
 

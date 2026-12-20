@@ -1,0 +1,274 @@
+import * as THREE from 'three';
+import { SKIN_HEX, toWorldX, toWorldZ } from '../core/constants.ts';
+import type { PlayerState } from '../core/types.ts';
+import type { VoxelModels } from '../world/VoxelModels.ts';
+
+/**
+ * 64-Bit Low-Poly 3D Hero Character (N64 / Valheim / Tunic aesthetic).
+ * Articulated tapered limbs, sculpted headgear per class, flowing cape,
+ * curved low-poly bow / tapered broadswords / plate armor overlays,
+ * all 8 animations, billboard Name Tag, and HP Bar.
+ */
+export class VoxelPlayer {
+  public readonly id: number;
+  public readonly isLocal: boolean;
+  public readonly root = new THREE.Group();
+  private readonly bodyGroup = new THREE.Group();
+  private readonly models: VoxelModels;
+
+  private head!: THREE.Group;
+  private leftArm!: THREE.Group;
+  private rightArm!: THREE.Group;
+  private leftLeg!: THREE.Mesh;
+  private rightLeg!: THREE.Mesh;
+  private cape!: THREE.Mesh;
+  private headgear = new THREE.Group();
+  private armorGroup = new THREE.Group();
+  private weaponGroup = new THREE.Group();
+
+  private nameSprite: THREE.Sprite;
+  private hpBarFill: THREE.Mesh;
+
+  public targetPos = new THREE.Vector3();
+  private targetYaw = 0;
+  private animPhase = 0;
+  private currentAnim = 'idle';
+  private skinColor = 'emerald';
+  private characterClass = 'ranger';
+  private lastWeapon: string | null = null;
+  private lastArmor: string | null = null;
+  private lastLabel = '';
+
+  constructor(models: VoxelModels, data: PlayerState, isLocal: boolean) {
+    this.models = models;
+    this.id = data.id;
+    this.isLocal = isLocal;
+    this.skinColor = data.skinColor || 'emerald';
+    this.characterClass = data.characterClass || 'ranger';
+
+    this.root.add(this.bodyGroup);
+    this._buildBody();
+
+    this.lastLabel = `${data.name} Lv.${data.level}`;
+    this.nameSprite = models.createNameSprite(this.lastLabel, isLocal ? '#fde047' : '#e2e8f0');
+    this.nameSprite.position.set(0, 2.38, 0);
+    this.root.add(this.nameSprite);
+
+    const hpBg = models.box(0.95, 0.1, 0.06, models.mat(0x0f172a), 0, 1.98, 0, false);
+    this.hpBarFill = models.box(0.9, 0.07, 0.08, models.mat(isLocal ? 0x4ade80 : 0x60a5fa), 0, 1.98, 0, false);
+    this.root.add(hpBg, this.hpBarFill);
+
+    this.sync(data, true);
+  }
+
+  private _buildBody(): void {
+    this.bodyGroup.clear();
+    const m = this.models;
+    const baseColor = new THREE.Color(SKIN_HEX[this.skinColor] || '#48c774');
+    const darkColor = baseColor.clone().multiplyScalar(0.62);
+    const tunicMat = m.mat(baseColor.getHex());
+    const capeMat = m.mat(darkColor.getHex());
+    const skinMat = m.mat(0xf2c9a0);
+    const bootMat = m.mat(0x4a3222);
+
+    // Tapered boots/legs
+    this.leftLeg = m.cyl(0.11, 0.1, 0.46, 6, bootMat, -0.15, 0.23, 0);
+    this.rightLeg = m.cyl(0.11, 0.1, 0.46, 6, bootMat, 0.15, 0.23, 0);
+    this.bodyGroup.add(this.leftLeg, this.rightLeg);
+
+    // Tapered heroic torso + belt
+    const torso = m.cyl(0.28, 0.22, 0.62, 7, tunicMat, 0, 0.74, 0);
+    const belt = m.cyl(0.24, 0.24, 0.1, 7, m.mat(0x472c18), 0, 0.54, 0);
+    const buckle = m.box(0.12, 0.1, 0.08, m.mat(0xf59e0b), 0, 0.54, 0.23, false);
+    this.bodyGroup.add(torso, belt, buckle);
+
+    // Flowing low-poly adventurer cape
+    this.cape = m.box(0.46, 0.62, 0.07, capeMat, 0, 0.74, -0.24);
+    this.cape.rotation.x = 0.16;
+    this.bodyGroup.add(this.cape);
+
+    this.armorGroup = new THREE.Group();
+    this.armorGroup.position.set(0, 0.74, 0);
+    this.bodyGroup.add(this.armorGroup);
+
+    // Articulated arms with shoulder pauldrons
+    this.leftArm = new THREE.Group();
+    this.leftArm.position.set(-0.36, 0.96, 0);
+    this.leftArm.add(m.dodec(0.13, capeMat, 0, 0, 0));
+    this.leftArm.add(m.cyl(0.08, 0.07, 0.46, 6, tunicMat, 0, -0.22, 0));
+
+    this.rightArm = new THREE.Group();
+    this.rightArm.position.set(0.36, 0.96, 0);
+    this.rightArm.add(m.dodec(0.13, capeMat, 0, 0, 0));
+    this.rightArm.add(m.cyl(0.08, 0.07, 0.46, 6, tunicMat, 0, -0.22, 0));
+
+    this.weaponGroup = new THREE.Group();
+    this.weaponGroup.position.set(0, -0.42, 0.16);
+    this.rightArm.add(this.weaponGroup);
+    this.bodyGroup.add(this.leftArm, this.rightArm);
+
+    // Sculpted faceted low-poly head + eyes
+    this.head = new THREE.Group();
+    this.head.position.set(0, 1.28, 0);
+    this.head.add(m.dodec(0.26, skinMat, 0, 0, 0));
+    this.head.add(m.box(0.07, 0.07, 0.05, m.mat(0x111827), -0.09, 0.02, 0.23, false));
+    this.head.add(m.box(0.07, 0.07, 0.05, m.mat(0x111827), 0.09, 0.02, 0.23, false));
+
+    this.headgear = new THREE.Group();
+    this._buildHeadgear();
+    this.head.add(this.headgear);
+    this.bodyGroup.add(this.head);
+
+    this.lastWeapon = null;
+    this.lastArmor = null;
+  }
+
+  private _buildHeadgear(): void {
+    const m = this.models;
+    this.headgear.clear();
+    if (this.characterClass === 'ranger') {
+      // Conical green archer cap + red feather plume
+      this.headgear.add(m.cyl(0.32, 0.34, 0.06, 7, m.mat(0x1c4a2b), 0, 0.16, 0));
+      const cap = m.cone(0.24, 0.36, 7, m.mat(0x286e3d), 0, 0.34, -0.04);
+      cap.rotation.x = -0.25;
+      const feather = m.cone(0.05, 0.3, 5, m.mat(0xef4444), 0.2, 0.32, -0.05, false);
+      feather.rotation.z = -0.45;
+      this.headgear.add(cap, feather);
+    } else if (this.characterClass === 'knight') {
+      // Cylindrical steel greathelm + red battle crest
+      this.headgear.add(m.cyl(0.27, 0.29, 0.34, 8, m.mat(0x94a3b8), 0, 0.14, 0));
+      this.headgear.add(m.box(0.24, 0.06, 0.08, m.mat(0x0f172a), 0, 0.08, 0.26, false));
+      this.headgear.add(m.cone(0.08, 0.34, 6, m.mat(0xdc2626), 0, 0.42, -0.04, false));
+    } else if (this.characterClass === 'mage') {
+      // Classic 64-bit pointed wizard hat with golden star band!
+      this.headgear.add(m.cyl(0.42, 0.44, 0.06, 9, m.mat(0x4c2c8c), 0, 0.16, 0));
+      this.headgear.add(m.cyl(0.25, 0.26, 0.06, 8, m.mat(0xf59e0b), 0, 0.21, 0, false));
+      const tip = m.cone(0.24, 0.56, 8, m.mat(0x6d44bd), 0, 0.48, -0.05);
+      tip.rotation.x = -0.22;
+      this.headgear.add(tip);
+    } else {
+      // Engineer dome helm with glowing cyan goggles
+      this.headgear.add(m.cyl(0.24, 0.31, 0.2, 8, m.mat(0xf0b429), 0, 0.19, 0));
+      this.headgear.add(m.cyl(0.08, 0.08, 0.08, 6, m.mat(0x38bdf8, 0x0284c7), -0.1, 0.14, 0.25, false));
+      this.headgear.add(m.cyl(0.08, 0.08, 0.08, 6, m.mat(0x38bdf8, 0x0284c7), 0.1, 0.14, 0.25, false));
+      this.headgear.children[1].rotation.x = Math.PI / 2;
+      this.headgear.children[2].rotation.x = Math.PI / 2;
+    }
+  }
+
+  private _syncEquipment(weapon: string | null | undefined, armor: string | null | undefined): void {
+    const m = this.models;
+    const w = weapon || null;
+    if (w !== this.lastWeapon) {
+      this.lastWeapon = w;
+      this.weaponGroup.clear();
+      if (w === 'bow') {
+        // Curved low-poly wooden bow arc + bowstring + arrow!
+        const arc = m.mesh(new THREE.TorusGeometry(0.36, 0.04, 5, 10, Math.PI), m.mat(0x8a5832), 0, 0, 0.12);
+        arc.rotation.y = Math.PI / 2;
+        const string = m.cyl(0.012, 0.012, 0.7, 4, m.mat(0xfef3c7), 0, 0, 0.12, false);
+        const arrow = m.cyl(0.02, 0.02, 0.56, 4, m.mat(0xe2e8f0), 0, 0, 0.3, false);
+        arrow.rotation.x = Math.PI / 2;
+        this.weaponGroup.add(arc, string, arrow);
+      } else if (w) {
+        const bladeColor =
+          w === 'dragon_blade' ? 0xf97316 :
+          w === 'iron_sword' ? 0xe2e8f0 :
+          w === 'stone_sword' ? 0x94a3b8 : 0xa66d3f;
+        const emissive = w === 'dragon_blade' ? 0xb91c1c : 0x000000;
+        const hilt = m.cyl(0.04, 0.04, 0.26, 6, m.mat(0x5c3a1f), 0, 0, 0);
+        hilt.rotation.x = Math.PI / 2;
+        const guard = m.box(0.32, 0.07, 0.08, m.mat(0xf59e0b), 0, 0, 0.14, false);
+        const blade = m.box(0.12, 0.05, 0.64, m.mat(bladeColor, emissive), 0, 0, 0.48);
+        const tip = m.cone(0.08, 0.24, 4, m.mat(bladeColor, emissive), 0, 0, 0.92);
+        tip.rotation.x = Math.PI / 2;
+        this.weaponGroup.add(hilt, guard, blade, tip);
+      }
+    }
+
+    const a = armor || null;
+    if (a !== this.lastArmor) {
+      this.lastArmor = a;
+      this.armorGroup.clear();
+      if (a === 'iron_armor') {
+        this.armorGroup.add(m.cyl(0.32, 0.26, 0.5, 7, m.mat(0x94a3b8), 0, 0.02, 0));
+        this.armorGroup.add(m.octa(0.11, m.mat(0x38bdf8, 0x0284c7), 0, 0.1, 0.28, false));
+      } else if (a === 'leather_armor') {
+        this.armorGroup.add(m.cyl(0.31, 0.25, 0.48, 7, m.mat(0x8a5224), 0, 0.02, 0));
+      }
+    }
+  }
+
+  sync(data: PlayerState, snap = false): void {
+    const wx = toWorldX(data.x);
+    const wz = toWorldZ(data.y);
+    if (!snap) {
+      const dx = wx - this.targetPos.x;
+      const dz = wz - this.targetPos.z;
+      if (Math.hypot(dx, dz) > 0.015) this.targetYaw = Math.atan2(dx, dz);
+    }
+    this.targetPos.set(wx, 0, wz);
+    if (snap) this.root.position.copy(this.targetPos);
+
+    if (data.skinColor !== this.skinColor || data.characterClass !== this.characterClass) {
+      this.skinColor = data.skinColor || 'emerald';
+      this.characterClass = data.characterClass || 'ranger';
+      this._buildBody();
+    }
+
+    this._syncEquipment(data.equipment?.weapon, data.equipment?.armor);
+
+    const nextLabel = `${data.name} Lv.${data.level}`;
+    if (nextLabel !== this.lastLabel) {
+      this.lastLabel = nextLabel;
+      this.models.updateNameSprite(this.nameSprite, nextLabel, this.isLocal ? '#fde047' : '#e2e8f0');
+    }
+
+    const ratio = Math.max(0.01, Math.min(1, data.hp / Math.max(1, data.maxHp)));
+    this.hpBarFill.scale.x = ratio;
+    this.hpBarFill.position.x = -0.45 * (1 - ratio);
+
+    this.currentAnim = data.anim || 'idle';
+  }
+
+  update(dtSec: number): void {
+    this.root.position.lerp(this.targetPos, Math.min(1, dtSec * 14));
+    const diff = Math.atan2(Math.sin(this.targetYaw - this.bodyGroup.rotation.y), Math.cos(this.targetYaw - this.bodyGroup.rotation.y));
+    this.bodyGroup.rotation.y += diff * Math.min(1, dtSec * 12);
+
+    const speed = this.currentAnim === 'run' ? 14 : this.currentAnim === 'walk' ? 9 : 4;
+    this.animPhase += dtSec * speed;
+
+    this.bodyGroup.rotation.x = 0;
+    this.bodyGroup.position.y = 0;
+    this.leftLeg.rotation.x = 0;
+    this.rightLeg.rotation.x = 0;
+    this.leftArm.rotation.x = 0;
+    this.rightArm.rotation.x = 0;
+    this.cape.rotation.x = 0.16;
+
+    if (this.currentAnim === 'death') {
+      this.bodyGroup.rotation.x = -Math.PI / 2;
+      this.bodyGroup.position.y = 0.22;
+      return;
+    }
+
+    if (this.currentAnim === 'walk' || this.currentAnim === 'run') {
+      const amp = this.currentAnim === 'run' ? 0.78 : 0.52;
+      this.leftLeg.rotation.x = Math.sin(this.animPhase) * amp;
+      this.rightLeg.rotation.x = -Math.sin(this.animPhase) * amp;
+      this.leftArm.rotation.x = -Math.sin(this.animPhase) * amp * 0.8;
+      this.rightArm.rotation.x = Math.sin(this.animPhase) * amp * 0.8;
+      this.bodyGroup.position.y = Math.abs(Math.sin(this.animPhase)) * 0.08;
+      this.cape.rotation.x = 0.38 + Math.sin(this.animPhase) * 0.14;
+      if (this.currentAnim === 'run') this.bodyGroup.rotation.x = 0.14;
+    } else if (this.currentAnim === 'attack' || this.currentAnim === 'gather' || this.currentAnim === 'build') {
+      this.rightArm.rotation.x = -1.25 + Math.sin(this.animPhase * 2.2) * 0.92;
+    } else if (this.currentAnim === 'hurt') {
+      this.bodyGroup.rotation.x = -0.25;
+      this.bodyGroup.position.y = 0.08;
+    } else {
+      this.bodyGroup.position.y = Math.sin(this.animPhase * 0.7) * 0.03;
+    }
+  }
+}
