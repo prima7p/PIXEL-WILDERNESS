@@ -11,13 +11,27 @@ export class BuildingSprite {
     this.container = scene.add.container(data.x, data.y);
 
     const texKey = scene.textures.exists(`bld_${data.type}`) ? `bld_${data.type}` : 'bld_wooden_wall';
-    this.sprite = scene.add.sprite(0, data.isTower ? -4 : 0, texKey);
+    this.sprite = scene.add.sprite(0, data.isTower || data.type === 'base_core' ? -6 : 0, texKey, 0);
     this.sprite.setOrigin(0.5, 0.5);
+    const frameW = scene.textures.get(texKey)?.get(0)?.width || 64;
+    this.baseScale = frameW >= 120 ? 0.28 : frameW >= 60 ? 0.5 : 1.0;
+    this.sprite.setScale(this.baseScale); // Adaptive crisp scaling for 128x160 towers/core & 64x64 buildings
     this.sprite.setAngle(data.rotation || 0);
     this.sprite.setInteractive({ useHandCursor: true });
     this.sprite.setData('buildingUid', data.uid);
 
-    this.container.add(this.sprite);
+    // Play 4-frame looping animation for Sanctuary Core, Campfire, Torch & Elemental Towers
+    const animKey = `${texKey}_anim`;
+    if (scene.anims.exists(animKey)) {
+      this.sprite.play(animKey);
+    }
+
+    // Aura ring for Sanctuary Core, Warhorn Beacon & Engineer Overdrive Towers (zero-cost vector vs heavy GPU glow FBO!)
+    this.auraRing = scene.add.circle(0, 0, data.type === 'base_core' ? 24 : 20, data.type === 'base_core' ? 0x38bdf8 : 0xfacc15, 0.14)
+      .setStrokeStyle(1.5, data.type === 'base_core' ? 0x38bdf8 : 0xfacc15, 0.75)
+      .setVisible(data.type === 'base_core');
+
+    this.container.add([this.auraRing, this.sprite]);
 
     // Upgrade level badge
     this.levelBadge = scene.add.text(11, -15, `L${data.level || 1}`, {
@@ -45,7 +59,11 @@ export class BuildingSprite {
   updateData(data) {
     this.data = data;
     this.sprite.setAngle(data.rotation || 0);
-    this.levelBadge.setText(`L${data.level || 1}`);
+    const nextLvText = `L${data.level || 1}`;
+    if (this._lastLvText !== nextLvText) {
+      this._lastLvText = nextLvText;
+      this.levelBadge.setText(nextLvText);
+    }
     this.levelBadge.setVisible(data.isTower || data.level > 1);
 
     const ratio = Math.max(0, Math.min(1, data.hp / Math.max(1, data.maxHp)));
@@ -56,10 +74,18 @@ export class BuildingSprite {
     this.hpFill.setFillStyle(ratio < 0.35 ? 0xef4444 : 0x38bdf8);
 
     this.readyDot.setVisible(Boolean(data.type === 'farm_plot' && data.state?.ready));
+    this.auraRing.setVisible(Boolean(data.type === 'base_core' || data.type === 'aura_tower' || data.overdriveActive));
+    if (data.overdriveActive || data.type === 'aura_tower') {
+      this.auraRing.setFillStyle(0xfacc15, 0.16).setStrokeStyle(2, 0xfde047, 0.9);
+    } else if (data.type === 'base_core') {
+      this.auraRing.setFillStyle(0x38bdf8, 0.14).setStrokeStyle(1.5, 0x7dd3fc, 0.8);
+    }
 
-    // Depth layering: floors below players, roofs above players, walls/towers Y-sorted
+    // Depth layering: floors & traps below players/monsters, roofs above players, walls/towers Y-sorted
     if (data.type === 'floor' || data.type === 'farm_plot') {
       this.container.setDepth(5);
+    } else if (data.type === 'spike_trap' || data.type === 'slime_trap') {
+      this.container.setDepth(6);
     } else if (data.type === 'roof') {
       this.container.setDepth(200);
       this.sprite.setAlpha(0.72);
@@ -71,8 +97,8 @@ export class BuildingSprite {
   pulseFire() {
     this.scene.tweens.add({
       targets: this.sprite,
-      scaleX: 1.18,
-      scaleY: 0.9,
+      scaleX: this.baseScale * 1.18,
+      scaleY: this.baseScale * 0.9,
       duration: 75,
       yoyo: true
     });

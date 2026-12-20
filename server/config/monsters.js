@@ -151,6 +151,19 @@ const MONSTERS = {
     ]
   },
 
+  // === BLOOD MOON SIEGE RAIDER ===
+  siege_golem: {
+    id: 'siege_golem', name: 'Blood Moon Demolisher', biome: 'green_forest', isBoss: false, isSiege: true,
+    maxHp: 320, damage: 28, buildingDamageMult: 1.85, speed: 74, aggroRange: 980, attackRange: 48, attackCooldownMs: 1350,
+    xp: 135, fleeThreshold: 0,
+    loot: [
+      { item: 'iron_ore', min: 3, max: 6, chance: 0.9 },
+      { item: 'gold_ore', min: 2, max: 4, chance: 0.75 },
+      { item: 'crystal', min: 2, max: 4, chance: 0.7 },
+      { item: 'rare_material', min: 1, max: 1, chance: 0.45 }
+    ]
+  },
+
   // === 5 BIOME BOSSES ===
   forest_guardian: {
     id: 'forest_guardian', name: 'Forest Guardian', biome: 'green_forest', isBoss: true,

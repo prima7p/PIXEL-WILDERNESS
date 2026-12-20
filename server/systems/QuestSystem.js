@@ -24,9 +24,9 @@ class QuestSystem {
 
   recordBuild(player, buildingDef) {
     if (buildingDef.isTower) {
-      this._advance(player, (q) => q.targetType === 'build' && q.targetKey === 'any_tower', 1);
+      this._advance(player, (q) => q.targetType === 'build' && (q.targetKey === 'any_tower' || q.targetKey === buildingDef.id), 1);
     } else {
-      this._advance(player, (q) => q.targetType === 'build' && q.targetKey === 'any_base', 1);
+      this._advance(player, (q) => q.targetType === 'build' && (q.targetKey === 'any_base' || q.targetKey === buildingDef.id), 1);
     }
     if ((player.stats.built || 0) >= 10) {
       this.unlockAchievement(player, 'master_builder');
@@ -64,6 +64,31 @@ class QuestSystem {
       }
       if (count >= 5) {
         this.unlockAchievement(player, 'world_traveler');
+      }
+      this.world.savePlayerAsync(player);
+    }
+  }
+
+  recordLandmarkDiscovery(player, landmarkId) {
+    if (!Array.isArray(player.stats.discoveredLandmarks)) {
+      player.stats.discoveredLandmarks = [];
+    }
+    if (!player.stats.discoveredLandmarks.includes(landmarkId)) {
+      player.stats.discoveredLandmarks.push(landmarkId);
+      const count = player.stats.discoveredLandmarks.length;
+      for (const q of player.quests || []) {
+        if (!q.completed && q.targetType === 'landmark') {
+          q.progress = Math.min(q.targetCount, count);
+          if (q.progress >= q.targetCount) {
+            q.completed = true;
+            this.world.emitToPlayer(player, 'quest:completed', { code: q.code, title: q.title });
+          }
+          this.world.repo.savePlayerQuest(player.id, q.questId, q);
+          this.world.emitPlayerQuests(player);
+        }
+      }
+      if (count >= 5) {
+        this.unlockAchievement(player, 'titan_seeker');
       }
       this.world.savePlayerAsync(player);
     }

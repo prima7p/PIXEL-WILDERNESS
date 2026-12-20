@@ -15,11 +15,27 @@ class SurvivalSystem {
     this.weather = worldManager.worldRow?.weather || 'clear';
     this.weatherTimerSec = 90;
     this.dayLengthSec = worldManager.settings?.dayLengthSec || 240;
+    this.bloodMoonOverride = false;
+    this.waveNumber = 0;
     this.wasNight = this.isNight();
   }
 
   isNight() {
     return this.timeOfDay >= 0.72 || this.timeOfDay < 0.20;
+  }
+
+  isBloodMoon() {
+    const interval = this.world.adminService?.modifiers?.bloodMoonIntervalDays || 3;
+    return this.isNight() && (this.bloodMoonOverride || this.dayNumber % interval === 0);
+  }
+
+  triggerBloodMoon() {
+    this.timeOfDay = 0.74;
+    this.bloodMoonOverride = true;
+    this.world.emitRoomEvent('world:announcement', {
+      text: `BLOOD MOON RISES! Siege Demolishers march toward your Sanctuary Core!`,
+      type: 'danger'
+    });
   }
 
   getPhaseName() {
@@ -39,6 +55,7 @@ class SurvivalSystem {
   update(dtSec, now) {
     // Advance Day/Night clock
     const prevNight = this.isNight();
+    const prevBloodMoon = this.isBloodMoon();
     this.timeOfDay += dtSec / this.dayLengthSec;
     if (this.timeOfDay >= 1.0) {
       this.timeOfDay -= 1.0;
@@ -46,20 +63,42 @@ class SurvivalSystem {
     }
 
     const currNight = this.isNight();
+    const currBloodMoon = this.isBloodMoon();
     if (!prevNight && currNight) {
-      this.world.emitRoomEvent('world:announcement', {
-        text: `Night ${this.dayNumber} has fallen! Monsters grow fierce and march toward your base!`,
-        type: 'warning'
-      });
+      if (currBloodMoon) {
+        this.world.emitRoomEvent('world:announcement', {
+          text: `BLOOD MOON (Night ${this.dayNumber})! Siege Demolishers & hordes surge toward your base!`,
+          type: 'danger'
+        });
+      } else {
+        this.world.emitRoomEvent('world:announcement', {
+          text: `Night ${this.dayNumber} has fallen! Monsters grow fierce and march toward your base!`,
+          type: 'warning'
+        });
+      }
     } else if (prevNight && !currNight) {
-      this.world.emitRoomEvent('world:announcement', {
-        text: `Dawn of Day ${this.dayNumber}! You survived the night.`,
-        type: 'success'
-      });
-      // Grant night_survivor achievement to alive players
-      for (const player of this.world.players.values()) {
-        if (player.alive) {
-          this.world.questSystem.unlockAchievement(player, 'night_survivor');
+      if (prevBloodMoon) {
+        this.bloodMoonOverride = false;
+        this.world.emitRoomEvent('world:announcement', {
+          text: `DAWN OF DAY ${this.dayNumber}! You survived the Blood Moon (+150 Bonus XP)!`,
+          type: 'success'
+        });
+        for (const player of this.world.players.values()) {
+          if (player.alive) {
+            this.world.combatSystem.awardXp(player, 150);
+            this.world.questSystem.unlockAchievement(player, 'blood_moon_survivor');
+            this.world.questSystem.unlockAchievement(player, 'night_survivor');
+          }
+        }
+      } else {
+        this.world.emitRoomEvent('world:announcement', {
+          text: `Dawn of Day ${this.dayNumber}! You survived the night.`,
+          type: 'success'
+        });
+        for (const player of this.world.players.values()) {
+          if (player.alive) {
+            this.world.questSystem.unlockAchievement(player, 'night_survivor');
+          }
         }
       }
     }
@@ -90,6 +129,14 @@ class SurvivalSystem {
   }
 
   _updatePlayerVitals(player, dtSec, now) {
+    if (player.gm?.godMode) {
+      player.hp = player.maxHp;
+      player.stamina = player.maxStamina;
+      player.hunger = player.maxHunger;
+      player.thirst = player.maxThirst;
+      player.poisonUntil = 0;
+      return;
+    }
     const biomeId = this.world.generator.getBiomeAtPixel(player.x, player.y);
     if (player.currentBiome !== biomeId) {
       player.currentBiome = biomeId;
@@ -100,17 +147,21 @@ class SurvivalSystem {
     const armorItem = player.equipment?.armor ? ITEMS[player.equipment.armor] : null;
     const tempResist = armorItem?.tempResist || 0;
 
-    // Check nearby campfires and roof shelter
-    let nearCampfire = false;
+    // Check nearby campfires, sanctuary core, torches, and roof shelter
+    let nearWarmth = false;
+    let healRate = 0;
     let underRoof = false;
     for (const b of this.world.buildingSystem.buildings.values()) {
       const def = BUILDINGS[b.type];
-      if (!def) continue;
+      if (!def || b.hp <= 0) continue;
       const bx = b.gridX * TILE_SIZE + TILE_SIZE / 2;
       const by = b.gridY * TILE_SIZE + TILE_SIZE / 2;
       const dist = Math.hypot(player.x - bx, player.y - by);
-      if (b.type === 'campfire' && dist <= (def.warmthRadius || 150)) {
-        nearCampfire = true;
+      if (def.warmthRadius && dist <= def.warmthRadius) {
+        nearWarmth = true;
+        if (def.healPerSec) {
+          healRate = Math.max(healRate, def.healPerSec);
+        }
       }
       if (def.providesShelter && dist <= TILE_SIZE * 1.4) {
         underRoof = true;
@@ -145,15 +196,15 @@ class SurvivalSystem {
       if (this.weather === 'snow') targetTemp -= 10;
       if (this.weather === 'sandstorm') targetTemp += 7;
     }
-    if (nearCampfire) {
+    if (nearWarmth) {
       targetTemp = Math.max(targetTemp + 16, 22);
     }
     // Smooth interpolation toward ambient temperature
     player.temperature += (targetTemp - player.temperature) * Math.min(1, dtSec * 0.4);
 
-    // Campfire gentle healing
-    if (nearCampfire && player.hp < player.maxHp && player.hunger > 15) {
-      player.hp = Math.min(player.maxHp, player.hp + 3.0 * dtSec);
+    // Campfire / Sanctuary Core gentle healing
+    if (healRate > 0 && player.hp < player.maxHp && player.hunger > 15) {
+      player.hp = Math.min(player.maxHp, player.hp + healRate * dtSec);
     }
 
     // Starvation / Dehydration damage
@@ -162,7 +213,7 @@ class SurvivalSystem {
     }
 
     // Extreme temperature stress (mitigated by armor/roof/campfire)
-    if (!nearCampfire && !underRoof) {
+    if (!nearWarmth && !underRoof) {
       if (player.temperature < -2) {
         const chillDmg = (Math.abs(player.temperature + 2) * 0.18) * (1 - tempResist);
         this.world.combatSystem.applyEnvironmentDamage(player, chillDmg * dtSec, 'cold', now);
@@ -197,6 +248,8 @@ class SurvivalSystem {
       timeLabel: this.getTimeLabel(),
       phase: this.getPhaseName(),
       isNight: this.isNight(),
+      isBloodMoon: this.isBloodMoon(),
+      waveNumber: this.waveNumber,
       weather: this.weather
     };
   }

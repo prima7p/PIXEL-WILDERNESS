@@ -75,27 +75,9 @@ const TILES = {
 const SOLID_TILES = new Set([TILES.WATER, TILES.DUNGEON_WALL]);
 
 const CHARACTER_CLASSES = {
-  ranger: {
-    id: 'ranger',
-    name: 'Ranger',
-    bonus: '+15% Move Speed, +10% Bow Damage',
-    speedMult: 1.12,
-    maxHpBonus: 0,
-    attackBonus: 2,
-    gatherBonus: 1
-  },
-  knight: {
-    id: 'knight',
-    name: 'Knight',
-    bonus: '+30 Max HP, +4 Melee Damage',
-    speedMult: 0.98,
-    maxHpBonus: 30,
-    attackBonus: 4,
-    gatherBonus: 0
-  },
   mage: {
     id: 'mage',
-    name: 'Arcanist',
+    name: 'Mage',
     bonus: '+25 Max Stamina, +20% XP Gain',
     speedMult: 1.03,
     maxHpBonus: 5,
@@ -103,13 +85,53 @@ const CHARACTER_CLASSES = {
     gatherBonus: 1,
     xpMult: 1.2
   },
+  warrior: {
+    id: 'warrior',
+    name: 'Warrior',
+    bonus: '+20 Max HP, +5 Melee Damage, +10% Crit',
+    speedMult: 1.04,
+    maxHpBonus: 20,
+    attackBonus: 5,
+    gatherBonus: 1,
+    critBonus: 0.1
+  },
+  ranger: {
+    id: 'ranger',
+    name: 'Archer',
+    bonus: '+15% Move Speed, +15% Bow Damage',
+    speedMult: 1.15,
+    maxHpBonus: 0,
+    attackBonus: 2,
+    gatherBonus: 1
+  },
+  rogue: {
+    id: 'rogue',
+    name: 'Rogue',
+    bonus: '+20% Move Speed, +20% Attack Speed, +15% Crit',
+    speedMult: 1.2,
+    maxHpBonus: 0,
+    attackBonus: 3,
+    gatherBonus: 1,
+    attackSpeedMult: 0.8,
+    critBonus: 0.15
+  },
+  knight: {
+    id: 'knight',
+    name: 'Knight',
+    bonus: '+35 Max HP, +4 Melee Damage, +3 Defense',
+    speedMult: 0.98,
+    maxHpBonus: 35,
+    attackBonus: 4,
+    defenseBonus: 3,
+    gatherBonus: 0
+  },
   builder: {
     id: 'builder',
-    name: 'Engineer',
+    name: 'Blacksmith',
     bonus: '+35% Gather Power, +20% Building HP',
     speedMult: 1.0,
     maxHpBonus: 15,
-    attackBonus: 1,
+    attackBonus: 2,
     gatherBonus: 4,
     buildHpMult: 1.2
   }

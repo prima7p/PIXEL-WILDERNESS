@@ -38,5 +38,6 @@ export const DEFAULT_SETTINGS = {
   muted: false,
   showMinimap: true,
   showDamageNumbers: true,
+  enablePostFX: false,
   cameraZoom: 1.25
 };

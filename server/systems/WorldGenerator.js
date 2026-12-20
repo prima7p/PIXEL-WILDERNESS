@@ -64,6 +64,55 @@ class WorldGenerator {
       { bossType: 'swamp_abomination', biome: 'dark_swamp', tileX: 130, tileY: 130, name: 'Blighted Bog Heart' },
       { bossType: 'ancient_dragon', biome: 'ancient_dungeon', tileX: 134, tileY: 26, name: 'Dragon Sanctum' }
     ];
+
+    // 5 Monumental 128x128 Pixel-Art Titan Landmarks (interactive Open-World POIs!)
+    this.titanLandmarks = [
+      {
+        id: 'landmark_titan_sword',
+        biome: 'green_forest',
+        tileX: 70,
+        tileY: 66,
+        name: "Fallen Titan's Blade",
+        blessingName: 'Grove Titan Might',
+        loot: { wood: 8, crystal: 2, healing_potion: 1 }
+      },
+      {
+        id: 'landmark_frozen_crown',
+        biome: 'snow_mountain',
+        tileX: 44,
+        tileY: 42,
+        name: 'Glacial Crown Monolith',
+        blessingName: 'Frost Titan Resilience',
+        loot: { iron_ore: 6, crystal: 3, rare_material: 1 }
+      },
+      {
+        id: 'landmark_sun_skull',
+        biome: 'desert',
+        tileX: 46,
+        tileY: 110,
+        name: 'Colossus Sand Skull',
+        blessingName: 'Solar Titan Fortune',
+        loot: { gold_ore: 8, crystal: 2, rare_material: 1 }
+      },
+      {
+        id: 'landmark_blight_idol',
+        biome: 'dark_swamp',
+        tileX: 114,
+        tileY: 114,
+        name: 'Sunken Blight Totem',
+        blessingName: 'Bog Titan Vitality',
+        loot: { coal: 8, crystal: 3, rare_material: 1 }
+      },
+      {
+        id: 'landmark_dragon_gate',
+        biome: 'ancient_dungeon',
+        tileX: 118,
+        tileY: 42,
+        name: 'Astral Dragon Gate',
+        blessingName: 'Astral Titan Ascension',
+        loot: { gold_ore: 8, crystal: 5, rare_material: 2 }
+      }
+    ];
   }
 
   /**
@@ -118,11 +167,17 @@ class WorldGenerator {
     if (distSpawn <= 3.2) return TILES.STONE_PATH;
     if (distSpawn <= 8) return TILES.GRASS;
 
-    // Keep boss shrines walkable
+    // Keep boss shrines & Titan Landmarks walkable with carved plazas
     for (const s of this.bossShrines) {
       const ds = Math.hypot(tx - s.tileX, ty - s.tileY);
       if (ds <= 5) {
         return s.biome === 'ancient_dungeon' ? TILES.DUNGEON_FLOOR : TILES.STONE_PATH;
+      }
+    }
+    for (const lm of this.titanLandmarks) {
+      const dl = Math.hypot(tx - lm.tileX, ty - lm.tileY);
+      if (dl <= 4) {
+        return lm.biome === 'ancient_dungeon' ? TILES.DUNGEON_FLOOR : TILES.STONE_PATH;
       }
     }
 
@@ -233,7 +288,10 @@ class WorldGenerator {
   }
 
   _nearBossShrine(tx, ty, radius) {
-    return this.bossShrines.some((s) => Math.hypot(tx - s.tileX, ty - s.tileY) <= radius);
+    return (
+      this.bossShrines.some((s) => Math.hypot(tx - s.tileX, ty - s.tileY) <= radius) ||
+      this.titanLandmarks.some((l) => Math.hypot(tx - l.tileX, ty - l.tileY) <= Math.max(4, radius - 1))
+    );
   }
 
   _pickResourceNode(biome, tile, tx, ty, r) {
@@ -311,6 +369,14 @@ class WorldGenerator {
         name: s.name,
         x: s.tileX * TILE_SIZE,
         y: s.tileY * TILE_SIZE
+      })),
+      titanLandmarks: this.titanLandmarks.map((l) => ({
+        id: l.id,
+        biome: l.biome,
+        name: l.name,
+        blessingName: l.blessingName,
+        x: l.tileX * TILE_SIZE + TILE_SIZE / 2,
+        y: l.tileY * TILE_SIZE + TILE_SIZE / 2
       }))
     };
   }

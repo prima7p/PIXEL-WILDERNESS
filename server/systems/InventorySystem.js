@@ -206,11 +206,14 @@ class InventorySystem {
   recalculatePlayerDerivedStats(player) {
     const cls = CHARACTER_CLASSES[player.characterClass] || CHARACTER_CLASSES.ranger;
     const armor = player.equipment?.armor ? ITEMS[player.equipment.armor] : null;
+    const perks = player.stats?.perks || {};
     const levelBonusHp = (player.level - 1) * 12;
-    player.maxHp = PLAYER_DEFAULTS.BASE_MAX_HP + (cls.maxHpBonus || 0) + (armor?.maxHpBonus || 0) + levelBonusHp;
+    const perkBonusHp = (Number(perks.vital_heart) || 0) * 30;
+    const perkBonusStamina = (Number(perks.arcane_battery) || 0) * 20;
+    player.maxHp = PLAYER_DEFAULTS.BASE_MAX_HP + (cls.maxHpBonus || 0) + (armor?.maxHpBonus || 0) + levelBonusHp + perkBonusHp;
     player.hp = Math.min(player.hp, player.maxHp);
-    player.defense = armor?.defense || 0;
-    player.maxStamina = PLAYER_DEFAULTS.BASE_MAX_STAMINA + (player.characterClass === 'mage' ? 25 : 0);
+    player.defense = (armor?.defense || 0) + (cls.defenseBonus || 0);
+    player.maxStamina = PLAYER_DEFAULTS.BASE_MAX_STAMINA + (player.characterClass === 'mage' ? 25 : 0) + perkBonusStamina;
   }
 
   getResourceSummary(player) {

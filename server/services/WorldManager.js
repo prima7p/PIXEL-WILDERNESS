@@ -26,7 +26,7 @@ const QuestSystem = require('../systems/QuestSystem');
  * broadcasts snapshots, and persists state to SQLite.
  */
 class WorldManager {
-  constructor({ roomCode, worldRow, settings, repo, io }) {
+  constructor({ roomCode, worldRow, settings, repo, io, adminService = null }) {
     this.roomCode = roomCode;
     this.worldRow = worldRow;
     this.worldId = worldRow.id;
@@ -37,10 +37,12 @@ class WorldManager {
     };
     this.repo = repo;
     this.io = io;
+    this.adminService = adminService;
 
     this.players = new Map(); // playerId -> active player state
     this.socketToPlayerId = new Map(); // socketId -> playerId
     this.loadedChunks = new Map(); // "cx,cy" -> chunk object
+    this.landmarkCooldowns = new Map(); // landmarkId -> readyAt timestamp
 
     // Instantiate modular game systems
     this.generator = new WorldGenerator(this.seed);
@@ -153,7 +155,7 @@ class WorldManager {
       y: isSameWorld ? dbPlayer.y : spawnCenter + (Math.random() - 0.5) * 80,
       worldId: this.worldId,
       equipment: dbPlayer.equipment || { weapon: null, armor: null, tool: null },
-      stats: dbPlayer.stats || { kills: 0, bossesKilled: 0, built: 0, visitedBiomes: ['green_forest'] },
+      stats: dbPlayer.stats || { kills: 0, bossesKilled: 0, built: 0, visitedBiomes: ['green_forest'], perks: {} },
       inventory,
       alive: true,
       respawnAt: 0,
@@ -166,8 +168,12 @@ class WorldManager {
       anim: 'idle',
       currentBiome: 'green_forest',
       poisonUntil: 0,
+      shieldUntil: 0,
+      skillCooldownUntil: 0,
+      pendingPerkQueue: [],
       lastAttackAt: 0,
       lastGatherAt: 0,
+      gm: { godMode: false, freeBuild: false, noCooldown: false },
       sentChunks: new Set()
     };
 
@@ -233,14 +239,27 @@ class WorldManager {
    */
   validateMovementSpeed(player, targetX, targetY, dtSec) {
     const cls = CHARACTER_CLASSES[player.characterClass] || CHARACTER_CLASSES.ranger;
+    const swiftMult = 1 + (Number(player.stats?.perks?.swift_boots) || 0) * 0.1;
     const maxSpeed =
       PLAYER_DEFAULTS.BASE_SPEED *
       (cls.speedMult || 1) *
+      swiftMult *
       PLAYER_DEFAULTS.SPRINT_MULTIPLIER *
       PLAYER_DEFAULTS.ANTI_CHEAT_SPEED_TOLERANCE;
     const dist = Math.hypot(targetX - player.x, targetY - player.y);
     const maxDist = maxSpeed * Math.max(0.05, dtSec);
-    return dist <= maxDist;
+    if (dist > maxDist) {
+      this.repo.addAuditLog({
+        actorUserId: player.userId,
+        actorName: player.name,
+        category: 'anticheat',
+        action: 'SPEED_HACK_BLOCKED',
+        target: this.roomCode,
+        details: `Moved ${Math.round(dist)}px > max ${Math.round(maxDist)}px in ${dtSec.toFixed(2)}s`
+      });
+      return false;
+    }
+    return true;
   }
 
   tick() {
@@ -276,7 +295,8 @@ class WorldManager {
 
     if (moving) {
       const cls = CHARACTER_CLASSES[player.characterClass] || CHARACTER_CLASSES.ranger;
-      let speed = PLAYER_DEFAULTS.BASE_SPEED * (cls.speedMult || 1);
+      const swiftMult = 1 + (Number(player.stats?.perks?.swift_boots) || 0) * 0.1;
+      let speed = PLAYER_DEFAULTS.BASE_SPEED * (cls.speedMult || 1) * swiftMult;
       if (player.isSprinting) speed *= PLAYER_DEFAULTS.SPRINT_MULTIPLIER;
 
       const stepX = dx * speed * dtSec;
@@ -391,6 +411,7 @@ class WorldManager {
       selfPlayerId: player.id,
       overviewMap: this.overviewMap,
       survival: this.survivalSystem.getState(),
+      landmarks: this.serializeLandmarks(),
       buildings: this.buildingSystem.getAllSerialized(),
       monsters: this.monsterSystem.serializeAll(),
       loot: this.monsterSystem.serializeLoot(),
@@ -399,6 +420,7 @@ class WorldManager {
     this._streamNearbyChunksForPlayer(player);
     this.emitPlayerInventory(player);
     this.emitPlayerQuests(player);
+    this.combatSystem.emitCurrentPerkOffer(player);
   }
 
   broadcastSnapshot() {
@@ -420,20 +442,102 @@ class WorldManager {
       }
     }
 
+    const core = this.buildingSystem.getBaseCore();
+    const baseCore = core
+      ? {
+          uid: core.uid,
+          x: Math.round(core.x),
+          y: Math.round(core.y),
+          hp: Math.round(core.hp),
+          maxHp: Math.round(core.maxHp),
+          level: core.level,
+          towerBonusPct: Math.round((this.buildingSystem.getCoreTowerDamageMultiplier() - 1) * 100)
+        }
+      : null;
+
     this.emitRoomEvent('world:snapshot', {
       t: Date.now(),
       survival: this.survivalSystem.getState(),
+      baseCore,
+      landmarks: this.serializeLandmarks(),
       players: this.serializePlayers(),
       monsters: this.monsterSystem.serializeAll(),
       bosses: activeBosses
     });
   }
 
+  serializeLandmarks() {
+    const now = Date.now();
+    return (this.generator.titanLandmarks || []).map((l) => {
+      const readyAt = this.landmarkCooldowns.get(l.id) || 0;
+      return {
+        id: l.id,
+        biome: l.biome,
+        name: l.name,
+        blessingName: l.blessingName,
+        x: l.tileX * TILE_SIZE + TILE_SIZE / 2,
+        y: l.tileY * TILE_SIZE + TILE_SIZE / 2,
+        ready: now >= readyAt,
+        cooldownMs: Math.max(0, readyAt - now)
+      };
+    });
+  }
+
+  interactLandmark(player, landmarkId, now = Date.now()) {
+    if (!player.alive) return { ok: false, error: 'Cannot commune while defeated.' };
+    const lm = (this.generator.titanLandmarks || []).find((l) => l.id === landmarkId);
+    if (!lm) return { ok: false, error: 'Titan Landmark not found.' };
+
+    const lx = lm.tileX * TILE_SIZE + TILE_SIZE / 2;
+    const ly = lm.tileY * TILE_SIZE + TILE_SIZE / 2;
+    if (Math.hypot(player.x - lx, player.y - ly) > 135) {
+      return { ok: false, error: `Move closer to ${lm.name} to claim its Titan Blessing.` };
+    }
+
+    const readyAt = this.landmarkCooldowns.get(lm.id) || 0;
+    if (now < readyAt) {
+      const waitSec = Math.ceil((readyAt - now) / 1000);
+      return { ok: false, error: `${lm.name} recharges in ${waitSec}s.` };
+    }
+
+    this.landmarkCooldowns.set(lm.id, now + 120000);
+    const gained = [];
+    for (const [itemId, qty] of Object.entries(lm.loot || {})) {
+      const added = this.inventorySystem.addItem(player, itemId, qty);
+      if (added > 0) gained.push(`${added}x ${itemId.replace(/_/g, ' ')}`);
+    }
+
+    player.hp = Math.min(player.maxHp, player.hp + 45);
+    player.stamina = player.maxStamina;
+    this.combatSystem.awardXp(player, 65);
+    this.questSystem.recordLandmarkDiscovery(player, lm.id);
+    this.emitPlayerInventory(player);
+    this.emitRoomEvent('vfx:landmark_blessing', {
+      landmarkId: lm.id,
+      name: lm.name,
+      blessingName: lm.blessingName,
+      x: lx,
+      y: ly,
+      playerId: player.id
+    });
+    this.emitRoomEvent('vfx:heal', { x: player.x, y: player.y, amount: 45 });
+    this.savePlayerAsync(player);
+
+    return {
+      ok: true,
+      landmarkId: lm.id,
+      gained,
+      message: `${lm.blessingName}! +65 XP, +45 HP, ${gained.join(', ')}`
+    };
+  }
+
   serializePlayers() {
     const out = [];
+    const now = Date.now();
     for (const p of this.players.values()) {
       out.push({
         id: p.id,
+        userId: p.userId,
         name: p.name,
         characterClass: p.characterClass,
         skinColor: p.skinColor,
@@ -455,7 +559,11 @@ class WorldManager {
         anim: p.anim,
         alive: p.alive,
         biome: p.currentBiome,
-        poisoned: Boolean(p.poisonUntil && p.poisonUntil > Date.now()),
+        poisoned: Boolean(p.poisonUntil && p.poisonUntil > now),
+        shielded: Boolean(p.shieldUntil && p.shieldUntil > now),
+        skillReadyInMs: p.gm?.noCooldown ? 0 : Math.max(0, (p.skillCooldownUntil || 0) - now),
+        pendingPerks: Array.isArray(p.pendingPerkQueue) ? p.pendingPerkQueue.length : 0,
+        gm: p.gm || { godMode: false, freeBuild: false, noCooldown: false },
         equipment: p.equipment,
         defense: p.defense || 0,
         stats: p.stats

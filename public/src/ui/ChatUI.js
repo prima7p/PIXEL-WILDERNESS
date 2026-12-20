@@ -4,9 +4,19 @@
 export class ChatUI {
   constructor(app) {
     this.app = app;
+    this.chatBoxEl = document.getElementById('hud-chat-box');
+    this.toggleBtn = document.getElementById('btn-chat-toggle');
     this.logEl = document.getElementById('chat-messages');
     this.inputEl = document.getElementById('chat-input');
     this.formEl = document.getElementById('chat-form');
+
+    if (this.toggleBtn && this.chatBoxEl) {
+      this.toggleBtn.addEventListener('click', () => {
+        const collapsed = this.chatBoxEl.classList.toggle('collapsed');
+        this.toggleBtn.textContent = collapsed ? '+' : '−';
+        this.app.audio?.playSfx('ui_click');
+      });
+    }
 
     this.formEl.addEventListener('submit', (e) => {
       e.preventDefault();
@@ -23,7 +33,8 @@ export class ChatUI {
 
   addMessage({ sender, text, system = false }) {
     const div = document.createElement('div');
-    div.className = `chat-msg${system ? ' system' : ''}`;
+    const isDanger = system && /(destroyed|blood moon|raid|boss|slain|died|fallen|siege)/i.test(text || '');
+    div.className = `chat-msg${system ? (isDanger ? ' system danger' : ' system') : ''}`;
     if (system) {
       div.textContent = `[System] ${text}`;
     } else {
@@ -41,6 +52,10 @@ export class ChatUI {
   }
 
   focusInput() {
+    if (this.chatBoxEl?.classList.contains('collapsed')) {
+      this.chatBoxEl.classList.remove('collapsed');
+      if (this.toggleBtn) this.toggleBtn.textContent = '−';
+    }
     this.inputEl.focus();
   }
 

@@ -53,6 +53,10 @@ class MonsterSystem {
   }
 
   _createMonsterObj(uid, def, x, y, homeX, homeY, hpOverride = null) {
+    const hpMult = this.world.adminService?.modifiers?.monsterHpMult || 1.0;
+    const dmgMult = this.world.adminService?.modifiers?.monsterDmgMult || 1.0;
+    const scaledMaxHp = Math.max(10, Math.round(def.maxHp * hpMult));
+    const scaledDmg = Math.max(1, Math.round(def.damage * dmgMult));
     return {
       uid,
       type: def.id,
@@ -65,9 +69,9 @@ class MonsterSystem {
       homeY,
       vx: 0,
       vy: 0,
-      hp: hpOverride != null ? hpOverride : def.maxHp,
-      maxHp: def.maxHp,
-      damage: def.damage,
+      hp: hpOverride != null ? hpOverride : scaledMaxHp,
+      maxHp: scaledMaxHp,
+      damage: scaledDmg,
       speed: def.speed,
       aggroRange: def.aggroRange,
       attackRange: def.attackRange,
@@ -102,10 +106,13 @@ class MonsterSystem {
     return m;
   }
 
-  summonBiomeBossNear(player) {
+  summonBiomeBossNear(player, requestedBossType = null) {
     const biome = this.world.generator.getBiomeAtPixel(player.x, player.y);
-    const shrine = this.world.generator.bossShrines.find((s) => s.biome === biome) || this.world.generator.bossShrines[0];
-    const existing = Array.from(this.monsters.values()).find((m) => m.type === shrine.bossType && m.hp > 0);
+    const shrine = requestedBossType
+      ? this.world.generator.bossShrines.find((s) => s.bossType === requestedBossType)
+      : this.world.generator.bossShrines.find((s) => s.biome === biome) || this.world.generator.bossShrines[0];
+    const bossType = requestedBossType || shrine?.bossType || 'forest_guardian';
+    const existing = Array.from(this.monsters.values()).find((m) => m.type === bossType && m.hp > 0);
     if (existing) {
       // Teleport/awaken the boss closer to the summoner
       existing.x = player.x + 170;
@@ -118,16 +125,29 @@ class MonsterSystem {
       });
       return { ok: true, message: `Awakened ${existing.name}!` };
     }
-    const boss = this.spawnMonster(shrine.bossType, player.x + 170, player.y);
+    const spawned = this.spawnMonster(bossType, player.x + 170, player.y);
+    if (!spawned) return { ok: false, error: `Unknown boss type: ${bossType}` };
     this.world.emitRoomEvent('world:announcement', {
-      text: `BOSS SUMMONED: ${boss.name} enters the battlefield!`,
+      text: `${spawned.name} has been summoned nearby!`,
       type: 'danger'
     });
-    return { ok: true, message: `Summoned ${boss.name}!` };
+    return { ok: true, message: `Summoned ${spawned.name}!` };
+  }
+
+  clearRegularMonsters() {
+    let removed = 0;
+    for (const [uid, m] of Array.from(this.monsters.entries())) {
+      if (m.isBoss) continue;
+      this.monsters.delete(uid);
+      this.world.emitRoomEvent('monster:died', { uid, x: m.x, y: m.y, isBoss: false, drops: [] });
+      removed++;
+    }
+    return removed;
   }
 
   update(dtSec, now) {
     const isNight = this.world.survivalSystem.isNight();
+    const isBloodMoon = this.world.survivalSystem.isBloodMoon();
     const diffMult = this.world.settings?.difficulty === 'hard' ? 1.3 : this.world.settings?.difficulty === 'easy' ? 0.75 : 1.0;
 
     // 1. Periodic ambient spawning around active players
@@ -136,10 +156,11 @@ class MonsterSystem {
       this._maintainBiomePopulation(isNight);
     }
 
-    // 2. Night Defense Wave Spawner — targets players' bases & towers!
-    if (isNight && now - this.lastNightWaveAt > 14000 && this.world.players.size > 0) {
+    // 2. Night & Blood Moon Defense Wave Spawner — targets Sanctuary Core, bases & towers!
+    const waveInterval = isBloodMoon ? 9500 : 14000;
+    if (isNight && now - this.lastNightWaveAt > waveInterval && this.world.players.size > 0) {
       this.lastNightWaveAt = now;
-      this._spawnNightWave();
+      this._spawnNightWave(isBloodMoon);
     }
 
     // 3. Update every monster AI + status effects
@@ -150,6 +171,13 @@ class MonsterSystem {
       if (m.burnUntil > now && now - m.lastBurnTick >= 500) {
         m.lastBurnTick = now;
         this.damageMonster(m, Math.max(2, Math.round(m.burnDps * 0.5)), null, now, 'fire');
+        if (m.hp <= 0) continue;
+      }
+
+      // Venom Acid Poison DoT tick
+      if (m.poisonUntil > now && now - (m.lastPoisonTick || 0) >= 500) {
+        m.lastPoisonTick = now;
+        this.damageMonster(m, Math.max(2, Math.round((m.poisonDps || 8) * 0.5)), null, now, 'poison');
         if (m.hp <= 0) continue;
       }
 
@@ -184,16 +212,25 @@ class MonsterSystem {
       }
     }
 
-    // Find nearest player building / tower (especially attractive to Night Wave raiders!)
+    // Find nearest player building / tower / Sanctuary Core (especially attractive to Night & Blood Moon raiders!)
     let nearestBuilding = null;
     let nearestBuildingDist = Infinity;
-    if (m.isWaveRaider || isNight) {
+    const baseCore = this.world.buildingSystem.getBaseCore();
+    if (m.isWaveRaider || def.isSiege || isNight) {
       for (const b of this.world.buildingSystem.buildings.values()) {
-        if (b.hp <= 0 || b.type === 'floor' || b.type === 'roof') continue;
+        if (b.hp <= 0 || b.type === 'floor' || b.type === 'roof' || b.type === 'spike_trap' || b.type === 'slime_trap') continue;
         const d = Math.hypot(b.x - m.x, b.y - m.y);
         if (d < nearestBuildingDist) {
           nearestBuildingDist = d;
           nearestBuilding = b;
+        }
+      }
+      // If a Sanctuary Core is nearby and no wall is directly blocking, siege/wave raiders prioritize marching toward it!
+      if (baseCore && (m.isWaveRaider || def.isSiege)) {
+        const coreDist = Math.hypot(baseCore.x - m.x, baseCore.y - m.y);
+        if (!nearestBuilding || (nearestBuildingDist > 120 && coreDist < 1200)) {
+          nearestBuilding = baseCore;
+          nearestBuildingDist = coreDist;
         }
       }
     }
@@ -221,7 +258,7 @@ class MonsterSystem {
       targetDist = nearestPlayerDist;
     }
 
-    if (nearestBuilding && (nearestBuildingDist < targetDist * 0.85 || (!targetRef && nearestBuildingDist <= 780))) {
+    if (nearestBuilding && (def.isSiege || nearestBuildingDist < targetDist * 0.85 || (!targetRef && nearestBuildingDist <= 1200))) {
       targetX = nearestBuilding.x;
       targetY = nearestBuilding.y;
       targetKind = 'building';
@@ -252,7 +289,8 @@ class MonsterSystem {
               targetRef.poisonUntil = Math.max(targetRef.poisonUntil || 0, now + 4500);
             }
           } else {
-            this.world.buildingSystem.damageBuilding(targetRef, dmg);
+            const bldDmg = Math.round(dmg * (def.buildingDamageMult || 1.0));
+            this.world.buildingSystem.damageBuilding(targetRef, bldDmg);
           }
         }
       } else {
@@ -342,13 +380,16 @@ class MonsterSystem {
 
   damageMonster(monster, damage, attackerPlayer, now, source = 'player') {
     if (!monster || monster.hp <= 0) return false;
-    monster.hp = Math.max(0, monster.hp - damage);
+    // Venom Spire Acid Armor Shred (+25% damage taken while corroded)
+    const shredMult = monster.armorShredUntil && monster.armorShredUntil > now ? 1.25 : 1.0;
+    const effectiveDamage = Math.max(1, Math.round(damage * shredMult));
+    monster.hp = Math.max(0, monster.hp - effectiveDamage);
     monster.hurtUntil = now + 140;
 
     this.world.emitRoomEvent('vfx:hit', {
       x: monster.x,
       y: monster.y,
-      amount: Math.round(damage),
+      amount: effectiveDamage,
       kind: source
     });
 
@@ -469,26 +510,74 @@ class MonsterSystem {
     this.spawnMonster(monsterType, sx, sy);
   }
 
-  _spawnNightWave() {
-    if (this._countRegularMonsters() >= this.maxRegularMonsters + 10) return;
+  _spawnNightWave(isBloodMoon = false) {
+    const cap = isBloodMoon ? this.maxRegularMonsters + 18 : this.maxRegularMonsters + 10;
+    if (this._countRegularMonsters() >= cap) return;
     const players = Array.from(this.world.players.values()).filter((p) => p.alive);
     if (players.length === 0) return;
 
-    const target = players[Math.floor(Math.random() * players.length)];
+    const baseCore = this.world.buildingSystem.getBaseCore();
+    const anchor = baseCore || players[Math.floor(Math.random() * players.length)];
     const day = this.world.survivalSystem.dayNumber;
-    const count = Math.min(5, 2 + Math.floor(day * 0.6));
-    const biome = this.world.generator.getBiomeAtPixel(target.x, target.y);
+    const count = isBloodMoon
+      ? Math.min(8, 4 + Math.floor(day * 0.7))
+      : Math.min(5, 2 + Math.floor(day * 0.6));
+    const biome = this.world.generator.getBiomeAtPixel(anchor.x, anchor.y);
     const pool = BIOME_MONSTER_POOLS[biome] || BIOME_MONSTER_POOLS.green_forest;
 
+    // Pick a cohesive directional assault vector so players get a meaningful Raid Warning!
+    const baseAngle = Math.random() * Math.PI * 2;
+    const dirLabel = this._angleToCompass(baseAngle);
+    let spawnedCount = 0;
+    let leadX = anchor.x + Math.cos(baseAngle) * 460;
+    let leadY = anchor.y + Math.sin(baseAngle) * 460;
+
+    let spawnedSiege = false;
     for (let i = 0; i < count; i++) {
-      const angle = Math.random() * Math.PI * 2;
-      const dist = 420 + Math.random() * 140;
-      const sx = target.x + Math.cos(angle) * dist;
-      const sy = target.y + Math.sin(angle) * dist;
-      if (this._isTileBlocked(sx, sy)) continue;
-      const type = pool[Math.floor(Math.random() * pool.length)];
-      this.spawnMonster(type, sx, sy, { isWaveRaider: true });
+      let sx = 0;
+      let sy = 0;
+      let validSpot = false;
+      for (let attempt = 0; attempt < 8; attempt++) {
+        const angle = baseAngle + (Math.random() - 0.5) * 0.65 + attempt * 0.5;
+        const dist = 420 + Math.random() * 140;
+        sx = anchor.x + Math.cos(angle) * dist;
+        sy = anchor.y + Math.sin(angle) * dist;
+        if (!this._isTileBlocked(sx, sy)) {
+          validSpot = true;
+          break;
+        }
+      }
+      if (!validSpot) continue;
+      // Blood Moon waves always include at least one Siege Demolisher!
+      const type = isBloodMoon && !spawnedSiege ? 'siege_golem' : pool[Math.floor(Math.random() * pool.length)];
+      const m = this.spawnMonster(type, sx, sy, { isWaveRaider: true });
+      if (m) {
+        if (type === 'siege_golem') spawnedSiege = true;
+        spawnedCount++;
+        leadX = m.x;
+        leadY = m.y;
+      }
     }
+
+    if (spawnedCount > 0) {
+      this.world.survivalSystem.waveNumber += 1;
+      this.world.emitRoomEvent('world:raid_alert', {
+        waveNumber: this.world.survivalSystem.waveNumber,
+        direction: dirLabel,
+        x: Math.round(leadX),
+        y: Math.round(leadY),
+        isBloodMoon,
+        count: spawnedCount
+      });
+    }
+  }
+
+  _angleToCompass(angle) {
+    const deg = ((angle * 180) / Math.PI + 360) % 360;
+    if (deg >= 315 || deg < 45) return 'EAST';
+    if (deg >= 45 && deg < 135) return 'SOUTH';
+    if (deg >= 135 && deg < 225) return 'WEST';
+    return 'NORTH';
   }
 
   _countRegularMonsters() {

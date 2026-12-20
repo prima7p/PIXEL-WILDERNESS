@@ -5,6 +5,8 @@ import { CraftingUI } from './CraftingUI.js';
 import { BuildingUI } from './BuildingUI.js';
 import { QuestMapUI } from './QuestMapUI.js';
 import { ChatUI } from './ChatUI.js';
+import { HomeScreenFX } from './HomeScreenFX.js';
+import { AdminGMUI } from './AdminGMUI.js';
 
 /**
  * Coordinates all Screens (Main Menu, Create Room, Join Room, Lobby, Gameplay HUD),
@@ -22,6 +24,8 @@ export class UIManager {
     this.buildingUI = new BuildingUI(app);
     this.questMapUI = new QuestMapUI(app);
     this.chatUI = new ChatUI(app);
+    this.homeFX = new HomeScreenFX(app);
+    this.adminGMUI = new AdminGMUI(app);
 
     this._initSkinSwatches();
     this._bindAuthUI();
@@ -51,6 +55,12 @@ export class UIManager {
       s.classList.toggle('active', s.id === screenId);
     });
     this.hud.setVisible(screenId === 'playing');
+    this.homeFX?.setRunning(screenId !== 'playing');
+    if (screenId === 'screen-main-menu') {
+      this.homeFX?.refreshServerBadge();
+      this.homeFX?.updateHeroCard();
+    }
+    this.adminGMUI?.syncVisibility();
     if (screenId !== 'playing') {
       this.closeAllModals();
     }
@@ -68,6 +78,8 @@ export class UIManager {
     if (modalId === 'panel-quests') this.questMapUI.renderQuests();
     if (modalId === 'panel-map') this.questMapUI.renderWorldMap();
     if (modalId === 'panel-character') this.questMapUI.renderCharacterStats();
+    if (modalId === 'panel-codex') this.homeFX?.renderCodex('towers');
+    if (modalId === 'panel-admin-gm') this.adminGMUI?.render();
   }
 
   toggleModal(modalId) {
@@ -82,6 +94,7 @@ export class UIManager {
 
   closeAllModals() {
     document.querySelectorAll('.game-modal').forEach((m) => m.classList.add('hidden'));
+    window.PW_WORLD_SCENE?.clearInspectRange?.();
   }
 
   hasOpenModal() {
@@ -99,7 +112,8 @@ export class UIManager {
     const profile = this.app.network.playerProfile;
 
     if (user && profile) {
-      pill.textContent = `${profile.name} (Lv.${profile.level})${user.isGuest ? ' • Guest' : ''}`;
+      const roleTag = user.role === 'admin' ? ' • 👑 ADMIN' : user.isGuest ? ' • Guest' : '';
+      pill.textContent = `${profile.name} (Lv.${profile.level})${roleTag}`;
       pill.classList.add('online');
       saveBtn.classList.remove('hidden');
       document.getElementById('input-hero-name').value = profile.name || user.username;
@@ -110,6 +124,8 @@ export class UIManager {
       pill.classList.remove('online');
       saveBtn.classList.add('hidden');
     }
+    this.adminGMUI?.syncVisibility();
+    this.homeFX?.updateHeroCard();
   }
 
   async ensureSignedIn() {
@@ -156,6 +172,7 @@ export class UIManager {
     document.querySelectorAll('.skin-swatch').forEach((s) => {
       s.classList.toggle('selected', s.dataset.skin === id);
     });
+    this.homeFX?.updateHeroCard();
   }
 
   _bindAuthUI() {
@@ -177,6 +194,7 @@ export class UIManager {
       try {
         await this.app.network.loginAsGuest({ name, characterClass, skinColor: this.selectedSkin });
         this.syncAuthStatus();
+        this.closeAllModals();
         this.toast(`Welcome, ${this.app.network.playerProfile.name}!`, 'success');
       } catch (err) {
         this.toast(err.message, 'error');
@@ -190,6 +208,7 @@ export class UIManager {
       try {
         await this.app.network.login({ username, password });
         this.syncAuthStatus();
+        this.closeAllModals();
         this.toast(`Logged in as ${username}! Saved character loaded.`, 'success');
       } catch (err) {
         this.toast(err.message, 'error');
@@ -209,7 +228,8 @@ export class UIManager {
           skinColor: this.selectedSkin
         });
         this.syncAuthStatus();
-        this.toast(`Account created! Welcome to Pixel Wilderness, ${username}!`, 'success');
+        this.closeAllModals();
+        this.toast(`Account created! Welcome to Pixel Survivors, ${username}!`, 'success');
       } catch (err) {
         this.toast(err.message, 'error');
       }
@@ -283,6 +303,46 @@ export class UIManager {
     document.getElementById('btn-menu-credits').addEventListener('click', () => {
       this.openModal('panel-credits');
     });
+
+    document.getElementById('btn-menu-codex').addEventListener('click', () => {
+      this.app.audio.unlock();
+      this.app.audio.playSfx('ui_click');
+      this.openModal('panel-codex');
+    });
+
+    const accountBtn = document.getElementById('btn-menu-account');
+    if (accountBtn) {
+      accountBtn.addEventListener('click', () => {
+        this.app.audio.unlock();
+        this.app.audio.playSfx('ui_click');
+        this.openModal('panel-account');
+      });
+    }
+
+    const muteBtn = document.getElementById('btn-menu-mute');
+    muteBtn.addEventListener('click', () => {
+      this.app.audio.unlock();
+      const nextMuted = !this.app.settings.muted;
+      this.app.settings.muted = nextMuted;
+      const muteChk = document.getElementById('set-mute');
+      if (muteChk) muteChk.checked = nextMuted;
+      this.app.audio.updateSettings(this.app.settings);
+      muteBtn.textContent = nextMuted ? '🔇 MUTED' : '🔊 AUDIO ON';
+      if (!nextMuted) this.app.audio.playSfx('ui_click');
+    });
+
+    // Visual 4-Class selector cards synced with #select-hero-class
+    const classSelect = document.getElementById('select-hero-class');
+    document.querySelectorAll('[data-class-card]').forEach((card) => {
+      card.addEventListener('click', () => {
+        this.app.audio.unlock();
+        this.app.audio.playSfx('ui_click');
+        classSelect.value = card.dataset.classCard;
+        this.homeFX?.updateHeroCard();
+      });
+    });
+    classSelect.addEventListener('change', () => this.homeFX?.updateHeroCard());
+    document.getElementById('input-hero-name').addEventListener('input', () => this.homeFX?.updateHeroCard());
 
     document.getElementById('btn-menu-exit').addEventListener('click', () => {
       this.app.network.clearSession();
@@ -470,6 +530,12 @@ export class UIManager {
 
     document.getElementById('btn-hud-save').addEventListener('click', () => this._saveGame());
     document.getElementById('btn-hud-pause').addEventListener('click', () => this.toggleModal('panel-pause'));
+    document.getElementById('btn-hud-skill').addEventListener('click', () => {
+      window.PW_WORLD_SCENE?.triggerClassSkill();
+    });
+    document.getElementById('btn-hud-perks').addEventListener('click', () => {
+      if (this.app.state.perkOffer) this.showPerkOffer(this.app.state.perkOffer, true);
+    });
 
     document.getElementById('btn-pause-resume').addEventListener('click', () => this.closeAllModals());
     document.getElementById('btn-pause-save').addEventListener('click', () => this._saveGame());
@@ -483,6 +549,51 @@ export class UIManager {
       this.chatUI.clear();
       this.showScreen('screen-main-menu');
     });
+  }
+
+  showPerkOffer(offer, forceOpen = false) {
+    if (!offer || !Array.isArray(offer.choices) || offer.choices.length === 0) return;
+    const grid = document.getElementById('perk-cards-grid');
+    const lbl = document.getElementById('perk-pending-label');
+    lbl.textContent = `Draft 1 permanent Survivor Perk (${offer.pendingCount || 1} pending — Click a card or press 1 / 2 / 3).`;
+    grid.innerHTML = '';
+
+    offer.choices.forEach((choice, idx) => {
+      const card = document.createElement('button');
+      card.type = 'button';
+      card.className = 'perk-card';
+      card.style.borderColor = choice.color || '#fde047';
+      card.innerHTML = `
+        <div class="perk-card-top">
+          <span class="perk-tag" style="background:${choice.color || '#3b82f6'}22;border-color:${choice.color || '#3b82f6'};color:${choice.color || '#fde047'}">${choice.tag}</span>
+          <span class="perk-rank">RANK ${choice.nextRank}/${choice.maxRank}</span>
+        </div>
+        <div class="perk-card-title">[${idx + 1}] ${choice.name}</div>
+        <div class="perk-card-desc">${choice.description}</div>
+      `;
+      card.addEventListener('click', () => this._choosePerk(choice.id));
+      grid.appendChild(card);
+    });
+
+    if (forceOpen || !this.hasOpenModal()) {
+      this.openModal('panel-perks');
+    } else {
+      this.toast('Level-Up Perk ready! Click ★ PICK LEVEL-UP PERK to draft.', 'success');
+    }
+  }
+
+  async _choosePerk(perkId) {
+    const res = await this.app.network.send('perk:choose', { perkId });
+    if (!res.ok) {
+      this.toast(res.error || 'Could not claim perk.', 'error');
+      return;
+    }
+    this.app.audio.playSfx('levelup');
+    this.toast(res.message, 'success');
+    if (!res.pendingCount || res.pendingCount <= 0) {
+      this.app.state.perkOffer = null;
+      this.closeAllModals();
+    }
   }
 
   async _saveGame() {
@@ -499,13 +610,17 @@ export class UIManager {
       this.app.settings.muted = document.getElementById('set-mute').checked;
       this.app.settings.showMinimap = document.getElementById('set-minimap').checked;
       this.app.settings.showDamageNumbers = document.getElementById('set-dmg-nums').checked;
+      this.app.settings.enablePostFX = document.getElementById('set-postfx').checked;
 
       this.app.audio.updateSettings(this.app.settings);
+      const muteBtn = document.getElementById('btn-menu-mute');
+      if (muteBtn) muteBtn.textContent = this.app.settings.muted ? '🔇 MUTED' : '🔊 AUDIO ON';
       if (window.PW_WORLD_SCENE?.vfx) {
         window.PW_WORLD_SCENE.vfx.showDamageNumbers = this.app.settings.showDamageNumbers;
+        window.PW_WORLD_SCENE.vfx.setPostFXEnabled(this.app.settings.enablePostFX);
       }
     };
-    ['set-master-vol', 'set-bgm-vol', 'set-sfx-vol', 'set-mute', 'set-minimap', 'set-dmg-nums'].forEach((id) => {
+    ['set-master-vol', 'set-bgm-vol', 'set-sfx-vol', 'set-mute', 'set-minimap', 'set-dmg-nums', 'set-postfx'].forEach((id) => {
       document.getElementById(id).addEventListener('input', apply);
       document.getElementById(id).addEventListener('change', apply);
     });
@@ -513,7 +628,12 @@ export class UIManager {
 
   _bindKeyboardShortcuts() {
     window.addEventListener('keydown', (e) => {
-      if (this.activeScreen !== 'playing') return;
+      if (this.activeScreen !== 'playing') {
+        if (e.key === 'Escape' && this.hasOpenModal()) {
+          this.closeAllModals();
+        }
+        return;
+      }
       const tag = document.activeElement?.tagName;
       const typing = tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT';
 
@@ -537,6 +657,12 @@ export class UIManager {
 
       if (typing) return;
 
+      if (e.key === 'F9' && this.adminGMUI?.canUseGM()) {
+        e.preventDefault();
+        this.toggleModal('panel-admin-gm');
+        return;
+      }
+
       if (e.key === 'Enter') {
         e.preventDefault();
         this.chatUI.focusInput();
@@ -544,6 +670,18 @@ export class UIManager {
       }
 
       const k = e.key.toLowerCase();
+      // While Level-Up Perk modal is open, keys 1/2/3 draft the corresponding perk card!
+      const perkModalOpen = !document.getElementById('panel-perks').classList.contains('hidden');
+      if (perkModalOpen && ['1', '2', '3'].includes(e.key)) {
+        const idx = Number(e.key) - 1;
+        const choice = this.app.state.perkOffer?.choices?.[idx];
+        if (choice) {
+          e.preventDefault();
+          this._choosePerk(choice.id);
+        }
+        return;
+      }
+
       if (k === 'i') this.toggleModal('panel-inventory');
       else if (k === 'c') this.toggleModal('panel-crafting');
       else if (k === 'b') this.toggleModal('panel-building');

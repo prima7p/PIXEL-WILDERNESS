@@ -19,7 +19,8 @@ class PixelWildernessApp {
       equipment: {},
       resources: {},
       quests: [],
-      achievements: []
+      achievements: [],
+      perkOffer: null
     };
 
     this.network = new NetworkManager();
@@ -42,6 +43,7 @@ class PixelWildernessApp {
       } catch {}
     }
     this.ui.syncAuthStatus();
+    this.ui.homeFX?.updateHeroCard();
     this._bindNetworkToUI();
 
     // Launch Phaser 3 game instance at 1280x720 with crisp pixel art
@@ -53,6 +55,12 @@ class PixelWildernessApp {
       pixelArt: true,
       antialias: false,
       roundPixels: true,
+      render: {
+        pixelArt: true,
+        antialias: false,
+        roundPixels: true,
+        powerPreference: 'high-performance'
+      },
       backgroundColor: '#101720',
       scale: {
         mode: Phaser.Scale.FIT,
@@ -71,13 +79,14 @@ class PixelWildernessApp {
       if (this.ui.activeScreen === 'screen-lobby') {
         this.ui.renderLobby(room);
       }
+      this.ui.adminGMUI?.syncVisibility();
     });
 
     net.on('room:started', () => {
       this.ui.showScreen('playing');
       this.ui.chatUI.addMessage({
         system: true,
-        text: 'Adventure started! Gather resources, build walls & towers before nightfall. Type /help for commands.'
+        text: 'Adventure started! Build your Sanctuary Core [B], lay traps & towers, and press Space/F for your Class Skill! Type /help for commands.'
       });
     });
 
@@ -133,6 +142,11 @@ class PixelWildernessApp {
     net.on('achievement:unlocked', (ach) => {
       this.audio.playSfx('levelup');
       this.ui.toast(`🏆 Achievement Unlocked: ${ach.title}!`, 'success');
+    });
+
+    net.on('player:perk_offer', (offer) => {
+      this.state.perkOffer = offer;
+      this.ui.showPerkOffer(offer);
     });
 
     net.on('world:announcement', (ev) => {

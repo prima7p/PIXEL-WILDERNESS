@@ -16,10 +16,18 @@ export class MonsterSprite {
     this.container = scene.add.container(data.x, data.y);
 
     const texKey = scene.textures.exists(`mon_${data.type}`) ? `mon_${data.type}` : 'mon_slime';
-    this.sprite = scene.add.sprite(0, 0, texKey);
+    this.sprite = scene.add.sprite(0, 0, texKey, 0);
     this.sprite.setOrigin(0.5, 0.55);
+    const fw = scene.textures.get(texKey)?.get(0)?.width || 64;
+    this.sprite.setScale(fw >= 150 ? 0.42 : 0.5); // 160x160 towering Bosses & 64x64 monsters!
     this.sprite.setInteractive({ useHandCursor: true });
     this.sprite.setData('monsterUid', data.uid);
+
+    // Play 4-frame animated monster/boss spritesheet!
+    const animKey = `${texKey}_anim`;
+    if (scene.anims.exists(animKey)) {
+      this.sprite.play(animKey);
+    }
 
     const barW = this.isBoss ? 54 : 30;
     const yOff = this.isBoss ? -38 : -22;

@@ -9,14 +9,29 @@ class GameRepository {
     this.db = db;
   }
 
-  // === USERS ===
-  createUser({ username, passwordHash, salt, isGuest = false }) {
+  // === USERS & ADMIN MODERATION ===
+  createUser({ username, passwordHash, salt, isGuest = false, role = 'player' }) {
     const res = this.db.run(
-      `INSERT INTO users (username, password_hash, salt, is_guest, last_login)
-       VALUES (?, ?, ?, ?, CURRENT_TIMESTAMP)`,
-      [username, passwordHash, salt, isGuest ? 1 : 0]
+      `INSERT INTO users (username, password_hash, salt, is_guest, role, last_login)
+       VALUES (?, ?, ?, ?, ?, CURRENT_TIMESTAMP)`,
+      [username, passwordHash, salt, isGuest ? 1 : 0, role]
     );
     return this.findUserById(Number(res.lastInsertRowid));
+  }
+
+  ensureAdminAccount(username, password, hashPasswordFn) {
+    const cleanName = String(username || 'admin').trim();
+    const existing = this.findUserByUsername(cleanName);
+    if (existing) {
+      if (existing.role !== 'admin') {
+        this.db.run("UPDATE users SET role = 'admin', banned = 0 WHERE id = ?", [existing.id]);
+      }
+      return this.findUserById(existing.id);
+    }
+    const { hash, salt } = hashPasswordFn(password || 'admin1234');
+    const user = this.createUser({ username: cleanName, passwordHash: hash, salt, isGuest: false, role: 'admin' });
+    this.getOrCreatePlayer(user.id, { name: cleanName, characterClass: 'knight', skinColor: 'gold' });
+    return user;
   }
 
   findUserByUsername(username) {
@@ -29,6 +44,96 @@ class GameRepository {
 
   touchUserLogin(userId) {
     this.db.run('UPDATE users SET last_login = CURRENT_TIMESTAMP WHERE id = ?', [userId]);
+  }
+
+  listUsersWithStats(search = '', limit = 100) {
+    const q = String(search || '').trim();
+    const sql = q
+      ? `SELECT u.id, u.username, u.is_guest, u.role, u.banned, u.ban_reason, u.muted_until, u.created_at, u.last_login,
+                p.name AS hero_name, p.character_class, p.level, p.stats_json
+         FROM users u
+         LEFT JOIN players p ON p.user_id = u.id
+         WHERE LOWER(u.username) LIKE LOWER(?) OR LOWER(COALESCE(p.name, '')) LIKE LOWER(?)
+         ORDER BY u.id DESC LIMIT ?`
+      : `SELECT u.id, u.username, u.is_guest, u.role, u.banned, u.ban_reason, u.muted_until, u.created_at, u.last_login,
+                p.name AS hero_name, p.character_class, p.level, p.stats_json
+         FROM users u
+         LEFT JOIN players p ON p.user_id = u.id
+         ORDER BY u.id DESC LIMIT ?`;
+    const rows = q ? this.db.all(sql, [`%${q}%`, `%${q}%`, limit]) : this.db.all(sql, [limit]);
+    return rows.map((r) => {
+      const stats = JSON.parse(r.stats_json || '{}');
+      return {
+        id: r.id,
+        username: r.username,
+        heroName: r.hero_name || r.username,
+        characterClass: r.character_class || 'ranger',
+        level: r.level || 1,
+        kills: stats.kills || 0,
+        built: stats.built || 0,
+        isGuest: Boolean(r.is_guest),
+        role: r.role || 'player',
+        banned: Boolean(r.banned),
+        banReason: r.ban_reason || '',
+        mutedUntil: Number(r.muted_until) || 0,
+        createdAt: r.created_at,
+        lastLogin: r.last_login
+      };
+    });
+  }
+
+  setUserRole(userId, role) {
+    if (!['player', 'mod', 'admin'].includes(role)) return false;
+    this.db.run('UPDATE users SET role = ? WHERE id = ?', [role, Number(userId)]);
+    return true;
+  }
+
+  setUserBan(userId, banned, reason = '') {
+    this.db.run('UPDATE users SET banned = ?, ban_reason = ? WHERE id = ?', [
+      banned ? 1 : 0,
+      String(reason || '').slice(0, 140),
+      Number(userId)
+    ]);
+    return true;
+  }
+
+  setUserMute(userId, mutedUntilMs) {
+    this.db.run('UPDATE users SET muted_until = ? WHERE id = ?', [Math.max(0, Number(mutedUntilMs) || 0), Number(userId)]);
+    return true;
+  }
+
+  deleteUser(userId) {
+    this.db.run('DELETE FROM users WHERE id = ?', [Number(userId)]);
+    return true;
+  }
+
+  addAuditLog({ actorUserId = null, actorName = 'System', category = 'admin', action = '', target = '', details = '' }) {
+    this.db.run(
+      `INSERT INTO admin_audit_logs (actor_user_id, actor_name, category, action, target, details)
+       VALUES (?, ?, ?, ?, ?, ?)`,
+      [
+        actorUserId,
+        String(actorName || 'System').slice(0, 32),
+        String(category || 'admin').slice(0, 20),
+        String(action || '').slice(0, 60),
+        String(target || '').slice(0, 60),
+        String(details || '').slice(0, 240)
+      ]
+    );
+  }
+
+  listAuditLogs(limit = 80) {
+    return this.db.all('SELECT * FROM admin_audit_logs ORDER BY id DESC LIMIT ?', [Math.min(200, Math.max(1, limit))]);
+  }
+
+  getDatabaseCounts() {
+    const users = this.db.get('SELECT COUNT(*) AS c FROM users')?.c || 0;
+    const registered = this.db.get('SELECT COUNT(*) AS c FROM users WHERE is_guest = 0')?.c || 0;
+    const banned = this.db.get('SELECT COUNT(*) AS c FROM users WHERE banned = 1')?.c || 0;
+    const worlds = this.db.get('SELECT COUNT(*) AS c FROM worlds')?.c || 0;
+    const buildings = this.db.get('SELECT COUNT(*) AS c FROM buildings')?.c || 0;
+    const towers = this.db.get('SELECT COUNT(*) AS c FROM towers')?.c || 0;
+    return { users, registered, banned, worlds, buildings, towers };
   }
 
   // === PLAYERS ===

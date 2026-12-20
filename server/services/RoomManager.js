@@ -9,8 +9,13 @@ class RoomManager {
   constructor(repo, io) {
     this.repo = repo;
     this.io = io;
+    this.adminService = null;
     this.rooms = new Map(); // roomCode -> Room
     this.socketToRoom = new Map(); // socketId -> roomCode
+  }
+
+  setAdminService(adminService) {
+    this.adminService = adminService;
   }
 
   _generateCode() {
@@ -57,6 +62,7 @@ class RoomManager {
       hostUserId: user.id,
       maxPlayers,
       status: 'lobby', // 'lobby' | 'playing'
+      locked: false,
       settings: { difficulty, dayLengthSec },
       members: new Map(), // userId -> { userId, socketId, username, displayName, characterClass, skinColor, ready }
       world: null,
@@ -98,6 +104,9 @@ class RoomManager {
     }
 
     const existingMember = room.members.get(user.id);
+    if (!existingMember && room.locked && room.hostUserId !== user.id && user.role !== 'admin') {
+      return { ok: false, error: 'Room is currently locked by the Host/Admin.' };
+    }
     if (!existingMember && room.members.size >= room.maxPlayers) {
       return { ok: false, error: `Room is full (${room.maxPlayers}/${room.maxPlayers} players).` };
     }
@@ -159,7 +168,8 @@ class RoomManager {
       worldRow: room.worldRow,
       settings: room.settings,
       repo: this.repo,
-      io: this.io
+      io: this.io,
+      adminService: this.adminService
     });
     room.world.start();
 
@@ -304,6 +314,7 @@ class RoomManager {
       hostUserId: room.hostUserId,
       maxPlayers: room.maxPlayers,
       status: room.status,
+      locked: Boolean(room.locked),
       settings: room.settings,
       players: Array.from(room.members.values()).map((m) => ({
         userId: m.userId,

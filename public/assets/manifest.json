@@ -1,10 +1,23 @@
 {
-  "note": "Drop custom 16-bit PNG sprite sheets or audio files into the matching subfolders and register their paths here to override the built-in procedural pixel art.",
+  "note": "Drop custom HD 64x64 PNG, Spritesheet, Aseprite (.png + .json), Audio, or Start Screen Video (.webm/.mp4) into public/assets/ and register paths below to override built-in procedural assets.",
+  "video": {
+    "startScreen": ""
+  },
+  "aseprite": {},
+  "spritesheets": {},
+  "images": {},
   "sprites": {},
   "tiles": {},
   "monsters": {},
   "towers": {},
   "buildings": {},
   "audio": {},
-  "ui": {}
+  "ui": {
+    "portrait_mage": "/assets/ui/characters/mage.png",
+    "portrait_warrior": "/assets/ui/characters/warrior.png",
+    "portrait_ranger": "/assets/ui/characters/ranger.png",
+    "portrait_rogue": "/assets/ui/characters/rogue.png",
+    "portrait_knight": "/assets/ui/characters/knight.png",
+    "portrait_builder": "/assets/ui/characters/builder.png"
+  }
 }

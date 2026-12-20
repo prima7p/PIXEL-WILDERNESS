@@ -54,7 +54,11 @@ const RECIPES = [
     ingredients: { berries: 4, water_flask: 1, slime_gel: 2 }
   },
 
-  // Base Buildings
+  // Base Buildings & Traps
+  {
+    id: 'craft_base_core', outputItem: 'base_core', outputQty: 1, category: 'building',
+    ingredients: { wood: 8, stone: 8 }
+  },
   {
     id: 'craft_wooden_wall', outputItem: 'wooden_wall', outputQty: 2, category: 'building',
     ingredients: { wood: 4 }
@@ -78,6 +82,18 @@ const RECIPES = [
   {
     id: 'craft_campfire', outputItem: 'campfire', outputQty: 1, category: 'building',
     ingredients: { wood: 6, stone: 4 }
+  },
+  {
+    id: 'craft_torch', outputItem: 'torch', outputQty: 2, category: 'building',
+    ingredients: { wood: 3, coal: 2 }
+  },
+  {
+    id: 'craft_spike_trap', outputItem: 'spike_trap', outputQty: 2, category: 'building',
+    ingredients: { iron_ore: 3, wood: 2 }
+  },
+  {
+    id: 'craft_slime_trap', outputItem: 'slime_trap', outputQty: 2, category: 'building',
+    ingredients: { slime_gel: 3, stone: 2 }
   },
   {
     id: 'craft_storage_chest', outputItem: 'storage_chest', outputQty: 1, category: 'building',
@@ -116,6 +132,22 @@ const RECIPES = [
   {
     id: 'craft_tesla_tower', outputItem: 'tesla_tower', outputQty: 1, category: 'tower',
     ingredients: { iron_ore: 10, gold_ore: 6, crystal: 8 }
+  },
+  {
+    id: 'craft_venom_tower', outputItem: 'venom_tower', outputQty: 1, category: 'tower',
+    ingredients: { stone: 10, slime_gel: 8, fiber: 4 }
+  },
+  {
+    id: 'craft_ballista_tower', outputItem: 'ballista_tower', outputQty: 1, category: 'tower',
+    ingredients: { wood: 16, iron_ore: 10, fiber: 6 }
+  },
+  {
+    id: 'craft_aura_tower', outputItem: 'aura_tower', outputQty: 1, category: 'tower',
+    ingredients: { stone: 12, gold_ore: 6, crystal: 4 }
+  },
+  {
+    id: 'craft_solar_tower', outputItem: 'solar_tower', outputQty: 1, category: 'tower',
+    ingredients: { gold_ore: 10, crystal: 10, iron_ore: 6 }
   },
 
   // Special

@@ -76,8 +76,23 @@ function createAuthMiddleware(repo) {
     if (!user) {
       return res.status(401).json({ error: 'Session user no longer exists' });
     }
+    if (user.banned) {
+      return res.status(403).json({ error: `Account banned${user.ban_reason ? `: ${user.ban_reason}` : '.'}` });
+    }
     req.user = user;
     next();
+  };
+}
+
+function createAdminMiddleware(repo) {
+  const requireAuth = createAuthMiddleware(repo);
+  return function requireAdmin(req, res, next) {
+    requireAuth(req, res, () => {
+      if ((req.user.role || 'player') !== 'admin') {
+        return res.status(403).json({ error: 'Admin privileges required.' });
+      }
+      next();
+    });
   };
 }
 
@@ -86,5 +101,6 @@ module.exports = {
   verifyPassword,
   createSessionToken,
   verifySessionToken,
-  createAuthMiddleware
+  createAuthMiddleware,
+  createAdminMiddleware
 };

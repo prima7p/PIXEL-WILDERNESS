@@ -12,8 +12,23 @@ function initializeSchema(db) {
       password_hash TEXT NOT NULL,
       salt TEXT NOT NULL,
       is_guest INTEGER NOT NULL DEFAULT 0,
+      role TEXT NOT NULL DEFAULT 'player',
+      banned INTEGER NOT NULL DEFAULT 0,
+      ban_reason TEXT NOT NULL DEFAULT '',
+      muted_until INTEGER NOT NULL DEFAULT 0,
       created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
       last_login TEXT
+    );
+
+    CREATE TABLE IF NOT EXISTS admin_audit_logs (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      actor_user_id INTEGER,
+      actor_name TEXT NOT NULL,
+      category TEXT NOT NULL DEFAULT 'admin',
+      action TEXT NOT NULL,
+      target TEXT NOT NULL DEFAULT '',
+      details TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
     );
 
     CREATE TABLE IF NOT EXISTS worlds (
@@ -187,7 +202,15 @@ function initializeSchema(db) {
     CREATE INDEX IF NOT EXISTS idx_chunks_world ON world_chunks(world_id);
     CREATE INDEX IF NOT EXISTS idx_items_inv ON player_items(inventory_id);
     CREATE INDEX IF NOT EXISTS idx_monsters_world ON monsters(world_id);
+    CREATE INDEX IF NOT EXISTS idx_audit_created ON admin_audit_logs(created_at);
   `);
+
+  // Safe idempotent column migration for existing SQLite databases
+  const userCols = new Set(db.all('PRAGMA table_info(users)').map((c) => c.name));
+  if (!userCols.has('role')) db.exec("ALTER TABLE users ADD COLUMN role TEXT NOT NULL DEFAULT 'player'");
+  if (!userCols.has('banned')) db.exec('ALTER TABLE users ADD COLUMN banned INTEGER NOT NULL DEFAULT 0');
+  if (!userCols.has('ban_reason')) db.exec("ALTER TABLE users ADD COLUMN ban_reason TEXT NOT NULL DEFAULT ''");
+  if (!userCols.has('muted_until')) db.exec('ALTER TABLE users ADD COLUMN muted_until INTEGER NOT NULL DEFAULT 0');
 
   // Seed quests catalog idempotently
   for (const q of QUESTS) {

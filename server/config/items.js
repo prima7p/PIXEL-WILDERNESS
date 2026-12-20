@@ -122,6 +122,10 @@ const ITEMS = {
   },
 
   // === BUILDINGS (placeable items) ===
+  base_core: {
+    id: 'base_core', name: 'Sanctuary Core', category: 'building', rarity: 'epic', maxStack: 1,
+    buildingType: 'base_core', description: 'Heart of your base. Provides warmth, respawn, light, and buffs all towers as you upgrade it.'
+  },
   wooden_wall: {
     id: 'wooden_wall', name: 'Wooden Wall', category: 'building', rarity: 'common', maxStack: 50,
     buildingType: 'wooden_wall', description: 'Basic defensive timber barricade.'
@@ -154,6 +158,18 @@ const ITEMS = {
     id: 'campfire', name: 'Campfire', category: 'building', rarity: 'common', maxStack: 10,
     buildingType: 'campfire', description: 'Provides warmth, light at night, and gentle health regeneration.'
   },
+  torch: {
+    id: 'torch', name: 'Watch Torch', category: 'building', rarity: 'common', maxStack: 30,
+    buildingType: 'torch', description: 'Casts a warm bright light circle during dark nights and Blood Moons.'
+  },
+  spike_trap: {
+    id: 'spike_trap', name: 'Iron Spike Trap', category: 'building', rarity: 'uncommon', maxStack: 30,
+    buildingType: 'spike_trap', description: 'Walkable floor trap that deals sharp damage to monsters crossing it.'
+  },
+  slime_trap: {
+    id: 'slime_trap', name: 'Slime Tar Trap', category: 'building', rarity: 'uncommon', maxStack: 30,
+    buildingType: 'slime_trap', description: 'Slows monsters by 55% and sets up Shatter & Thermal Shock tower combos.'
+  },
   farm_plot: {
     id: 'farm_plot', name: 'Farm Plot', category: 'building', rarity: 'uncommon', maxStack: 20,
     buildingType: 'farm_plot', description: 'Grows wild berries automatically over time for sustainable food.'
@@ -183,6 +199,22 @@ const ITEMS = {
   tesla_tower: {
     id: 'tesla_tower', name: 'Tesla Tower', category: 'tower', rarity: 'epic', maxStack: 10,
     buildingType: 'tesla_tower', description: 'Arcs chain lightning across up to 3 nearby monsters simultaneously.'
+  },
+  venom_tower: {
+    id: 'venom_tower', name: 'Venom Spire', category: 'tower', rarity: 'rare', maxStack: 10,
+    buildingType: 'venom_tower', description: 'Acid splash tower that poisons crowds, shreds armor (+25% DMG), and combos with Fire.'
+  },
+  ballista_tower: {
+    id: 'ballista_tower', name: 'Heavy Ballista', category: 'tower', rarity: 'rare', maxStack: 10,
+    buildingType: 'ballista_tower', description: 'Siege bolt thrower that pierces 4 foes in a line (+30% vs Bosses & Siege Golems).'
+  },
+  aura_tower: {
+    id: 'aura_tower', name: 'Warhorn Beacon', category: 'tower', rarity: 'epic', maxStack: 10,
+    buildingType: 'aura_tower', description: 'Support aura tower granting +22% Attack Speed & +15% Range to all nearby towers.'
+  },
+  solar_tower: {
+    id: 'solar_tower', name: 'Solar Prism', category: 'tower', rarity: 'legendary', maxStack: 10,
+    buildingType: 'solar_tower', description: 'Continuous scorching laser that ramps up to 2.5× damage on locked targets.'
   },
 
   // === SPECIAL ===

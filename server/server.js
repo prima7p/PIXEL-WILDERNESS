@@ -7,9 +7,12 @@ const env = require('./config/env');
 const DatabaseAdapter = require('./database/db');
 const { initializeSchema } = require('./database/schema');
 const GameRepository = require('./database/repository');
+const { hashPassword } = require('./middleware/auth');
 const createAuthRoutes = require('./routes/authRoutes');
 const createRoomRoutes = require('./routes/roomRoutes');
+const createAdminRoutes = require('./routes/adminRoutes');
 const RoomManager = require('./services/RoomManager');
+const AdminService = require('./services/AdminService');
 const registerSocketHandlers = require('./sockets/socketHandler');
 
 /**
@@ -21,6 +24,9 @@ function createGameServer(options = {}) {
   const db = new DatabaseAdapter(dbPath);
   initializeSchema(db);
   const repo = new GameRepository(db);
+
+  // Bootstrap default Server Admin account (configured via ADMIN_USER / ADMIN_PASS env vars)
+  repo.ensureAdminAccount(options.adminUser || env.ADMIN_USER, options.adminPass || env.ADMIN_PASS, hashPassword);
 
   const app = express();
   app.use(express.json({ limit: '1mb' }));
@@ -40,7 +46,9 @@ function createGameServer(options = {}) {
   });
 
   const roomManager = new RoomManager(repo, io);
-  registerSocketHandlers(io, roomManager, repo);
+  const adminService = new AdminService(repo, roomManager, io);
+  roomManager.setAdminService(adminService);
+  registerSocketHandlers(io, roomManager, repo, adminService);
 
   // Serve local Phaser 3 bundle cleanly so game works reliably offline/locally
   const phaserDistDir = path.resolve(__dirname, '../node_modules/phaser/dist');
@@ -48,19 +56,23 @@ function createGameServer(options = {}) {
 
   // REST APIs
   app.use('/api/auth', createAuthRoutes(repo));
+  app.use('/api/admin', createAdminRoutes(adminService, repo));
   app.use('/api', createRoomRoutes(roomManager, repo));
   app.get('/api/health', (_req, res) => {
     res.json({
       status: 'ok',
-      game: 'Pixel Wilderness',
+      game: 'Pixel Survivors: Defense',
       activeRooms: roomManager.rooms.size,
       uptimeSec: Math.round(process.uptime())
     });
   });
 
-  // Frontend static files
+  // Frontend static files + dedicated /admin Console route
   const publicDir = path.resolve(__dirname, '../public');
   app.use(express.static(publicDir));
+  app.get('/admin', (_req, res) => {
+    res.sendFile(path.join(publicDir, 'admin.html'));
+  });
   app.get('*', (_req, res) => {
     res.sendFile(path.join(publicDir, 'index.html'));
   });
@@ -77,7 +89,7 @@ function createGameServer(options = {}) {
     });
   }
 
-  return { app, httpServer, io, db, repo, roomManager, close };
+  return { app, httpServer, io, db, repo, roomManager, adminService, close };
 }
 
 if (require.main === module) {
@@ -93,7 +105,7 @@ if (require.main === module) {
   });
   instance.httpServer.listen(env.PORT, env.HOST, () => {
     console.log(`==============================================`);
-    console.log(`  PIXEL WILDERNESS Server Running!`);
+    console.log(`  PIXEL SURVIVORS: DEFENSE Server Running!`);
     console.log(`  Open: http://localhost:${env.PORT}`);
     console.log(`  Database: ${env.DB_PATH}`);
     console.log(`==============================================`);

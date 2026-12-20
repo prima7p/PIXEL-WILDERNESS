@@ -38,7 +38,7 @@ function createAuthRoutes(repo) {
 
     res.status(201).json({
       token,
-      user: { id: user.id, username: user.username, isGuest: false },
+      user: { id: user.id, username: user.username, isGuest: false, role: user.role || 'player' },
       player
     });
   });
@@ -51,13 +51,16 @@ function createAuthRoutes(repo) {
     if (!user || !verifyPassword(password, user.salt, user.password_hash)) {
       return res.status(401).json({ error: 'Invalid username or password.' });
     }
+    if (user.banned) {
+      return res.status(403).json({ error: `Account banned${user.ban_reason ? `: ${user.ban_reason}` : '.'}` });
+    }
     repo.touchUserLogin(user.id);
     const player = repo.getOrCreatePlayer(user.id, { name: user.username });
     const token = createSessionToken({ userId: user.id, username: user.username });
 
     res.json({
       token,
-      user: { id: user.id, username: user.username, isGuest: Boolean(user.is_guest) },
+      user: { id: user.id, username: user.username, isGuest: Boolean(user.is_guest), role: user.role || 'player' },
       player
     });
   });
@@ -83,7 +86,7 @@ function createAuthRoutes(repo) {
 
     res.status(201).json({
       token,
-      user: { id: user.id, username: user.username, isGuest: true },
+      user: { id: user.id, username: user.username, isGuest: true, role: user.role || 'player' },
       player
     });
   });
@@ -91,7 +94,7 @@ function createAuthRoutes(repo) {
   router.get('/me', requireAuth, (req, res) => {
     const player = repo.getOrCreatePlayer(req.user.id, { name: req.user.username });
     res.json({
-      user: { id: req.user.id, username: req.user.username, isGuest: Boolean(req.user.is_guest) },
+      user: { id: req.user.id, username: req.user.username, isGuest: Boolean(req.user.is_guest), role: req.user.role || 'player' },
       player
     });
   });

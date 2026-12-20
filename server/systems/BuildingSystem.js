@@ -38,16 +38,32 @@ class BuildingSystem {
         targetMode: row.targetMode || 'nearest',
         kills: row.kills || 0,
         totalDamage: row.totalDamage || 0,
-        lastFireAt: 0
+        lastFireAt: 0,
+        lastTrapTriggerAt: 0,
+        overdriveUntil: 0
       };
       this.buildings.set(b.uid, b);
       this.gridIndex.set(this._slotKey(b.type, b.gridX, b.gridY), b.uid);
     }
   }
 
+  getBaseCore() {
+    for (const b of this.buildings.values()) {
+      if (b.type === 'base_core' && b.hp > 0) return b;
+    }
+    return null;
+  }
+
+  getCoreTowerDamageMultiplier() {
+    const core = this.getBaseCore();
+    if (!core) return 1.0;
+    return 1 + Math.max(0, (core.level || 1) - 1) * 0.08;
+  }
+
   _layerFor(type) {
     if (type === 'floor') return 'floor';
     if (type === 'roof') return 'roof';
+    if (BUILDINGS[type]?.isTrap) return 'trap';
     return 'main';
   }
 
@@ -66,6 +82,10 @@ class BuildingSystem {
     const tile = this.world.generator.getTileAt(gx, gy);
     if (tile === TILES.WATER || tile === TILES.OASIS_WATER || tile === TILES.DUNGEON_WALL || tile === TILES.SWAMP_POISON) {
       return { ok: false, error: 'Cannot build on water, poison, or solid walls.' };
+    }
+
+    if (type === 'base_core' && this.getBaseCore()) {
+      return { ok: false, error: 'A Sanctuary Core already exists in this world.' };
     }
 
     const key = this._slotKey(type, gx, gy);
@@ -99,13 +119,13 @@ class BuildingSystem {
       return { ok: false, error: 'Too far away to place this structure.' };
     }
 
-    // Consume either a crafted building/tower item from inventory OR raw resource cost
+    // Consume either a crafted building/tower item from inventory OR raw resource cost (skipped in GM Free Build!)
     const inv = this.world.inventorySystem;
-    let paid = false;
-    if (inv.countItem(player, type) >= 1) {
+    let paid = Boolean(player.gm?.freeBuild);
+    if (!paid && inv.countItem(player, type) >= 1) {
       inv.removeItem(player, type, 1);
       paid = true;
-    } else if (inv.hasItems(player, def.cost)) {
+    } else if (!paid && inv.hasItems(player, def.cost)) {
       inv.consumeItems(player, def.cost);
       paid = true;
     }
@@ -115,7 +135,8 @@ class BuildingSystem {
     }
 
     const cls = CHARACTER_CLASSES[player.characterClass] || CHARACTER_CLASSES.ranger;
-    const hpMult = cls.buildHpMult || 1.0;
+    const masonryRank = Number(player.stats?.perks?.fortified_masonry) || 0;
+    const hpMult = (cls.buildHpMult || 1.0) * (1 + masonryRank * 0.25);
     const maxHp = Math.round(def.maxHp * hpMult);
     const cleanRot = [0, 90, 180, 270].includes(Number(rotation)) ? Number(rotation) : 0;
 
@@ -139,7 +160,9 @@ class BuildingSystem {
       targetMode: 'nearest',
       kills: 0,
       totalDamage: 0,
-      lastFireAt: 0
+      lastFireAt: 0,
+      lastTrapTriggerAt: 0,
+      overdriveUntil: 0
     };
 
     this.buildings.set(building.uid, building);
@@ -151,9 +174,15 @@ class BuildingSystem {
     player.stats.built = (player.stats.built || 0) + 1;
 
     this.world.questSystem.recordBuild(player, def);
-    this.world.combatSystem.awardXp(player, def.isTower ? 22 : 10);
+    this.world.combatSystem.awardXp(player, def.isCore ? 35 : def.isTower ? 22 : 10);
     this.world.emitPlayerInventory(player);
     this.world.emitRoomEvent('building:placed', this.serialize(building));
+    if (def.isCore) {
+      this.world.emitRoomEvent('world:announcement', {
+        text: `${player.name} established the Sanctuary Core! Defend it through Night & Blood Moon raids!`,
+        type: 'success'
+      });
+    }
     this.world.savePlayerAsync(player);
 
     return { ok: true, building: this.serialize(building), message: `Built ${def.name}!` };
@@ -176,10 +205,12 @@ class BuildingSystem {
     }
 
     const inv = this.world.inventorySystem;
-    if (!inv.hasItems(player, cost)) {
-      return { ok: false, error: 'Not enough resources to upgrade.' };
+    if (!player.gm?.freeBuild) {
+      if (!inv.hasItems(player, cost)) {
+        return { ok: false, error: 'Not enough resources to upgrade.' };
+      }
+      inv.consumeItems(player, cost);
     }
-    inv.consumeItems(player, cost);
 
     b.level += 1;
     const hpGain = Math.round(def.maxHp * 0.35);
@@ -259,9 +290,12 @@ class BuildingSystem {
       kind: 'building'
     });
     if (building.hp <= 0) {
+      const isCore = building.type === 'base_core';
       this._removeBuildingInternal(building);
       this.world.emitRoomEvent('world:announcement', {
-        text: `${building.name} was destroyed by monsters!`,
+        text: isCore
+          ? `SANCTUARY CORE SHATTERED! Regroup and rebuild it to restore your base defense aura!`
+          : `${building.name} was destroyed by monsters!`,
         type: 'danger'
       });
     } else {
@@ -354,10 +388,54 @@ class BuildingSystem {
   }
 
   update(now) {
-    for (const b of this.buildings.values()) {
+    const monsters = this.world.monsterSystem?.monsters;
+    for (const b of Array.from(this.buildings.values())) {
       if (b.type === 'farm_plot' && b.state && !b.state.ready && now >= (b.state.readyAt || 0)) {
         b.state.ready = true;
         this.world.emitRoomEvent('building:updated', this.serialize(b));
+      }
+
+      // Floor Traps (Spike Trap & Slime Tar Trap) trigger when monsters step over them
+      const def = BUILDINGS[b.type];
+      if (def?.isTrap && b.hp > 0 && monsters && monsters.size > 0) {
+        if (now - (b.lastTrapTriggerAt || 0) < (def.trapCooldownMs || 800)) continue;
+        const hits = [];
+        for (const m of monsters.values()) {
+          if (m.hp <= 0) continue;
+          if (Math.hypot(m.x - b.x, m.y - b.y) <= 28) {
+            hits.push(m);
+          }
+        }
+        if (hits.length === 0) continue;
+        b.lastTrapTriggerAt = now;
+
+        const ownerPlayer = this.world.players.get(b.ownerPlayerId) || null;
+        for (const m of hits) {
+          if (def.trapDamage) {
+            const dmg = Math.round(def.trapDamage * (1 + (b.level - 1) * 0.3));
+            this.world.monsterSystem.damageMonster(m, dmg, ownerPlayer, now, 'trap');
+          }
+          if (def.trapSlowFactor) {
+            const slowMs = Math.round((def.trapSlowMs || 2800) * (1 + (b.level - 1) * 0.15));
+            m.slowFactor = Math.max(m.slowFactor || 0, def.trapSlowFactor);
+            m.slowUntil = Math.max(m.slowUntil || 0, now + slowMs);
+          }
+        }
+
+        this.world.emitRoomEvent('vfx:trap_trigger', {
+          uid: b.uid,
+          type: b.type,
+          x: b.x,
+          y: b.y
+        });
+
+        // Light durability wear per activation
+        b.hp = Math.max(0, b.hp - 5);
+        if (b.hp <= 0) {
+          this._removeBuildingInternal(b);
+        } else {
+          this.world.emitRoomEvent('building:updated', this.serialize(b));
+        }
       }
     }
   }
@@ -387,6 +465,8 @@ class BuildingSystem {
       type: b.type,
       name: b.name,
       isTower: b.isTower,
+      isTrap: Boolean(BUILDINGS[b.type]?.isTrap),
+      isCore: Boolean(BUILDINGS[b.type]?.isCore),
       ownerPlayerId: b.ownerPlayerId,
       ownerName: b.ownerName || null,
       gridX: b.gridX,
@@ -399,6 +479,7 @@ class BuildingSystem {
       maxHp: Math.round(b.maxHp),
       targetMode: b.targetMode,
       kills: b.kills || 0,
+      overdriveActive: Boolean(b.overdriveUntil && b.overdriveUntil > Date.now()),
       storage: b.type === 'storage_chest' ? b.storage : undefined,
       state: b.state
     };

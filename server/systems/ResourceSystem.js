@@ -142,6 +142,10 @@ class ResourceSystem {
         power = Math.round(power * 1.45);
       }
     }
+    const harvestPerk = Number(player.stats?.perks?.master_harvester) || 0;
+    if (harvestPerk > 0) {
+      power = Math.round(power * (1 + harvestPerk * 0.3));
+    }
 
     node.hp = Math.max(0, node.hp - power);
     this.world.emitRoomEvent('vfx:hit', {

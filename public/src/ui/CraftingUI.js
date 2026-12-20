@@ -1,3 +1,5 @@
+import { RARITY_COLORS } from '../config/clientConfig.js';
+
 /**
  * Crafting Menu UI with category tabs, live material check, and server-validated crafting.
  */
@@ -72,7 +74,7 @@ export class CraftingUI {
         <div class="recipe-left">
           ${icons[out.id] ? `<img src="${icons[out.id]}" alt="${out.id}" />` : ''}
           <div>
-            <div><strong>${out.name}</strong> ${r.outputQty > 1 ? `x${r.outputQty}` : ''}</div>
+            <div><strong style="color:${RARITY_COLORS[out.rarity] || '#f8fafc'}">${out.name}</strong> ${r.outputQty > 1 ? `x${r.outputQty}` : ''}</div>
             <div style="margin-top:2px">${ingHtml}</div>
           </div>
         </div>

@@ -26,7 +26,7 @@ export class InventoryUI {
       row.className = 'equip-row';
 
       const box = document.createElement('div');
-      box.className = 'slot-box';
+      box.className = `slot-box${def?.rarity ? ` rarity-${def.rarity}` : ''}`;
       if (itemId && icons[itemId]) {
         box.innerHTML = `<img src="${icons[itemId]}" alt="${itemId}" />`;
       } else {
@@ -67,6 +67,7 @@ export class InventoryUI {
       if (slot && def) {
         if (icons[slot.itemId]) cell.innerHTML += `<img src="${icons[slot.itemId]}" alt="${slot.itemId}" />`;
         if (slot.quantity > 1) cell.innerHTML += `<span class="slot-qty">${slot.quantity}</span>`;
+        if (def.rarity) cell.classList.add(`rarity-${def.rarity}`);
         cell.style.borderColor = RARITY_COLORS[def.rarity] || '#3b4a66';
 
         cell.addEventListener('mouseenter', () => this._showTooltip(def));

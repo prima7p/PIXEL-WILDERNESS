@@ -1,5 +1,5 @@
-# PIXEL WILDERNESS
-**Complete 2D Open World Survival + Tower Defense + Multiplayer Online Game (16-Bit Pixel Art)**
+# PIXEL SURVIVORS: DEFENSE
+**Complete 2D Open World Survival + Tower Defense + Roguelite Multiplayer Online Game (16-Bit Pixel Art)**
 
 ---
 
@@ -26,10 +26,11 @@
    - **Ancient Dungeon** (Ruangan & lorong batu, jebakan duri, peti harta, Skeleton, Dark Knight, Ancient Guardian, Boss *Ancient Dragon*)
 3. **Sistem Survival Server-Synced**: Day/Night cycle, cuaca dinamis (`Clear`, `Rain`, `Snow`, `Sandstorm`, `Fog`), `Health`, `Stamina`, `Hunger`, `Thirst`, `Temperature`, efek racun & kehangatan Campfire.
 4. **Resource Gathering & Inventory Drag-and-Drop**: 24 slot tas, 8 slot hotbar (`1–8`), 3 slot equipment (`Weapon`, `Armor`, `Tool`), tooltip rarity, dan penyimpanan otomatis ke SQLite.
-5. **Crafting & Base Building**: 25+ resep crafting, Grid Build Mode dengan ghost preview + rotasi (`R`), 9 bangunan markas (`Wooden Wall`, `Stone Wall`, `Gate`, `Floor`, `Roof`, `Storage Chest`, `Workbench`, `Campfire`, `Farm Plot`), upgrade, repair, dan hak akses pemilik.
-6. **Tower Defense (6 Tower Otomatis)**: `Archer Tower`, `Cannon Tower` (AoE), `Magic Tower` (jarak jauh), `Ice Tower` (slow 45%), `Fire Tower` (AoE + burn), dan `Tesla Tower` (chain lightning 3 target), lengkap dengan upgrade Lv.1–5 dan mode target (`Nearest`, `Lowest HP`, `Strongest`).
-7. **Multiplayer Online & Security**: Create/Join Room, Room Code, Lobby, Host controls (Start, Settings, Kick), Chat + slash commands (`/help`, `/unstuck`, `/save`, `/time`, `/weather`, `/boss`), validasi anti-cheat di server.
-8. **Quests, Achievements & Save System**: 8 quest berhadiah + 6 achievement + SQLite 12 tabel + Register/Login aman.
+5. **Crafting, Sanctuary Core, Traps & Base Building**: 31 resep crafting, Grid Build Mode dengan ghost preview + rotasi (`R`), **Sanctuary Core** (jantung markas + buff Tower DMG + anchor respawn), 2 **Floor Traps** (`Iron Spike Trap`, `Slime Tar Trap`), `Watch Torch`, 9 bangunan markas lainnya, upgrade, repair, dan hak akses pemilik.
+6. **Tower Defense & Elemental Synergies (6 Tower Otomatis)**: `Archer`, `Cannon` (AoE), `Magic` (jarak jauh), `Ice` (slow 45%), `Fire` (AoE + burn), dan `Tesla` (chain lightning) + **Sinergi Elemen** (`Ice + Cannon = Shatter +40%`, `Ice + Fire = Thermal +35%`, `Rain + Tesla = Storm +2 chain & +20% DMG`).
+7. **Survivors Progression (Roguelite Perk Cards + Active Class Skills)**: Pilih **1 dari 3 kartu Perk permanen** setiap naik level (10 jenis perk hingga Rank 3) + **Skill Aktif per Kelas** (`Space`/`F`: *Arrow Volley*, *Aegis Slam*, *Arcane Blink Nova*, *Turret Overdrive*).
+8. **Blood Moon Raid Waves & Dynamic Night Lighting**: Tiap malam ke-3 (atau `/bloodmoon`), langit berubah crimson dengan serangan **Blood Moon Demolisher** + pencahayaan malam dinamis di sekitar pemain, Sanctuary Core, Campfire, Torch, dan tower elemen.
+9. **Multiplayer Online, Quests & Save System**: Create/Join Room, Lobby, Chat + slash commands (`/help`, `/unstuck`, `/save`, `/time`, `/bloodmoon`, `/weather`, `/boss`), 9 quest, 8 achievement, dan SQLite 13 tabel.
 
 ---
 
@@ -74,6 +75,7 @@ Buka browser modern (Chrome / Edge / Firefox) dan kunjungi:
 | `Klik Kiri` | Menyerang monster / Menebang-menambang resource / Memilih bangunan / Menempatkan bangunan (Build Mode) |
 | `Klik Kanan` / `Esc` | Keluar dari Build Mode / Tutup menu |
 | `E` | Quick Gather resource terdekat, panen Farm, atau ambil/minum air di dekat Danau/Oasis |
+| `Space` / `F` | Aktifkan **Class Skill** (Arrow Volley / Aegis Slam / Arcane Blink Nova / Turret Overdrive) |
 | `R` | Putar rotasi bangunan saat Build Mode |
 | `1` – `8` | Gunakan / pasang item dari Hotbar |
 | `I` / `C` / `B` | Buka **Inventory**, **Crafting**, **Building & Towers** |

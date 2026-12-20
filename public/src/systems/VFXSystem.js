@@ -2,24 +2,45 @@ import { GAME_WIDTH, GAME_HEIGHT } from '../config/clientConfig.js';
 
 /**
  * Handles Visual Effects: floating damage numbers, tower projectiles,
- * explosions, Tesla lightning arcs, boss AoE rings, healing sparkles,
- * level-up bursts, Day/Night screen tint, and Weather particles.
+ * elemental synergies, class skill bursts, traps, explosions, Tesla lightning arcs,
+ * boss AoE rings, dynamic Night/Blood Moon lighting with warm light circles,
+ * and Weather particles.
  */
 export class VFXSystem {
   constructor(scene) {
     this.scene = scene;
     this.showDamageNumbers = true;
 
-    // Screen-space Day/Night lighting & Weather overlay
-    this.nightOverlay = scene.add.rectangle(0, 0, GAME_WIDTH * 2, GAME_HEIGHT * 2, 0x070d24, 0)
+    // Lightweight crisp pixel-art Night & Blood Moon dynamic lighting canvas (256x144 scaled 5x, throttled to ~12 Hz!)
+    this.lightScale = 5;
+    this.lightW = Math.ceil(GAME_WIDTH / this.lightScale);
+    this.lightH = Math.ceil(GAME_HEIGHT / this.lightScale);
+    this.lightTexKey = 'pw_dynamic_lightmap';
+    if (scene.textures.exists(this.lightTexKey)) {
+      scene.textures.remove(this.lightTexKey);
+    }
+    this.lightCanvasTex = scene.textures.createCanvas(this.lightTexKey, this.lightW, this.lightH);
+    this.lightCtx = this.lightCanvasTex.getContext();
+    this.lightCtx.imageSmoothingEnabled = false;
+    this.lightOverlay = scene.add.image(0, 0, this.lightTexKey)
+      .setOrigin(0, 0)
       .setScrollFactor(0)
-      .setOrigin(0)
+      .setDisplaySize(GAME_WIDTH, GAME_HEIGHT)
       .setDepth(900);
 
+    this.timeOfDay = 0.3;
+    this.isBloodMoon = false;
+    this.currentBiome = 'green_forest';
+    this.flickerPhase = 0;
+    this.lightRedrawAccum = 0.1;
+    this.cameraVignetteFx = null;
+    this.postFxEnabled = false;
+
     this.weatherGraphics = scene.add.graphics().setScrollFactor(0).setDepth(910);
+    this.biomeGraphics = scene.add.graphics().setScrollFactor(0).setDepth(895);
     this.weatherType = 'clear';
     this.particles = [];
-    for (let i = 0; i < 65; i++) {
+    for (let i = 0; i < 48; i++) {
       this.particles.push({
         x: Math.random() * GAME_WIDTH,
         y: Math.random() * GAME_HEIGHT,
@@ -28,34 +49,174 @@ export class VFXSystem {
         size: 2 + Math.random() * 2
       });
     }
+
+    // 64-bit per-biome ambient atmospheric motes (lightweight count)
+    this.biomeMotes = Array.from({ length: 20 }, (_, i) => ({
+      x: Math.random() * GAME_WIDTH,
+      y: Math.random() * GAME_HEIGHT,
+      vx: -14 + Math.random() * 28,
+      vy: 10 + Math.random() * 20,
+      phase: i * 0.9,
+      size: 2 + (i % 3)
+    }));
+  }
+
+  setBiome(biomeId) {
+    this.currentBiome = biomeId || 'green_forest';
   }
 
   setWeather(weather) {
     this.weatherType = weather || 'clear';
   }
 
-  updateDayNight(timeOfDay) {
-    // Compute smooth darkness alpha across Dawn -> Day -> Dusk -> Night
-    let alpha = 0;
-    let color = 0x070d24;
-    if (timeOfDay >= 0.72 || timeOfDay < 0.20) {
-      alpha = 0.42;
-      color = 0x060b1f;
-    } else if (timeOfDay >= 0.65 && timeOfDay < 0.72) {
-      // Dusk warm amber into twilight
-      const t = (timeOfDay - 0.65) / 0.07;
-      alpha = t * 0.42;
-      color = t < 0.5 ? 0x451a03 : 0x0f172a;
-    } else if (timeOfDay >= 0.20 && timeOfDay < 0.28) {
-      // Dawn fade out
-      const t = 1 - (timeOfDay - 0.20) / 0.08;
-      alpha = t * 0.42;
-      color = 0x1e1b4b;
+  updateDayNight(timeOfDay, isBloodMoon = false) {
+    this.timeOfDay = timeOfDay;
+    this.isBloodMoon = Boolean(isBloodMoon);
+  }
+
+  /**
+   * Optional lightweight Camera Vignette PostFX (zero heavy multi-pass Bloom!).
+   */
+  setPostFXEnabled(enabled) {
+    this.postFxEnabled = Boolean(enabled);
+    const cam = this.scene.cameras?.main;
+    if (!cam || this.scene.renderer?.type !== Phaser.WEBGL || !cam.postFX) return;
+
+    cam.postFX.clear();
+    this.cameraVignetteFx = null;
+
+    if (this.postFxEnabled) {
+      this.cameraVignetteFx = cam.postFX.addVignette(0.5, 0.5, 0.88, 0.22);
     }
-    this.nightOverlay.setFillStyle(color, alpha);
+  }
+
+  /**
+   * Renders dynamic darkness/Blood Moon overlay with crisp light cutouts,
+   * throttled to ~12 Hz so WebGL never stalls on 60 FPS texture uploads!
+   */
+  updateLighting(camera, lightSources = [], dtSec = 0.016) {
+    this.flickerPhase += dtSec * 6.5;
+    const t = this.timeOfDay;
+    let alpha = 0;
+    let rgb = [7, 13, 36];
+
+    if (t >= 0.72 || t < 0.20) {
+      alpha = this.isBloodMoon ? 0.56 : 0.52;
+      rgb = this.isBloodMoon ? [42, 6, 18] : [6, 11, 31];
+    } else if (t >= 0.65 && t < 0.72) {
+      const k = (t - 0.65) / 0.07;
+      alpha = k * (this.isBloodMoon ? 0.56 : 0.52);
+      rgb = k < 0.5 ? [58, 22, 8] : this.isBloodMoon ? [42, 6, 18] : [12, 18, 40];
+    } else if (t >= 0.20 && t < 0.28) {
+      const k = 1 - (t - 0.20) / 0.08;
+      alpha = k * 0.48;
+      rgb = [24, 20, 56];
+    }
+
+    if (alpha <= 0.01) {
+      this.lightOverlay.setVisible(false);
+      return;
+    }
+    this.lightOverlay.setVisible(true);
+
+    // Throttle GPU texture upload to ~12.5 Hz (every 80ms) — eliminates 80% of lighting GPU stalls!
+    this.lightRedrawAccum += dtSec;
+    if (this.lightRedrawAccum < 0.08) return;
+    this.lightRedrawAccum = 0;
+
+    const ctx = this.lightCtx;
+    const W = this.lightW;
+    const H = this.lightH;
+    const scale = this.lightScale;
+    const zoom = camera?.zoom || 1;
+    const halfW = GAME_WIDTH / 2;
+    const halfH = GAME_HEIGHT / 2;
+    const camCenterX = camera ? camera.scrollX + halfW : halfW;
+    const camCenterY = camera ? camera.scrollY + halfH : halfH;
+
+    ctx.globalCompositeOperation = 'source-over';
+    ctx.clearRect(0, 0, W, H);
+    ctx.fillStyle = `rgba(${rgb[0]},${rgb[1]},${rgb[2]},${alpha.toFixed(3)})`;
+    ctx.fillRect(0, 0, W, H);
+
+    // Fast native stepped circles on 256x144 nearest-neighbor canvas (zero Math.sqrt scanline loops!)
+    const fillBand = (cx, cy, r, style) => {
+      ctx.fillStyle = style;
+      ctx.beginPath();
+      ctx.arc(Math.round(cx), Math.round(cy), Math.round(r), 0, Math.PI * 2);
+      ctx.fill();
+    };
+
+    const visibleLights = [];
+    ctx.globalCompositeOperation = 'destination-out';
+    for (let i = 0; i < lightSources.length; i++) {
+      const src = lightSources[i];
+      const screenX = (src.x - camCenterX) * zoom + halfW;
+      const screenY = (src.y - camCenterY) * zoom + halfH;
+      const flicker = src.flicker ? 1 + Math.sin(this.flickerPhase + i * 1.9) * 0.05 : 1;
+      const radiusPx = src.radius * zoom * flicker;
+
+      if (screenX + radiusPx < 0 || screenX - radiusPx > GAME_WIDTH || screenY + radiusPx < 0 || screenY - radiusPx > GAME_HEIGHT) {
+        continue;
+      }
+
+      const lx = screenX / scale;
+      const ly = screenY / scale;
+      const lr = Math.max(7, radiusPx / scale);
+      visibleLights.push({ lx, ly, lr, tint: src.tint });
+
+      fillBand(lx, ly, lr, 'rgba(0,0,0,0.34)');
+      fillBand(lx, ly, lr * 0.68, 'rgba(0,0,0,0.58)');
+      fillBand(lx, ly, lr * 0.38, 'rgba(0,0,0,0.92)');
+    }
+
+    ctx.globalCompositeOperation = 'source-over';
+    for (let i = 0; i < visibleLights.length; i++) {
+      const vl = visibleLights[i];
+      if (!vl.tint) continue;
+      fillBand(vl.lx, vl.ly, Math.max(5, vl.lr * 0.55), vl.tint);
+    }
+
+    this.lightCanvasTex.refresh();
   }
 
   update(dtSec) {
+    // 1. 64-Bit Per-Biome Atmospheric Floating Motes & Dawn/Dusk Warm Sunbeams
+    this.biomeGraphics.clear();
+    const biomePalette = {
+      green_forest: { color: 0x86efac, alt: 0xfef08a, vyMult: 1.0, alpha: 0.42 },
+      snow_mountain: { color: 0xe0f2fe, alt: 0xffffff, vyMult: 0.75, alpha: 0.55 },
+      desert: { color: 0xfde68a, alt: 0xf59e0b, vyMult: 0.3, alpha: 0.38 },
+      dark_swamp: { color: 0xa3e635, alt: 0x4ade80, vyMult: -0.45, alpha: 0.5 },
+      ancient_dungeon: { color: 0xc084fc, alt: 0xf43f5e, vyMult: -0.7, alpha: 0.52 }
+    };
+    const bp = biomePalette[this.currentBiome] || biomePalette.green_forest;
+
+    for (let i = 0; i < this.biomeMotes.length; i++) {
+      const m = this.biomeMotes[i];
+      m.phase += dtSec * 2.2;
+      m.x += (m.vx + Math.sin(m.phase) * 14) * dtSec;
+      m.y += m.vy * bp.vyMult * dtSec;
+      if (m.y > GAME_HEIGHT + 8) { m.y = -6; m.x = Math.random() * GAME_WIDTH; }
+      if (m.y < -8) { m.y = GAME_HEIGHT + 6; m.x = Math.random() * GAME_WIDTH; }
+      if (m.x > GAME_WIDTH + 8) m.x = -6;
+      if (m.x < -8) m.x = GAME_WIDTH + 6;
+
+      const a = bp.alpha * (0.45 + 0.55 * Math.abs(Math.sin(m.phase)));
+      this.biomeGraphics.fillStyle(i % 2 === 0 ? bp.color : bp.alt, a);
+      this.biomeGraphics.fillRect(m.x, m.y, m.size, m.size);
+    }
+
+    // Diagonal golden god-rays during Dawn (0.22..0.32) or Dusk (0.62..0.70)
+    if ((this.timeOfDay >= 0.22 && this.timeOfDay <= 0.32) || (this.timeOfDay >= 0.62 && this.timeOfDay <= 0.70)) {
+      this.biomeGraphics.fillStyle(0xfde68a, 0.045);
+      for (let r = 0; r < 4; r++) {
+        const bx = 140 + r * 310;
+        this.biomeGraphics.fillTriangle(bx, 0, bx + 110, 0, bx - 140, GAME_HEIGHT);
+      }
+    }
+
+    // 2. Dynamic Weather Particles
     this.weatherGraphics.clear();
     if (this.weatherType === 'clear') return;
 
@@ -108,7 +269,10 @@ export class VFXSystem {
       magic_tower: '#d8b4fe',
       ice_tower: '#7dd3fc',
       fire_tower: '#f97316',
-      tesla_tower: '#38bdf8'
+      tesla_tower: '#38bdf8',
+      venom_tower: '#a3e635',
+      ballista_tower: '#f8fafc',
+      solar_tower: '#fde047'
     };
 
     const prefix = kind === 'heal' ? '+' : kind === 'crit' ? 'CRIT ' : '-';
@@ -145,11 +309,11 @@ export class VFXSystem {
 
   spawnProjectile(fromX, fromY, toX, toY, projectileType = 'arrow', splashRadius = 0) {
     const texKey = this.scene.textures.exists(`proj_${projectileType}`) ? `proj_${projectileType}` : 'proj_arrow';
-    const proj = this.scene.add.image(fromX, fromY, texKey).setDepth(460);
+    const proj = this.scene.add.image(fromX, fromY, texKey).setScale(0.5).setDepth(460);
     proj.setRotation(Math.atan2(toY - fromY, toX - fromX));
 
     const dist = Math.hypot(toX - fromX, toY - fromY);
-    const duration = Math.max(90, Math.min(340, dist * 0.9));
+    const duration = Math.max(90, Math.min(340, dist * (projectileType === 'bolt' ? 0.52 : 0.9)));
 
     this.scene.tweens.add({
       targets: proj,
@@ -159,11 +323,29 @@ export class VFXSystem {
       onComplete: () => {
         proj.destroy();
         if (splashRadius > 0) {
-          this.spawnExplosionRing(toX, toY, splashRadius, projectileType === 'fireball' ? 0xf97316 : 0xfacc15);
+          const ringCol = projectileType === 'fireball' ? 0xf97316 : projectileType === 'venom' ? 0x84cc16 : 0xfacc15;
+          this.spawnExplosionRing(toX, toY, splashRadius, ringCol);
         } else if (projectileType === 'frost') {
           this.spawnExplosionRing(toX, toY, 26, 0x38bdf8);
         }
       }
+    });
+  }
+
+  spawnSolarBeam(fromX, fromY, toX, toY, beamTier = 0) {
+    const g = this.scene.add.graphics().setDepth(472);
+    const outerW = 4 + Math.min(6, beamTier);
+    const innerW = Math.max(2, Math.round(outerW * 0.45));
+    g.lineStyle(outerW, 0xf59e0b, 0.85);
+    g.lineBetween(fromX, fromY, toX, toY);
+    g.lineStyle(innerW, 0xffffff, 1);
+    g.lineBetween(fromX, fromY, toX, toY);
+    this.spawnHitBurst(toX, toY, beamTier >= 3 ? 0xffffff : 0xfde047, 5 + beamTier);
+    this.scene.tweens.add({
+      targets: g,
+      alpha: 0,
+      duration: 240,
+      onComplete: () => g.destroy()
     });
   }
 
@@ -191,8 +373,28 @@ export class VFXSystem {
     });
   }
 
+  spawnHitBurst(x, y, color = 0xfef08a, count = 8) {
+    for (let i = 0; i < count; i++) {
+      const ang = (Math.PI * 2 * i) / count + (Math.random() - 0.5) * 0.5;
+      const dist = 14 + Math.random() * 24;
+      const sz = 2 + Math.floor(Math.random() * 3);
+      const p = this.scene.add.rectangle(x, y, sz, sz, color, 0.95).setDepth(480);
+      this.scene.tweens.add({
+        targets: p,
+        x: x + Math.cos(ang) * dist,
+        y: y + Math.sin(ang) * dist - 6,
+        alpha: 0,
+        scale: 0.3,
+        duration: 240 + Math.random() * 160,
+        ease: 'Quad.easeOut',
+        onComplete: () => p.destroy()
+      });
+    }
+  }
+
   spawnExplosionRing(x, y, radius, color = 0xf97316) {
     const ring = this.scene.add.circle(x, y, 8, color, 0.35).setStrokeStyle(2, color, 0.9).setDepth(465);
+    this.spawnHitBurst(x, y, color, radius > 50 ? 14 : 8);
     this.scene.tweens.add({
       targets: ring,
       radius,
@@ -214,10 +416,84 @@ export class VFXSystem {
     };
     const color = colorMap[skillType] || 0xf43f5e;
     this.spawnExplosionRing(x, y, radius, color);
+    this.scene.cameras?.main?.shake(180, 0.005);
+  }
+
+  spawnSynergyText(x, y, label, kind = 'shatter') {
+    const colorMap = {
+      shatter: { text: '#7dd3fc', ring: 0x38bdf8 },
+      thermal: { text: '#fb923c', ring: 0xf97316 },
+      toxic_blast: { text: '#bef264', ring: 0x84cc16 },
+      storm: { text: '#fde047', ring: 0x38bdf8 }
+    };
+    const style = colorMap[kind] || colorMap.shatter;
+    this.spawnExplosionRing(x, y, 42, style.ring);
+
+    const txt = this.scene.add.text(x, y - 28, label, {
+      fontFamily: '"Courier New", monospace',
+      fontSize: '13px',
+      fontStyle: 'bold',
+      color: style.text,
+      stroke: '#090b10',
+      strokeThickness: 4
+    }).setOrigin(0.5).setDepth(530);
+
+    this.scene.tweens.add({
+      targets: txt,
+      y: y - 62,
+      alpha: 0,
+      duration: 920,
+      ease: 'Cubic.easeOut',
+      onComplete: () => txt.destroy()
+    });
+  }
+
+  spawnSkillEffect(ev) {
+    if (!ev) return;
+    if (ev.kind === 'ranger_volley') {
+      for (const a of ev.arrows || []) {
+        this.spawnProjectile(ev.x, ev.y, a.toX, a.toY, 'arrow', 0);
+      }
+      this.spawnExplosionRing(ev.x, ev.y, 38, 0x4ade80);
+    } else if (ev.kind === 'knight_slam') {
+      this.spawnExplosionRing(ev.x, ev.y, ev.radius || 140, 0xf59e0b);
+      this.scene.cameras?.main?.shake(140, 0.0045);
+    } else if (ev.kind === 'mage_nova') {
+      if (Number.isFinite(ev.fromX)) {
+        this.spawnExplosionRing(ev.fromX, ev.fromY, 34, 0xa855f7);
+      }
+      this.spawnExplosionRing(ev.x, ev.y, ev.radius || 150, 0xc084fc);
+      this.scene.cameras?.main?.shake(120, 0.004);
+    } else if (ev.kind === 'warrior_cleave') {
+      this.spawnExplosionRing(ev.x, ev.y, ev.radius || 128, 0xef4444);
+      this.spawnExplosionRing(ev.x, ev.y, Math.round((ev.radius || 128) * 0.72), 0xfde047);
+      this.scene.cameras?.main?.shake(150, 0.005);
+    } else if (ev.kind === 'rogue_dash') {
+      if (Number.isFinite(ev.fromX)) {
+        this.spawnChainLightning([{ x: ev.fromX, y: ev.fromY }, { x: ev.x, y: ev.y }]);
+        this.spawnHitBurst(ev.fromX, ev.fromY, 0xf43f5e, 8);
+      }
+      this.spawnExplosionRing(ev.x, ev.y, 48, 0xf43f5e);
+    } else if (ev.kind === 'builder_overdrive') {
+      this.spawnExplosionRing(ev.x, ev.y, ev.radius || 250, 0xfacc15);
+    }
+  }
+
+  spawnTrapEffect(x, y, type) {
+    const color = type === 'slime_trap' ? 0xa3e635 : 0xf43f5e;
+    this.spawnExplosionRing(x, y, 22, color);
   }
 
   spawnLevelUpEffect(x, y, level) {
-    this.spawnExplosionRing(x, y, 64, 0xfde047);
+    this.spawnExplosionRing(x, y, 68, 0xfde047);
+    const beam = this.scene.add.rectangle(x, y - 90, 26, 220, 0xfef08a, 0.42).setDepth(515);
+    this.scene.tweens.add({
+      targets: beam,
+      scaleX: 0.1,
+      alpha: 0,
+      duration: 750,
+      onComplete: () => beam.destroy()
+    });
     const txt = this.scene.add.text(x, y - 34, `LEVEL UP! Lv.${level}`, {
       fontFamily: '"Courier New", monospace',
       fontSize: '15px',

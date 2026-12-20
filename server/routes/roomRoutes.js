@@ -4,6 +4,7 @@ const RECIPES = require('../config/recipes');
 const BUILDINGS = require('../config/buildings');
 const { MONSTERS } = require('../config/monsters');
 const { QUESTS, ACHIEVEMENTS } = require('../config/quests');
+const { PERKS, CLASS_SKILLS } = require('../config/perks');
 const { BIOMES, CHARACTER_CLASSES, SKIN_COLORS, TILE_SIZE, CHUNK_TILES, WORLD_CHUNKS } = require('../config/gameConfig');
 
 function createRoomRoutes(roomManager, repo) {
@@ -18,6 +19,8 @@ function createRoomRoutes(roomManager, repo) {
       monsters: MONSTERS,
       quests: QUESTS,
       achievements: ACHIEVEMENTS,
+      perks: PERKS,
+      classSkills: CLASS_SKILLS,
       biomes: BIOMES,
       classes: CHARACTER_CLASSES,
       skins: SKIN_COLORS,

@@ -105,7 +105,7 @@ export class QuestMapUI {
         }
       }
 
-      // Draw Boss Shrines
+      // Draw Boss Shrines & 128x128 Titan Landmarks
       ctx.font = 'bold 13px monospace';
       for (const s of bossShrines || []) {
         const mx = (s.x / WORLD_PIXEL_SIZE) * W;
@@ -113,20 +113,37 @@ export class QuestMapUI {
         ctx.fillStyle = '#fde047';
         ctx.fillText('★', mx - 5, my + 5);
       }
+      for (const lm of overview.titanLandmarks || []) {
+        const lx = (lm.x / WORLD_PIXEL_SIZE) * W;
+        const ly = (lm.y / WORLD_PIXEL_SIZE) * H;
+        ctx.fillStyle = '#c084fc';
+        ctx.fillText('◈', lx - 5, ly + 5);
+      }
 
-      document.getElementById('map-boss-list').innerHTML = (bossShrines || [])
-        .map((s) => `• ${s.name} (${s.bossType.replace(/_/g, ' ')})`)
+      const bossHtml = (bossShrines || [])
+        .map((s) => `★ ${s.name} (${s.bossType.replace(/_/g, ' ')})`)
         .join('<br/>');
+      const lmHtml = (overview.titanLandmarks || [])
+        .map((l) => `◈ ${l.name} (${l.biome.replace(/_/g, ' ')})`)
+        .join('<br/>');
+      document.getElementById('map-boss-list').innerHTML = `${bossHtml}<br/><br/><strong style="color:#c084fc">TITAN LANDMARKS (128×128)</strong><br/>${lmHtml}`;
     }
 
-    // Draw Buildings
+    // Draw Buildings & Sanctuary Core
     const scene = window.PW_WORLD_SCENE;
     if (scene) {
-      ctx.fillStyle = '#38bdf8';
       for (const b of scene.buildings.values()) {
         const bx = (b.data.x / WORLD_PIXEL_SIZE) * W;
         const by = (b.data.y / WORLD_PIXEL_SIZE) * H;
-        ctx.fillRect(bx - 2, by - 2, 5, 5);
+        if (b.data.type === 'base_core') {
+          ctx.fillStyle = '#fde047';
+          ctx.fillRect(bx - 4, by - 4, 9, 9);
+          ctx.fillStyle = '#38bdf8';
+          ctx.fillRect(bx - 2, by - 2, 5, 5);
+        } else {
+          ctx.fillStyle = '#38bdf8';
+          ctx.fillRect(bx - 2, by - 2, 5, 5);
+        }
       }
     }
 
@@ -153,17 +170,33 @@ export class QuestMapUI {
       return;
     }
     const cls = this.app.network.catalog?.classes?.[self.characterClass];
+    const skill = this.app.network.catalog?.classSkills?.[self.characterClass];
+    const perksCatalog = this.app.network.catalog?.perks || {};
     const items = this.app.network.catalog?.items || {};
     const weapon = self.equipment?.weapon ? items[self.equipment.weapon] : null;
     const armor = self.equipment?.armor ? items[self.equipment.armor] : null;
     const tool = self.equipment?.tool ? items[self.equipment.tool] : null;
 
+    const ownedPerks = Object.entries(self.stats?.perks || {})
+      .filter(([, r]) => r > 0)
+      .map(([id, rank]) => {
+        const p = perksCatalog[id];
+        return `<span class="perk-chip" style="border-color:${p?.color || '#fde047'}">${p?.name || id} <strong>Lv.${rank}</strong></span>`;
+      })
+      .join('');
+
     body.innerHTML = `
       <div class="form-grid">
         <div>
           <h3>IDENTITY</h3>
-          <p>Name: <strong>${self.name}</strong></p>
-          <p>Class: <strong>${cls?.name || self.characterClass}</strong><br/><span class="muted-text">${cls?.bonus || ''}</span></p>
+          <div class="char-panel-head">
+            <img class="char-panel-portrait" src="/assets/ui/characters/${self.characterClass}.png" alt="${cls?.name || self.characterClass}" />
+            <div>
+              <p>Name: <strong>${self.name}</strong></p>
+              <p>Class: <strong>${cls?.name || self.characterClass}</strong><br/><span class="muted-text">${cls?.bonus || ''}</span></p>
+            </div>
+          </div>
+          <p>Active Skill [SPACE/F]: <strong>${skill?.name || 'Skill'}</strong><br/><span class="muted-text">${skill?.description || ''}</span></p>
           <p>Level: <strong>${self.level}</strong> (XP ${self.xp}/${self.xpNeeded})</p>
           <p>Current Biome: <strong>${self.biome.replace(/_/g, ' ')}</strong></p>
         </div>
@@ -177,6 +210,9 @@ export class QuestMapUI {
           <p>Structures Built: <strong>${self.stats?.built || 0}</strong> • Biomes Visited: <strong>${(self.stats?.visitedBiomes || []).length}/5</strong></p>
         </div>
       </div>
+      <div class="divider"></div>
+      <h3>ROGUELITE PERKS</h3>
+      <div class="perk-chips-wrap">${ownedPerks || '<span class="muted-text">Level up by fighting, gathering, or building to draft Survivor Perks!</span>'}</div>
     `;
   }
 }

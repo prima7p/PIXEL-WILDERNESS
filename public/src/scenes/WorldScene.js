@@ -20,6 +20,7 @@ export class WorldScene extends Phaser.Scene {
     this.monsters = new Map();
     this.buildings = new Map();
     this.resources = new Map();
+    this.landmarks = new Map();
     this.lootDrops = new Map();
     this.lastInputSent = '';
     this.lastInputAt = 0;
@@ -33,7 +34,9 @@ export class WorldScene extends Phaser.Scene {
 
     this.chunkRenderer = new ChunkRenderer(this);
     this.vfx = new VFXSystem(this);
+    this.vfx.setPostFXEnabled(window.PW_APP?.settings?.enablePostFX !== false);
     this.buildPreview = new BuildPreview(this);
+    this.inspectRangeGraphics = this.add.graphics().setDepth(12);
 
     // Keyboard controls: WASD + Arrow keys + Shift sprint + R rotate + E water/interact
     this.keys = this.input.keyboard.addKeys({
@@ -48,6 +51,7 @@ export class WorldScene extends Phaser.Scene {
       shift: Phaser.Input.Keyboard.KeyCodes.SHIFT,
       r: Phaser.Input.Keyboard.KeyCodes.R,
       e: Phaser.Input.Keyboard.KeyCodes.E,
+      f: Phaser.Input.Keyboard.KeyCodes.F,
       space: Phaser.Input.Keyboard.KeyCodes.SPACE
     });
 
@@ -114,6 +118,20 @@ export class WorldScene extends Phaser.Scene {
         return;
       }
 
+      // 3B. Check clicked 128x128 Titan Landmark -> Commune for Blessing & Relics!
+      const clickedLandmark = this._findLandmarkAt(worldPoint.x, worldPoint.y, 58);
+      if (clickedLandmark) {
+        app.network.send('landmark:interact', { landmarkId: clickedLandmark.id }).then((res) => {
+          if (res.ok) {
+            app.audio.playSfx('levelup');
+            app.ui.toast(res.message, 'success');
+          } else if (res.error) {
+            app.ui.toast(res.error, 'info');
+          }
+        });
+        return;
+      }
+
       // 4. Check clicked resource node -> gather
       const clickedResource = this._findResourceAt(worldPoint.x, worldPoint.y, 34);
       if (clickedResource) {
@@ -146,7 +164,19 @@ export class WorldScene extends Phaser.Scene {
     this.input.keyboard.on('keydown-E', () => {
       if (!this.active || this._isTyping()) return;
       const app = window.PW_APP;
-      // Try harvesting a nearby ready farm first, else nearest resource, else collect water
+      // Try communing with nearby ready Titan Landmark first, else ready farm, else resource, else water
+      const nearLandmark = this._findLandmarkAt(this._selfX(), this._selfY(), 115);
+      if (nearLandmark && nearLandmark.data.ready) {
+        app.network.send('landmark:interact', { landmarkId: nearLandmark.id }).then((res) => {
+          if (res.ok) {
+            app.audio.playSfx('levelup');
+            app.ui.toast(res.message, 'success');
+          } else if (res.error) {
+            app.ui.toast(res.error, 'info');
+          }
+        });
+        return;
+      }
       const nearFarm = this._findNearestReadyFarm(this._selfX(), this._selfY(), 96);
       if (nearFarm) {
         app.network.send('farm:harvest', { uid: nearFarm.uid }).then((res) => {
@@ -173,6 +203,14 @@ export class WorldScene extends Phaser.Scene {
         }
       });
     });
+
+    // Active Class Skill trigger (Space or F)
+    const triggerSkill = () => {
+      if (!this.active || this._isTyping() || window.PW_APP?.isModalBlockingCanvas()) return;
+      this.triggerClassSkill();
+    };
+    this.input.keyboard.on('keydown-SPACE', triggerSkill);
+    this.input.keyboard.on('keydown-F', triggerSkill);
 
     // Mouse wheel smooth camera zoom
     this.input.on('wheel', (_pointer, _objs, _dx, dy) => {
@@ -201,6 +239,21 @@ export class WorldScene extends Phaser.Scene {
   _performAttack(tx, ty, monsterUid) {
     const app = window.PW_APP;
     app.network.send('player:attack', { targetX: tx, targetY: ty, monsterUid });
+  }
+
+  triggerClassSkill() {
+    const app = window.PW_APP;
+    if (!app || !this.active) return;
+    app.audio.unlock();
+    const ptr = this.input.activePointer;
+    const wp = this.cameras.main.getWorldPoint(ptr.x, ptr.y);
+    app.network.send('player:skill', { targetX: wp.x, targetY: wp.y }).then((res) => {
+      if (res.ok) {
+        if (res.message) app.ui.toast(res.message, 'success');
+      } else if (res.error) {
+        app.ui.toast(res.error, 'info');
+      }
+    });
   }
 
   _bindNetworkEvents() {
@@ -245,14 +298,19 @@ export class WorldScene extends Phaser.Scene {
       if (ev.chainPoints) {
         this.vfx.spawnChainLightning(ev.chainPoints);
         window.PW_APP?.audio.playSfx('tower_tesla');
+      } else if (ev.projectileType === 'solar_beam') {
+        this.vfx.spawnSolarBeam(ev.fromX, ev.fromY - 14, ev.toX, ev.toY, ev.beamTier || 0);
+        window.PW_APP?.audio.playSfx('tower_magic');
       } else {
         this.vfx.spawnProjectile(ev.fromX, ev.fromY - 12, ev.toX, ev.toY, ev.projectileType, ev.splashRadius || 0);
         const sfxMap = {
           arrow: 'tower_arrow',
+          bolt: 'tower_arrow',
           cannonball: 'tower_cannon',
           arcane: 'tower_magic',
           frost: 'tower_ice',
-          fireball: 'tower_fire'
+          fireball: 'tower_fire',
+          venom: 'tower_ice'
         };
         window.PW_APP?.audio.playSfx(sfxMap[ev.projectileType] || 'tower_arrow');
       }
@@ -316,7 +374,12 @@ export class WorldScene extends Phaser.Scene {
 
     net.on('vfx:hit', (ev) => {
       this.vfx.spawnDamageNumber(ev.x, ev.y, ev.amount, ev.kind);
-      if (ev.kind === 'player_hurt') window.PW_APP?.audio.playSfx('hurt');
+      if (ev.kind === 'gather') this.vfx.spawnHitBurst(ev.x, ev.y, 0x86efac, 6);
+      else if (ev.kind === 'crit') this.vfx.spawnHitBurst(ev.x, ev.y, 0xfde047, 10);
+      else if (ev.kind === 'player_hurt') {
+        this.vfx.spawnHitBurst(ev.x, ev.y, 0xef4444, 7);
+        window.PW_APP?.audio.playSfx('hurt');
+      }
     });
 
     net.on('vfx:heal', (ev) => {
@@ -328,21 +391,86 @@ export class WorldScene extends Phaser.Scene {
       this.vfx.spawnLevelUpEffect(ev.x, ev.y, ev.level);
       window.PW_APP?.audio.playSfx('levelup');
     });
+
+    net.on('vfx:skill', (ev) => {
+      this.vfx.spawnSkillEffect(ev);
+      window.PW_APP?.audio.playSfx('skill');
+    });
+
+    net.on('vfx:synergy', (ev) => {
+      this.vfx.spawnSynergyText(ev.x, ev.y, ev.label, ev.kind);
+      window.PW_APP?.audio.playSfx('synergy');
+    });
+
+    net.on('vfx:trap_trigger', (ev) => {
+      this.vfx.spawnTrapEffect(ev.x, ev.y, ev.type);
+      window.PW_APP?.audio.playSfx('trap');
+    });
+
+    net.on('vfx:landmark_blessing', (ev) => {
+      this.vfx.spawnExplosionRing(ev.x, ev.y, 92, 0xfde047);
+      this.vfx.spawnSynergyText(ev.x, ev.y - 34, `◈ ${ev.blessingName}!`, 'storm');
+      window.PW_APP?.audio.playSfx('levelup');
+    });
+
+    net.on('world:raid_alert', (ev) => {
+      window.PW_APP?.audio.playSfx('raid_alarm');
+      const prefix = ev.isBloodMoon ? 'BLOOD MOON WAVE' : 'NIGHT WAVE';
+      window.PW_APP?.ui.hud.showAnnouncement(
+        `${prefix} #${ev.waveNumber}: ${ev.count} raiders incoming from the ${ev.direction}!`,
+        ev.isBloodMoon ? 'danger' : 'warning'
+      );
+      window.PW_APP?.ui.hud.setRaidMarker(ev);
+    });
+  }
+
+  showInspectRange(x, y, currRange, nextRange = 0, isSupport = false) {
+    if (!this.inspectRangeGraphics) return;
+    const g = this.inspectRangeGraphics;
+    g.clear();
+    if (!currRange || currRange <= 0) return;
+
+    const mainCol = isSupport ? 0xfde047 : 0x38bdf8;
+    // Current range translucent fill + solid crisp ring
+    g.fillStyle(mainCol, 0.08);
+    g.fillCircle(x, y, currRange);
+    g.lineStyle(2, mainCol, 0.85);
+    g.strokeCircle(x, y, currRange);
+
+    // Next-level upgrade range preview (segmented golden ring!)
+    if (nextRange > currRange + 2) {
+      g.lineStyle(2, 0xfde047, 0.8);
+      const segs = 36;
+      for (let i = 0; i < segs; i += 2) {
+        const a0 = (Math.PI * 2 * i) / segs;
+        const a1 = (Math.PI * 2 * (i + 1)) / segs;
+        g.beginPath();
+        g.arc(x, y, nextRange, a0, a1);
+        g.strokePath();
+      }
+    }
+  }
+
+  clearInspectRange() {
+    this.inspectRangeGraphics?.clear();
   }
 
   resetWorld() {
     this.active = false;
     this.buildPreview.cancel();
+    this.clearInspectRange();
     this.chunkRenderer.clearAll();
     for (const p of this.players.values()) p.destroy();
     for (const m of this.monsters.values()) m.destroy();
     for (const b of this.buildings.values()) b.destroy();
     for (const r of this.resources.values()) r.container.destroy();
+    for (const lm of this.landmarks.values()) lm.container.destroy();
     for (const l of this.lootDrops.values()) l.destroy();
     this.players.clear();
     this.monsters.clear();
     this.buildings.clear();
     this.resources.clear();
+    this.landmarks.clear();
     this.lootDrops.clear();
   }
 
@@ -352,8 +480,9 @@ export class WorldScene extends Phaser.Scene {
     this.selfPlayerId = data.selfPlayerId;
 
     this.vfx.setWeather(data.survival?.weather || 'clear');
-    this.vfx.updateDayNight(data.survival?.timeOfDay ?? 0.3);
+    this.vfx.updateDayNight(data.survival?.timeOfDay ?? 0.3, data.survival?.isBloodMoon);
 
+    for (const lm of data.landmarks || []) this._upsertLandmark(lm);
     for (const b of data.buildings || []) this._upsertBuilding(b);
     for (const m of data.monsters || []) this._upsertMonster(m, true);
     for (const drop of data.loot || []) this._spawnLootSprite(drop);
@@ -380,8 +509,9 @@ export class WorldScene extends Phaser.Scene {
     if (!this.active) return;
 
     if (snap.survival) {
-      this.vfx.updateDayNight(snap.survival.timeOfDay);
+      this.vfx.updateDayNight(snap.survival.timeOfDay, snap.survival.isBloodMoon);
       this.vfx.setWeather(snap.survival.weather);
+      window.PW_APP?.audio.setBloodMoon(Boolean(snap.survival.isBloodMoon));
     }
 
     // Sync players (prevent duplication, prune departed)
@@ -391,7 +521,9 @@ export class WorldScene extends Phaser.Scene {
       this._upsertPlayer(p, false);
       if (p.id === this.selfPlayerId && p.biome && p.biome !== this.currentBiome) {
         this.currentBiome = p.biome;
+        this.vfx.setBiome(p.biome);
         window.PW_APP?.audio.setBiome(p.biome);
+        window.PW_APP?.ui.hud.showBiomeBanner(p.biome);
       }
     }
     for (const [id, sprite] of this.players.entries()) {
@@ -399,6 +531,11 @@ export class WorldScene extends Phaser.Scene {
         sprite.destroy();
         this.players.delete(id);
       }
+    }
+
+    // Sync Titan Landmarks cooldown/ready indicators
+    for (const lm of snap.landmarks || []) {
+      this._upsertLandmark(lm);
     }
 
     // Sync monsters
@@ -462,7 +599,7 @@ export class WorldScene extends Phaser.Scene {
     if (!entry) {
       const container = this.add.container(node.x, node.y);
       const texKey = this.textures.exists(`res_${node.type}`) ? `res_${node.type}` : 'res_rock';
-      const sprite = this.add.image(0, node.type.includes('tree') ? -8 : 0, texKey).setOrigin(0.5, 0.55);
+      const sprite = this.add.image(0, node.type.includes('tree') ? -8 : 0, texKey).setOrigin(0.5, 0.55).setScale(0.5);
       const hpBg = this.add.rectangle(0, 16, 26, 4, 0x0f172a, 0.85).setVisible(false);
       const hpFill = this.add.rectangle(-12, 16, 24, 2, 0x4ade80, 1).setOrigin(0, 0.5).setVisible(false);
       container.add([sprite, hpBg, hpFill]);
@@ -482,7 +619,7 @@ export class WorldScene extends Phaser.Scene {
 
   _spawnLootSprite(drop) {
     if (this.lootDrops.has(drop.uid)) return;
-    const img = this.add.image(drop.x, drop.y, 'loot_bag').setDepth(18);
+    const img = this.add.image(drop.x, drop.y, 'loot_bag').setScale(0.5).setDepth(18);
     this.tweens.add({
       targets: img,
       y: drop.y - 5,
@@ -492,6 +629,74 @@ export class WorldScene extends Phaser.Scene {
       ease: 'Sine.easeInOut'
     });
     this.lootDrops.set(drop.uid, img);
+  }
+
+  _upsertLandmark(data) {
+    let entry = this.landmarks.get(data.id);
+    if (!entry) {
+      const container = this.add.container(data.x, data.y);
+      const texKey = this.textures.exists(data.id) ? data.id : 'landmark_titan_sword';
+      const sprite = this.add.sprite(0, -14, texKey, 0).setOrigin(0.5, 0.55).setScale(0.75);
+      sprite.setInteractive({ useHandCursor: true });
+      if (this.anims.exists(`${texKey}_anim`)) sprite.play(`${texKey}_anim`);
+
+      const title = this.add.text(0, -64, `◈ ${data.name}`, {
+        fontFamily: '"Pixelify Sans", monospace',
+        fontSize: '12px',
+        fontStyle: 'bold',
+        color: '#fde047',
+        stroke: '#090b12',
+        strokeThickness: 4
+      }).setOrigin(0.5, 1);
+
+      const hint = this.add.text(0, 34, '[E / CLICK] CLAIM TITAN BLESSING', {
+        fontFamily: '"Pixelify Sans", monospace',
+        fontSize: '10px',
+        fontStyle: 'bold',
+        color: '#7dd3fc',
+        backgroundColor: '#0b1222',
+        padding: { x: 4, y: 2 }
+      }).setOrigin(0.5, 0);
+
+      container.add([sprite, title, hint]);
+      container.setDepth(15 + Math.floor(data.y * 0.01));
+      entry = { id: data.id, data, container, sprite, title, hint, lastHintText: '[E / CLICK] CLAIM TITAN BLESSING', lastReady: true };
+      this.landmarks.set(data.id, entry);
+    } else {
+      entry.data = data;
+    }
+
+    // Dirty-check text updates so Phaser doesn't re-upload 5 font GPU textures 15x/sec!
+    const nextText = data.ready
+      ? '[E / CLICK] CLAIM TITAN BLESSING'
+      : `RECHARGING (${Math.ceil((data.cooldownMs || 0) / 1000)}s)`;
+    if (entry.lastHintText !== nextText) {
+      entry.lastHintText = nextText;
+      entry.hint.setText(nextText);
+    }
+    if (entry.lastReady !== Boolean(data.ready)) {
+      entry.lastReady = Boolean(data.ready);
+      if (data.ready) {
+        entry.hint.setColor('#7dd3fc');
+        entry.sprite.clearTint();
+      } else {
+        entry.hint.setColor('#94a3b8');
+        entry.sprite.setTint(0x94a3b8);
+      }
+    }
+  }
+
+  _findLandmarkAt(wx, wy, maxDist) {
+    let best = null;
+    let bestD = maxDist;
+    for (const lm of this.landmarks.values()) {
+      const d = Math.hypot(lm.container.x - wx, lm.container.y - wy);
+      if (d <= bestD) {
+        bestD = d;
+        best = lm;
+      }
+    }
+    return best;
   }
 
   _findNearestMonsterAt(wx, wy, maxDist) {
@@ -548,9 +753,65 @@ export class WorldScene extends Phaser.Scene {
 
     if (!this.active) return;
 
-    // Smoothly interpolate all players and monsters
+    // Smoothly interpolate visible/nearby players and monsters (viewport-culled!)
+    const cam = this.cameras.main;
+    const viewMinX = cam.scrollX - 240;
+    const viewMaxX = cam.scrollX + cam.width + 240;
+    const viewMinY = cam.scrollY - 240;
+    const viewMaxY = cam.scrollY + cam.height + 240;
+
     for (const p of this.players.values()) p.update(dtSec);
-    for (const m of this.monsters.values()) m.update(dtSec);
+    for (const m of this.monsters.values()) {
+      const onScreen = m.targetX >= viewMinX && m.targetX <= viewMaxX && m.targetY >= viewMinY && m.targetY <= viewMaxY;
+      m.container.setVisible(onScreen);
+      if (onScreen) {
+        m.update(dtSec);
+      } else {
+        m.container.x = m.targetX;
+        m.container.y = m.targetY;
+      }
+    }
+
+    // Update dynamic Night & Blood Moon lighting ONLY when night/twilight is active!
+    const tod = this.vfx.timeOfDay;
+    if (tod >= 0.65 || tod < 0.28) {
+      const lights = [];
+      for (const p of this.players.values()) {
+        lights.push({ x: p.container.x, y: p.container.y, radius: 135, tint: 'rgba(255,214,140,0.09)', flicker: false });
+      }
+      const lightMeta = {
+        base_core: { radius: 240, tint: 'rgba(56,189,248,0.16)', flicker: true },
+        campfire: { radius: 205, tint: 'rgba(255,155,60,0.18)', flicker: true },
+        torch: { radius: 190, tint: 'rgba(255,175,70,0.15)', flicker: true },
+        fire_tower: { radius: 165, tint: 'rgba(249,115,22,0.14)', flicker: true },
+        magic_tower: { radius: 145, tint: 'rgba(168,85,247,0.14)', flicker: false },
+        ice_tower: { radius: 130, tint: 'rgba(56,189,248,0.12)', flicker: false },
+        tesla_tower: { radius: 155, tint: 'rgba(56,189,248,0.15)', flicker: true },
+        venom_tower: { radius: 120, tint: 'rgba(132,204,22,0.12)', flicker: true },
+        aura_tower: { radius: 180, tint: 'rgba(253,224,71,0.16)', flicker: true },
+        solar_tower: { radius: 220, tint: 'rgba(251,191,36,0.18)', flicker: true }
+      };
+      for (const b of this.buildings.values()) {
+        const lm = lightMeta[b.data.type];
+        if (lm && b.container.x >= viewMinX && b.container.x <= viewMaxX && b.container.y >= viewMinY && b.container.y <= viewMaxY) {
+          lights.push({ x: b.container.x, y: b.container.y, radius: lm.radius, tint: lm.tint, flicker: lm.flicker });
+        }
+      }
+      for (const tlm of this.landmarks.values()) {
+        if (tlm.container.x >= viewMinX && tlm.container.x <= viewMaxX && tlm.container.y >= viewMinY && tlm.container.y <= viewMaxY) {
+          lights.push({
+            x: tlm.container.x,
+            y: tlm.container.y,
+            radius: tlm.data.ready ? 210 : 115,
+            tint: tlm.data.ready ? 'rgba(253,224,71,0.16)' : 'rgba(148,163,184,0.08)',
+            flicker: true
+          });
+        }
+      }
+      this.vfx.updateLighting(cam, lights, dtSec);
+    } else {
+      this.vfx.lightOverlay.setVisible(false);
+    }
 
     // Update grid Build Preview under cursor
     if (this.buildPreview.activeType) {

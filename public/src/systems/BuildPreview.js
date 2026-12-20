@@ -15,7 +15,7 @@ export class BuildPreview {
     this.container = scene.add.container(0, 0).setDepth(420).setVisible(false);
     this.rangeCircle = scene.add.circle(0, 0, 200, 0x38bdf8, 0.08).setStrokeStyle(1.5, 0x38bdf8, 0.55);
     this.gridBox = scene.add.rectangle(0, 0, TILE_SIZE, TILE_SIZE, 0x4ade80, 0.2).setStrokeStyle(2, 0x4ade80, 0.9);
-    this.ghostSprite = scene.add.image(0, 0, 'bld_wooden_wall').setAlpha(0.7);
+    this.ghostSprite = scene.add.image(0, 0, 'bld_wooden_wall').setScale(0.5).setAlpha(0.7);
     this.container.add([this.rangeCircle, this.gridBox, this.ghostSprite]);
   }
 
@@ -23,9 +23,11 @@ export class BuildPreview {
     this.activeType = buildingType;
     this.rotation = 0;
     const texKey = this.scene.textures.exists(`bld_${buildingType}`) ? `bld_${buildingType}` : 'bld_wooden_wall';
-    this.ghostSprite.setTexture(texKey);
+    this.ghostSprite.setTexture(texKey, 0);
+    const fw = this.scene.textures.get(texKey)?.get(0)?.width || 64;
+    this.ghostSprite.setScale(fw >= 120 ? 0.28 : fw >= 60 ? 0.5 : 1.0);
     this.ghostSprite.setAngle(0);
-    this.ghostSprite.setY(buildingDef?.isTower ? -4 : 0);
+    this.ghostSprite.setY(buildingDef?.isTower || buildingType === 'base_core' ? -6 : 0);
 
     if (buildingDef?.isTower && buildingDef.range) {
       this.rangeCircle.setRadius(buildingDef.range).setVisible(true);
