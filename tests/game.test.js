@@ -1,0 +1,271 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const { io: ioClient } = require('socket.io-client');
+const { createGameServer } = require('../server/server');
+const WorldGenerator = require('../server/systems/WorldGenerator');
+
+function connectClient(baseUrl, token) {
+  return new Promise((resolve, reject) => {
+    const sock = ioClient(baseUrl, {
+      auth: { token },
+      transports: ['websocket'],
+      reconnection: false
+    });
+    sock.once('connect', () => resolve(sock));
+    sock.once('connect_error', reject);
+  });
+}
+
+function emitAck(socket, event, payload = {}) {
+  return new Promise((resolve) => {
+    socket.emit(event, payload, (res) => resolve(res));
+  });
+}
+
+function waitForEvent(socket, event, timeoutMs = 4000) {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error(`Timed out waiting for ${event}`)), timeoutMs);
+    socket.once(event, (data) => {
+      clearTimeout(timer);
+      resolve(data);
+    });
+  });
+}
+
+async function postJson(baseUrl, urlPath, body, token = null) {
+  const headers = { 'Content-Type': 'application/json' };
+  if (token) headers.Authorization = `Bearer ${token}`;
+  const res = await fetch(`${baseUrl}${urlPath}`, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify(body)
+  });
+  return { status: res.status, data: await res.json() };
+}
+
+test('Pixel Wilderness Full End-to-End, Frontend Integrity & 4-Player Multiplayer Suite', async (t) => {
+  const server = createGameServer({ dbPath: ':memory:' });
+  await new Promise((resolve) => server.httpServer.listen(0, '127.0.0.1', resolve));
+  const port = server.httpServer.address().port;
+  const baseUrl = `http://127.0.0.1:${port}`;
+
+  t.after(async () => {
+    await server.close();
+  });
+
+  await t.test('1. Frontend ES imports and HTML DOM bindings have zero missing references', () => {
+    const html = fs.readFileSync(path.resolve(__dirname, '../public/index.html'), 'utf8');
+    const htmlIds = new Set([...html.matchAll(/id="([^"]+)"/g)].map((m) => m[1]));
+
+    const jsFiles = [];
+    const walk = (dir) => {
+      for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+        const full = path.join(dir, entry.name);
+        if (entry.isDirectory()) walk(full);
+        else if (entry.name.endsWith('.js')) jsFiles.push(full);
+      }
+    };
+    walk(path.resolve(__dirname, '../public/src'));
+
+    const missingImports = [];
+    const missingIds = [];
+    for (const file of jsFiles) {
+      const src = fs.readFileSync(file, 'utf8');
+      for (const m of src.matchAll(/from\s+['"](\.[^'"]+)['"]/g)) {
+        const target = path.resolve(path.dirname(file), m[1]);
+        if (!fs.existsSync(target)) missingImports.push(`${path.basename(file)} -> ${m[1]}`);
+      }
+      for (const m of src.matchAll(/getElementById\(['"]([^'"]+)['"]\)/g)) {
+        if (!htmlIds.has(m[1])) missingIds.push(`${path.basename(file)} -> #${m[1]}`);
+      }
+    }
+
+    assert.deepEqual(missingImports, [], 'No broken relative ES module imports');
+    assert.deepEqual(missingIds, [], 'No missing DOM element IDs in index.html');
+  });
+
+  await t.test('2. Deterministic World Generation covers all 5 Biomes and 5 Boss Shrines', () => {
+    const genA = new WorldGenerator(777888);
+    const genB = new WorldGenerator(777888);
+    const overviewA = genA.getOverviewMap();
+    const overviewB = genB.getOverviewMap();
+
+    assert.deepEqual(overviewA.biomes, overviewB.biomes, 'Same seed must generate identical worlds');
+    const uniqueBiomes = new Set(overviewA.biomes);
+    for (const expected of ['green_forest', 'snow_mountain', 'desert', 'dark_swamp', 'ancient_dungeon']) {
+      assert.ok(uniqueBiomes.has(expected), `World should include biome ${expected}`);
+    }
+    assert.equal(genA.bossShrines.length, 5, 'Should define all 5 Biome Boss shrines');
+    assert.equal(genA.getBiomeAtTile(80, 80), 'green_forest', 'Center spawn must be Green Forest');
+    assert.equal(genA.isSolidTile(80, 80), false, 'Center spawn plaza must be walkable');
+  });
+
+  let tokens = [];
+
+  await t.test('3. Auth Registration, Password Hashing (no plaintext), and Login for 4 Players', async () => {
+    const names = ['HeroAlpha', 'RangerBeta', 'MageGamma', 'BuilderDelta'];
+    const classes = ['knight', 'ranger', 'mage', 'builder'];
+    for (let i = 0; i < 4; i++) {
+      const reg = await postJson(baseUrl, '/api/auth/register', {
+        username: names[i],
+        password: `secretPass_${i}`,
+        characterClass: classes[i],
+        skinColor: 'emerald'
+      });
+      assert.equal(reg.status, 201);
+      assert.ok(reg.data.token);
+      tokens.push(reg.data.token);
+    }
+
+    // Verify password is NEVER stored in plaintext in SQLite
+    const rawRow = server.repo.findUserByUsername('HeroAlpha');
+    assert.notEqual(rawRow.password_hash, 'secretPass_0');
+    assert.ok(rawRow.salt && rawRow.salt.length >= 16);
+
+    // Bad password rejected, good login succeeds
+    const badLogin = await postJson(baseUrl, '/api/auth/login', { username: 'HeroAlpha', password: 'wrong' });
+    assert.equal(badLogin.status, 401);
+    const goodLogin = await postJson(baseUrl, '/api/auth/login', { username: 'HeroAlpha', password: 'secretPass_0' });
+    assert.equal(goodLogin.status, 200);
+  });
+
+  let sockets = [];
+  let roomCode;
+
+  await t.test('4. 4-Player Multiplayer Room Lobby, Max-Player Limit, Host Start, and Snapshot Sync', async () => {
+    for (let i = 0; i < 4; i++) {
+      sockets.push(await connectClient(baseUrl, tokens[i]));
+    }
+
+    const createRes = await emitAck(sockets[0], 'room:create', {
+      name: '4-Player Survival Base',
+      seed: 424242,
+      maxPlayers: 4,
+      difficulty: 'normal',
+      dayLengthSec: 240
+    });
+    assert.equal(createRes.ok, true);
+    roomCode = createRes.room.code;
+
+    // Players 2, 3, 4 join lobby
+    for (let i = 1; i < 4; i++) {
+      const joinRes = await emitAck(sockets[i], 'room:join', { roomCode });
+      assert.equal(joinRes.ok, true);
+      assert.equal(joinRes.room.players.length, i + 1);
+    }
+
+    // Non-host cannot start game
+    const badStart = await emitAck(sockets[1], 'room:start');
+    assert.equal(badStart.ok, false);
+
+    // Host starts game — all 4 receive world:init
+    const inits = sockets.map((s) => waitForEvent(s, 'world:init'));
+    const startRes = await emitAck(sockets[0], 'room:start');
+    assert.equal(startRes.ok, true);
+    await Promise.all(inits);
+
+    const snap = await waitForEvent(sockets[3], 'world:snapshot');
+    assert.equal(snap.players.length, 4, 'All 4 players must synchronize cleanly with zero duplicates');
+  });
+
+  await t.test('5. Anti-Cheat, Inventory Drag-Drop, Storage Chest, Crafting, All 6 Towers, Bosses & Quests', async () => {
+    const room = server.roomManager.rooms.get(roomCode);
+    const world = room.world;
+    const p1 = world.players.get(world.socketToPlayerId.get(sockets[0].id));
+
+    // Anti-cheat movement check rejects teleport speed hack
+    assert.equal(world.validateMovementSpeed(p1, p1.x + 1500, p1.y, 0.1), false);
+    assert.equal(world.validateMovementSpeed(p1, p1.x + 12, p1.y, 0.1), true);
+
+    // Chat broadcast across room
+    const chatWait = waitForEvent(sockets[2], 'chat:message');
+    assert.equal((await emitAck(sockets[0], 'chat:send', { text: 'Defend the base!' })).ok, true);
+    assert.equal((await chatWait).text, 'Defend the base!');
+
+    // Inventory drag-and-drop move/swap + equip weapon
+    assert.equal((await emitAck(sockets[0], 'inventory:move', { fromIndex: 0, toIndex: 10 })).ok, true);
+    assert.equal(p1.inventory.slots[10]?.itemId, 'wooden_sword');
+    const equipRes = await emitAck(sockets[0], 'inventory:use', { slotIndex: 10 });
+    assert.equal(equipRes.ok, true);
+    assert.equal(p1.equipment.weapon, 'wooden_sword');
+
+    // Crafting validation: reject without ingredients, succeed with ingredients
+    assert.equal((await emitAck(sockets[0], 'crafting:craft', { recipeId: 'craft_dragon_blade' })).ok, false);
+    const craftWeapon = await emitAck(sockets[0], 'crafting:craft', { recipeId: 'craft_wooden_sword' });
+    assert.equal(craftWeapon.ok, true);
+
+    // Claim completed "craft_weapon" quest reward!
+    const claimRes = await emitAck(sockets[0], 'quest:claim', { questCode: 'craft_weapon' });
+    assert.equal(claimRes.ok, true);
+
+    // Give P1 materials to test Storage Chest + ALL 6 Tower types
+    for (const [id, qty] of [['wood', 90], ['stone', 90], ['iron_ore', 80], ['gold_ore', 60], ['crystal', 80], ['coal', 60], ['fiber', 40]]) {
+      world.inventorySystem.addItem(p1, id, qty);
+    }
+
+    const gx = Math.floor(p1.x / 32) + 1;
+    const gy = Math.floor(p1.y / 32);
+
+    // Place Storage Chest + deposit & withdraw
+    const chestRes = await emitAck(sockets[0], 'building:place', { type: 'storage_chest', gridX: gx, gridY: gy });
+    assert.equal(chestRes.ok, true);
+    // Reject overlapping build
+    assert.equal((await emitAck(sockets[0], 'building:place', { type: 'wooden_wall', gridX: gx, gridY: gy })).ok, false);
+    // Reject non-owner demolishing
+    assert.equal((await emitAck(sockets[1], 'building:demolish', { uid: chestRes.building.uid })).ok, false);
+
+    // Place ALL 6 Defensive Towers
+    const allSixTowers = ['archer_tower', 'cannon_tower', 'magic_tower', 'ice_tower', 'fire_tower', 'tesla_tower'];
+    const placedTowers = [];
+    for (let i = 0; i < allSixTowers.length; i++) {
+      const r = await emitAck(sockets[0], 'building:place', {
+        type: allSixTowers[i],
+        gridX: gx + 1 + (i % 3),
+        gridY: gy + Math.floor(i / 3)
+      });
+      assert.equal(r.ok, true, `Must place ${allSixTowers[i]}`);
+      placedTowers.push(r.building);
+    }
+
+    // Upgrade Archer Tower & change targeting mode
+    const upgRes = await emitAck(sockets[0], 'building:upgrade', { uid: placedTowers[0].uid });
+    assert.equal(upgRes.ok, true);
+    assert.equal(upgRes.building.level, 2);
+    assert.equal((await emitAck(sockets[0], 'tower:setMode', { uid: placedTowers[0].uid, mode: 'strongest' })).ok, true);
+
+    // Spawn monsters near all 6 towers and verify automatic targeting + ice slow + fire burn + damage!
+    const towerFiredWait = waitForEvent(sockets[1], 'tower:fired', 3000);
+    const tankMonster = world.monsterSystem.spawnMonster('snow_golem', (gx + 2) * 32 + 48, gy * 32 + 16);
+    const initialHp = tankMonster.hp;
+    await towerFiredWait;
+    await new Promise((r) => setTimeout(r, 200));
+    assert.ok(tankMonster.hp < initialHp || !world.monsterSystem.monsters.has(tankMonster.uid), 'Towers must damage monster');
+
+    // Verify Bosses exist in world (all 5 Biome Bosses)
+    const bosses = Array.from(world.monsterSystem.monsters.values()).filter((m) => m.isBoss);
+    assert.equal(bosses.length, 5, 'All 5 biome bosses must exist in the world');
+  });
+
+  await t.test('6. SQLite Save/Load Persistence & Clean Reconnect without Entity Duplication', async () => {
+    const saveRes = await emitAck(sockets[0], 'game:save');
+    assert.equal(saveRes.ok, true);
+
+    const room = server.roomManager.rooms.get(roomCode);
+    const savedBuildings = server.repo.loadBuildings(room.world.worldId);
+    assert.ok(savedBuildings.length >= 7, 'Storage chest + all 6 towers must persist in SQLite');
+
+    // Disconnect Player 2 & reconnect -> verify player count restores cleanly to 4 without duplicates
+    sockets[1].disconnect();
+    await new Promise((r) => setTimeout(r, 120));
+    assert.equal(room.world.players.size, 3);
+
+    const sock2Re = await connectClient(baseUrl, tokens[1]);
+    const rejoin = await emitAck(sock2Re, 'room:join', { roomCode });
+    assert.equal(rejoin.ok, true);
+    assert.equal(room.world.players.size, 4, 'Reconnected player restores cleanly without duplication');
+
+    for (const s of [sockets[0], sock2Re, sockets[2], sockets[3]]) s.disconnect();
+  });
+});

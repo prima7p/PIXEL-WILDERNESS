@@ -1,0 +1,279 @@
+const { verifySessionToken } = require('../middleware/auth');
+const { WORLD_PIXEL_SIZE } = require('../config/gameConfig');
+
+/**
+ * Registers all Socket.IO multiplayer event handlers with strict authentication
+ * and server-side validation.
+ */
+function registerSocketHandlers(io, roomManager, repo) {
+  io.use((socket, next) => {
+    const token = socket.handshake.auth?.token || socket.handshake.query?.token;
+    const decoded = verifySessionToken(token);
+    if (!decoded || !decoded.userId) {
+      return next(new Error('AUTH_REQUIRED'));
+    }
+    const user = repo.findUserById(decoded.userId);
+    if (!user) {
+      return next(new Error('USER_NOT_FOUND'));
+    }
+    socket.user = user;
+    next();
+  });
+
+  io.on('connection', (socket) => {
+    const user = socket.user;
+    let lastChatAt = 0;
+
+    // Helper for safely grabbing active world + player
+    function activeContext() {
+      const room = roomManager.getRoomBySocket(socket.id);
+      if (!room || !room.world) return null;
+      const player = room.world.getPlayerBySocket(socket.id);
+      if (!player) return null;
+      return { room, world: room.world, player };
+    }
+
+    // === ROOM & LOBBY EVENTS ===
+    socket.on('room:list', (_payload, cb) => {
+      if (typeof cb === 'function') cb({ ok: true, rooms: roomManager.listPublicRooms() });
+    });
+
+    socket.on('room:create', (payload, cb) => {
+      const res = roomManager.createRoom(user, socket, payload || {});
+      if (typeof cb === 'function') cb(res);
+    });
+
+    socket.on('room:join', (payload, cb) => {
+      const res = roomManager.joinRoom(user, socket, payload || {});
+      if (typeof cb === 'function') cb(res);
+    });
+
+    socket.on('room:start', (_payload, cb) => {
+      const room = roomManager.getRoomBySocket(socket.id);
+      if (!room) return typeof cb === 'function' && cb({ ok: false, error: 'Not in a room.' });
+      const res = roomManager.startRoom(room.code, user.id);
+      if (typeof cb === 'function') cb(res);
+    });
+
+    socket.on('room:settings', (payload, cb) => {
+      const room = roomManager.getRoomBySocket(socket.id);
+      if (!room) return typeof cb === 'function' && cb({ ok: false, error: 'Not in a room.' });
+      const res = roomManager.updateRoomSettings(room.code, user.id, payload || {});
+      if (typeof cb === 'function') cb(res);
+    });
+
+    socket.on('room:kick', (payload, cb) => {
+      const room = roomManager.getRoomBySocket(socket.id);
+      if (!room) return typeof cb === 'function' && cb({ ok: false, error: 'Not in a room.' });
+      const res = roomManager.kickMember(room.code, user.id, payload?.userId);
+      if (typeof cb === 'function') cb(res);
+    });
+
+    socket.on('room:leave', (_payload, cb) => {
+      roomManager.leaveRoom(socket);
+      if (typeof cb === 'function') cb({ ok: true });
+    });
+
+    // === MOVEMENT INPUT ===
+    socket.on('player:input', (payload) => {
+      const ctx = activeContext();
+      if (!ctx) return;
+      ctx.world.setPlayerInput(ctx.player, payload);
+    });
+
+    // === COMBAT & RESOURCE GATHERING ===
+    socket.on('player:attack', (payload, cb) => {
+      const ctx = activeContext();
+      if (!ctx) return typeof cb === 'function' && cb({ ok: false, error: 'Not in world.' });
+      const res = ctx.world.combatSystem.playerAttack(ctx.player, payload || {}, Date.now());
+      if (typeof cb === 'function') cb(res);
+    });
+
+    socket.on('resource:gather', (payload, cb) => {
+      const ctx = activeContext();
+      if (!ctx) return typeof cb === 'function' && cb({ ok: false, error: 'Not in world.' });
+      const res = ctx.world.resourceSystem.gatherNode(ctx.player, payload?.nodeUid, Date.now());
+      if (typeof cb === 'function') cb(res);
+    });
+
+    socket.on('resource:collectWater', (_payload, cb) => {
+      const ctx = activeContext();
+      if (!ctx) return typeof cb === 'function' && cb({ ok: false, error: 'Not in world.' });
+      const res = ctx.world.resourceSystem.collectWater(ctx.player, Date.now());
+      if (typeof cb === 'function') cb(res);
+    });
+
+    // === INVENTORY & CRAFTING ===
+    socket.on('inventory:move', (payload, cb) => {
+      const ctx = activeContext();
+      if (!ctx) return typeof cb === 'function' && cb({ ok: false, error: 'Not in world.' });
+      const res = ctx.world.inventorySystem.moveSlot(ctx.player, payload?.fromIndex, payload?.toIndex);
+      if (res.ok) ctx.world.emitPlayerInventory(ctx.player);
+      if (typeof cb === 'function') cb(res);
+    });
+
+    socket.on('inventory:use', (payload, cb) => {
+      const ctx = activeContext();
+      if (!ctx) return typeof cb === 'function' && cb({ ok: false, error: 'Not in world.' });
+      const res = ctx.world.inventorySystem.useSlot(ctx.player, payload?.slotIndex);
+      if (res.ok) ctx.world.emitPlayerInventory(ctx.player);
+      if (typeof cb === 'function') cb(res);
+    });
+
+    socket.on('inventory:unequip', (payload, cb) => {
+      const ctx = activeContext();
+      if (!ctx) return typeof cb === 'function' && cb({ ok: false, error: 'Not in world.' });
+      const res = ctx.world.inventorySystem.unequip(ctx.player, payload?.equipSlot);
+      if (res.ok) ctx.world.emitPlayerInventory(ctx.player);
+      if (typeof cb === 'function') cb(res);
+    });
+
+    socket.on('crafting:craft', (payload, cb) => {
+      const ctx = activeContext();
+      if (!ctx) return typeof cb === 'function' && cb({ ok: false, error: 'Not in world.' });
+      const res = ctx.world.craftingSystem.craft(ctx.player, payload?.recipeId);
+      if (typeof cb === 'function') cb(res);
+    });
+
+    // === BUILDING & TOWER DEFENSE ===
+    socket.on('building:place', (payload, cb) => {
+      const ctx = activeContext();
+      if (!ctx) return typeof cb === 'function' && cb({ ok: false, error: 'Not in world.' });
+      const res = ctx.world.buildingSystem.placeBuilding(ctx.player, payload || {}, Date.now());
+      if (typeof cb === 'function') cb(res);
+    });
+
+    socket.on('building:upgrade', (payload, cb) => {
+      const ctx = activeContext();
+      if (!ctx) return typeof cb === 'function' && cb({ ok: false, error: 'Not in world.' });
+      const res = ctx.world.buildingSystem.upgradeBuilding(ctx.player, payload?.uid);
+      if (typeof cb === 'function') cb(res);
+    });
+
+    socket.on('building:repair', (payload, cb) => {
+      const ctx = activeContext();
+      if (!ctx) return typeof cb === 'function' && cb({ ok: false, error: 'Not in world.' });
+      const res = ctx.world.buildingSystem.repairBuilding(ctx.player, payload?.uid);
+      if (typeof cb === 'function') cb(res);
+    });
+
+    socket.on('building:demolish', (payload, cb) => {
+      const ctx = activeContext();
+      if (!ctx) return typeof cb === 'function' && cb({ ok: false, error: 'Not in world.' });
+      const isHost = ctx.room.hostUserId === user.id;
+      const res = ctx.world.buildingSystem.demolishBuilding(ctx.player, payload?.uid, isHost);
+      if (typeof cb === 'function') cb(res);
+    });
+
+    socket.on('tower:setMode', (payload, cb) => {
+      const ctx = activeContext();
+      if (!ctx) return typeof cb === 'function' && cb({ ok: false, error: 'Not in world.' });
+      const res = ctx.world.buildingSystem.setTowerTargetMode(ctx.player, payload?.uid, payload?.mode);
+      if (typeof cb === 'function') cb(res);
+    });
+
+    socket.on('storage:transfer', (payload, cb) => {
+      const ctx = activeContext();
+      if (!ctx) return typeof cb === 'function' && cb({ ok: false, error: 'Not in world.' });
+      const res = ctx.world.buildingSystem.transferStorage(ctx.player, payload || {});
+      if (typeof cb === 'function') cb(res);
+    });
+
+    socket.on('farm:harvest', (payload, cb) => {
+      const ctx = activeContext();
+      if (!ctx) return typeof cb === 'function' && cb({ ok: false, error: 'Not in world.' });
+      const res = ctx.world.buildingSystem.harvestFarm(ctx.player, payload?.uid, Date.now());
+      if (typeof cb === 'function') cb(res);
+    });
+
+    // === QUESTS & SAVE ===
+    socket.on('quest:claim', (payload, cb) => {
+      const ctx = activeContext();
+      if (!ctx) return typeof cb === 'function' && cb({ ok: false, error: 'Not in world.' });
+      const res = ctx.world.questSystem.claimReward(ctx.player, payload?.questCode);
+      if (typeof cb === 'function') cb(res);
+    });
+
+    socket.on('game:save', (_payload, cb) => {
+      const ctx = activeContext();
+      if (!ctx) return typeof cb === 'function' && cb({ ok: false, error: 'Not in world.' });
+      ctx.world.saveWorldState();
+      if (typeof cb === 'function') cb({ ok: true, message: 'World & character progress saved!' });
+    });
+
+    // === MULTIPLAYER CHAT & UTILITY COMMANDS ===
+    socket.on('chat:send', (payload, cb) => {
+      const now = Date.now();
+      if (now - lastChatAt < 350) {
+        return typeof cb === 'function' && cb({ ok: false, error: 'Slow down chat messages.' });
+      }
+      lastChatAt = now;
+
+      const room = roomManager.getRoomBySocket(socket.id);
+      if (!room) return typeof cb === 'function' && cb({ ok: false, error: 'Not in a room.' });
+
+      const text = String(payload?.text || '').trim().slice(0, 220);
+      if (!text) return typeof cb === 'function' && cb({ ok: false, error: 'Empty message.' });
+
+      const member = room.members.get(user.id);
+      const senderName = member?.displayName || user.username;
+
+      // Utility slash commands
+      if (text.startsWith('/') && room.world) {
+        const player = room.world.getPlayerBySocket(socket.id);
+        const [cmd, arg] = text.split(/\s+/);
+        if (cmd === '/help') {
+          socket.emit('chat:message', {
+            system: true,
+            text: 'Commands: /unstuck, /save, /time day|night (host), /weather clear|rain|snow|fog (host), /boss (host)'
+          });
+          return typeof cb === 'function' && cb({ ok: true });
+        }
+        if (cmd === '/unstuck' && player) {
+          player.x = WORLD_PIXEL_SIZE / 2;
+          player.y = WORLD_PIXEL_SIZE / 2;
+          socket.emit('chat:message', { system: true, text: 'Returned safely to the Green Forest spawn plaza.' });
+          return typeof cb === 'function' && cb({ ok: true });
+        }
+        if (cmd === '/save') {
+          room.world.saveWorldState();
+          socket.emit('chat:message', { system: true, text: 'World and inventory saved to SQLite.' });
+          return typeof cb === 'function' && cb({ ok: true });
+        }
+        if (cmd === '/time' && room.hostUserId === user.id) {
+          if (arg === 'night') room.world.survivalSystem.timeOfDay = 0.76;
+          else if (arg === 'day') room.world.survivalSystem.timeOfDay = 0.32;
+          io.to(room.code).emit('chat:message', { system: true, text: `Host changed time to ${arg || 'day'}.` });
+          return typeof cb === 'function' && cb({ ok: true });
+        }
+        if (cmd === '/weather' && room.hostUserId === user.id) {
+          if (['clear', 'rain', 'snow', 'sandstorm', 'fog'].includes(arg)) {
+            room.world.survivalSystem.weather = arg;
+            io.to(room.code).emit('world:weather', { weather: arg });
+            io.to(room.code).emit('chat:message', { system: true, text: `Host set weather to ${arg}.` });
+          }
+          return typeof cb === 'function' && cb({ ok: true });
+        }
+        if (cmd === '/boss' && room.hostUserId === user.id && player) {
+          const res = room.world.monsterSystem.summonBiomeBossNear(player);
+          io.to(room.code).emit('chat:message', { system: true, text: res.message });
+          return typeof cb === 'function' && cb({ ok: true });
+        }
+      }
+
+      io.to(room.code).emit('chat:message', {
+        sender: senderName,
+        userId: user.id,
+        text,
+        timestamp: now
+      });
+      if (typeof cb === 'function') cb({ ok: true });
+    });
+
+    socket.on('disconnect', () => {
+      roomManager.leaveRoom(socket);
+    });
+  });
+}
+
+module.exports = registerSocketHandlers;

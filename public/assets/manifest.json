@@ -1,0 +1,10 @@
+{
+  "note": "Drop custom 16-bit PNG sprite sheets or audio files into the matching subfolders and register their paths here to override the built-in procedural pixel art.",
+  "sprites": {},
+  "tiles": {},
+  "monsters": {},
+  "towers": {},
+  "buildings": {},
+  "audio": {},
+  "ui": {}
+}

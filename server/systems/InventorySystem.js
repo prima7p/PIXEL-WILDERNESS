@@ -1,0 +1,224 @@
+const ITEMS = require('../config/items');
+const { PLAYER_DEFAULTS, CHARACTER_CLASSES } = require('../config/gameConfig');
+
+/**
+ * Server-authoritative Inventory, Stacking, Drag-and-Drop Slot Swapping,
+ * Hotbar, Equipment, and Consumables system.
+ */
+class InventorySystem {
+  constructor(worldManager) {
+    this.world = worldManager;
+  }
+
+  countItem(player, itemId) {
+    let total = 0;
+    for (const slot of player.inventory.slots) {
+      if (slot && slot.itemId === itemId) total += slot.quantity;
+    }
+    return total;
+  }
+
+  hasItems(player, requirements) {
+    for (const [itemId, qty] of Object.entries(requirements || {})) {
+      if (this.countItem(player, itemId) < qty) return false;
+    }
+    return true;
+  }
+
+  consumeItems(player, requirements) {
+    if (!this.hasItems(player, requirements)) return false;
+    for (const [itemId, qty] of Object.entries(requirements || {})) {
+      this.removeItem(player, itemId, qty);
+    }
+    return true;
+  }
+
+  addItem(player, itemId, quantity = 1) {
+    const def = ITEMS[itemId];
+    if (!def || quantity <= 0) return 0;
+
+    let remaining = Math.floor(quantity);
+    const maxStack = def.maxStack || 1;
+    const slots = player.inventory.slots;
+
+    // 1. Fill existing partial stacks
+    if (maxStack > 1) {
+      for (let i = 0; i < slots.length && remaining > 0; i++) {
+        const s = slots[i];
+        if (s && s.itemId === itemId && s.quantity < maxStack) {
+          const space = maxStack - s.quantity;
+          const add = Math.min(space, remaining);
+          s.quantity += add;
+          remaining -= add;
+        }
+      }
+    }
+
+    // 2. Fill empty slots
+    for (let i = 0; i < slots.length && remaining > 0; i++) {
+      if (!slots[i]) {
+        const add = Math.min(maxStack, remaining);
+        slots[i] = { itemId, quantity: add, metadata: {} };
+        remaining -= add;
+      }
+    }
+
+    return quantity - remaining;
+  }
+
+  removeItem(player, itemId, quantity = 1) {
+    let remaining = Math.floor(quantity);
+    const slots = player.inventory.slots;
+    for (let i = slots.length - 1; i >= 0 && remaining > 0; i--) {
+      const s = slots[i];
+      if (s && s.itemId === itemId) {
+        const take = Math.min(s.quantity, remaining);
+        s.quantity -= take;
+        remaining -= take;
+        if (s.quantity <= 0) slots[i] = null;
+      }
+    }
+    return quantity - remaining;
+  }
+
+  /**
+   * Drag & Drop slot move / merge / swap.
+   */
+  moveSlot(player, fromIndex, toIndex) {
+    const slots = player.inventory.slots;
+    if (
+      !Number.isInteger(fromIndex) ||
+      !Number.isInteger(toIndex) ||
+      fromIndex < 0 ||
+      toIndex < 0 ||
+      fromIndex >= slots.length ||
+      toIndex >= slots.length ||
+      fromIndex === toIndex
+    ) {
+      return { ok: false, error: 'Invalid slot index.' };
+    }
+
+    const from = slots[fromIndex];
+    const to = slots[toIndex];
+    if (!from) return { ok: false, error: 'Empty source slot.' };
+
+    if (to && to.itemId === from.itemId) {
+      const def = ITEMS[from.itemId];
+      const maxStack = def?.maxStack || 1;
+      if (to.quantity < maxStack) {
+        const moveQty = Math.min(maxStack - to.quantity, from.quantity);
+        to.quantity += moveQty;
+        from.quantity -= moveQty;
+        if (from.quantity <= 0) slots[fromIndex] = null;
+        this.world.savePlayerAsync(player);
+        return { ok: true };
+      }
+    }
+
+    // Swap
+    slots[toIndex] = from;
+    slots[fromIndex] = to;
+    this.world.savePlayerAsync(player);
+    return { ok: true };
+  }
+
+  /**
+   * Use a food/potion/special item OR equip a weapon/armor/tool from an inventory slot.
+   */
+  useSlot(player, slotIndex) {
+    if (!player.alive) return { ok: false, error: 'Cannot use items while defeated.' };
+    const slots = player.inventory.slots;
+    if (!Number.isInteger(slotIndex) || slotIndex < 0 || slotIndex >= slots.length) {
+      return { ok: false, error: 'Invalid slot.' };
+    }
+    const slot = slots[slotIndex];
+    if (!slot) return { ok: false, error: 'Slot is empty.' };
+    const def = ITEMS[slot.itemId];
+    if (!def) return { ok: false, error: 'Unknown item.' };
+
+    // Equippable item (weapon, armor, tool)
+    if (def.equipSlot) {
+      const prevItemId = player.equipment[def.equipSlot] || null;
+      player.equipment[def.equipSlot] = def.id;
+      slot.quantity -= 1;
+      if (slot.quantity <= 0) slots[slotIndex] = null;
+      if (prevItemId) {
+        this.addItem(player, prevItemId, 1);
+      }
+      this.recalculatePlayerDerivedStats(player);
+      this.world.savePlayerAsync(player);
+      return { ok: true, action: 'equipped', itemId: def.id, message: `Equipped ${def.name}` };
+    }
+
+    // Consumables: Food / Water / Healing Potion
+    if (def.category === 'food' || def.category === 'potion') {
+      if (def.hungerRestore) {
+        player.hunger = Math.min(player.maxHunger, player.hunger + def.hungerRestore);
+      }
+      if (def.thirstRestore) {
+        player.thirst = Math.min(player.maxThirst, player.thirst + def.thirstRestore);
+      }
+      if (def.hpRestore) {
+        player.hp = Math.min(player.maxHp, player.hp + def.hpRestore);
+        this.world.emitRoomEvent('vfx:heal', { x: player.x, y: player.y, amount: def.hpRestore });
+      }
+      if (def.curePoison) {
+        player.poisonUntil = 0;
+      }
+      slot.quantity -= 1;
+      if (slot.quantity <= 0) slots[slotIndex] = null;
+      this.world.savePlayerAsync(player);
+      return { ok: true, action: 'consumed', itemId: def.id, message: `Used ${def.name}` };
+    }
+
+    // Boss Summoning Relic
+    if (def.id === 'boss_summon_orb') {
+      const spawned = this.world.monsterSystem.summonBiomeBossNear(player);
+      if (!spawned.ok) return spawned;
+      slot.quantity -= 1;
+      if (slot.quantity <= 0) slots[slotIndex] = null;
+      this.world.savePlayerAsync(player);
+      return { ok: true, action: 'summon', message: spawned.message };
+    }
+
+    // Placeable building / tower item notifies client to enter Build Mode
+    if (def.buildingType) {
+      return { ok: true, action: 'select_build', buildingType: def.buildingType };
+    }
+
+    return { ok: false, error: `${def.name} is a crafting material.` };
+  }
+
+  unequip(player, equipSlot) {
+    if (!['weapon', 'armor', 'tool'].includes(equipSlot)) {
+      return { ok: false, error: 'Invalid equipment slot.' };
+    }
+    const currentId = player.equipment[equipSlot];
+    if (!currentId) return { ok: false, error: 'Nothing equipped.' };
+    const added = this.addItem(player, currentId, 1);
+    if (added < 1) return { ok: false, error: 'Inventory is full!' };
+    player.equipment[equipSlot] = null;
+    this.recalculatePlayerDerivedStats(player);
+    this.world.savePlayerAsync(player);
+    return { ok: true, message: `Unequipped ${ITEMS[currentId]?.name || currentId}` };
+  }
+
+  recalculatePlayerDerivedStats(player) {
+    const cls = CHARACTER_CLASSES[player.characterClass] || CHARACTER_CLASSES.ranger;
+    const armor = player.equipment?.armor ? ITEMS[player.equipment.armor] : null;
+    const levelBonusHp = (player.level - 1) * 12;
+    player.maxHp = PLAYER_DEFAULTS.BASE_MAX_HP + (cls.maxHpBonus || 0) + (armor?.maxHpBonus || 0) + levelBonusHp;
+    player.hp = Math.min(player.hp, player.maxHp);
+    player.defense = armor?.defense || 0;
+    player.maxStamina = PLAYER_DEFAULTS.BASE_MAX_STAMINA + (player.characterClass === 'mage' ? 25 : 0);
+  }
+
+  getResourceSummary(player) {
+    const keys = ['wood', 'stone', 'iron_ore', 'gold_ore', 'crystal', 'fiber', 'coal', 'berries', 'water_flask', 'rare_material'];
+    const summary = {};
+    for (const k of keys) summary[k] = this.countItem(player, k);
+    return summary;
+  }
+}
+
+module.exports = InventorySystem;
