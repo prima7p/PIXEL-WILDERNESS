@@ -266,7 +266,20 @@
           <div id="hud-resource-strip" class="res-strip"></div>
         </div>
         <div id="minimap-box" class="minimap-box">
-          <canvas id="minimap-canvas" width="136" height="136"></canvas>
+          <div class="minimap-header">
+            <span id="minimap-coords">X:80 Z:80</span>
+            <div class="minimap-tools">
+              <button id="btn-minimap-mode" class="mm-btn" title="Switch Radar Zoom / Full World">RADAR</button>
+              <button id="btn-minimap-expand" class="mm-btn" title="Open Full Map [M]">MAP</button>
+            </div>
+          </div>
+          <canvas id="minimap-canvas" width="172" height="172"></canvas>
+          <div class="minimap-legend">
+            <span><i style="background:#fde047"></i>You</span>
+            <span><i style="background:#38bdf8"></i>Base</span>
+            <span><i style="background:#ef4444"></i>Mob</span>
+            <span><i style="background:#f59e0b"></i>Boss</span>
+          </div>
         </div>
       </div>
 
@@ -340,19 +353,42 @@
       <div id="achievements-list" class="quest-list hidden"></div>
     </div>
 
-    <div id="panel-map" class="game-modal pixel-panel hidden">
-      <div class="panel-header-row"><h2>3D WORLD MAP (5 BIOMES &amp; BOSS SHRINES)</h2><button class="px-btn px-btn-xs" data-close-modal>✖</button></div>
-      <div class="map-layout">
-        <canvas id="worldmap-canvas" width="360" height="360"></canvas>
+    <div id="panel-map" class="game-modal pixel-panel fullscreen-map-modal hidden">
+      <div class="panel-header-row map-topbar">
         <div>
-          <h3>BIOMES</h3>
-          <div class="legend-item"><span class="swatch" style="background:#3d8c40"></span> Green Forest (Spawn)</div>
-          <div class="legend-item"><span class="swatch" style="background:#cfe6f7"></span> Snow Mountain (NW)</div>
-          <div class="legend-item"><span class="swatch" style="background:#e0bd6d"></span> Desert &amp; Oasis (SW)</div>
-          <div class="legend-item"><span class="swatch" style="background:#3a5241"></span> Dark Swamp (SE)</div>
-          <div class="legend-item"><span class="swatch" style="background:#4a3d5c"></span> Ancient Dungeon (NE)</div>
+          <h2>🗺 WORLD ROADMAP — 5 BIOMES, EXPLORER ROADS &amp; BOSS PROGRESSION</h2>
+        </div>
+        <div class="inline-btns">
+          <button id="btn-map-zoom-in" class="px-btn px-btn-xs" title="Zoom In">＋ ZOOM</button>
+          <button id="btn-map-zoom-out" class="px-btn px-btn-xs" title="Zoom Out">－ ZOOM</button>
+          <button id="btn-map-center" class="px-btn px-btn-accent px-btn-xs" title="Center on your Hero">🎯 ME</button>
+          <button id="btn-map-reset" class="px-btn px-btn-xs" title="Full Island View">↺ FULL</button>
+          <button id="btn-map-route" class="px-btn px-btn-primary px-btn-xs" title="Toggle Roadmap Route">★ ROUTE: ON</button>
+          <button class="px-btn px-btn-danger px-btn-xs" data-close-modal>✖ CLOSE [M]</button>
+        </div>
+      </div>
+      <div class="fullscreen-map-body">
+        <div id="worldmap-viewport" class="worldmap-viewport">
+          <canvas id="worldmap-canvas" width="760" height="760"></canvas>
+          <div id="worldmap-coords-bar" class="worldmap-coords-bar">Scroll to Zoom • Drag to Pan • Click a Roadmap Stage on the right to focus</div>
+        </div>
+        <div class="roadmap-sidebar">
+          <h3>ADVENTURE ROADMAP (STAGE 1 → 5)</h3>
+          <p class="muted-text" style="margin-top:0">Click any stage to focus the map on its Boss Shrine:</p>
+          <div id="roadmap-stages-list" class="roadmap-stages"></div>
           <div class="divider"></div>
-          <div id="map-boss-list" class="muted-text"></div>
+          <h3>MAP LEGEND</h3>
+          <div class="legend-grid">
+            <div class="legend-item"><span class="swatch" style="background:#499946"></span> Forest</div>
+            <div class="legend-item"><span class="swatch" style="background:#dcecf7"></span> Snow</div>
+            <div class="legend-item"><span class="swatch" style="background:#e3be6d"></span> Desert</div>
+            <div class="legend-item"><span class="swatch" style="background:#415238"></span> Swamp</div>
+            <div class="legend-item"><span class="swatch" style="background:#4d4161"></span> Dungeon</div>
+            <div class="legend-item"><span class="swatch" style="background:#b0a898"></span> Road</div>
+            <div class="legend-item"><span class="swatch" style="background:#38bdf8"></span> Tower</div>
+            <div class="legend-item"><span class="swatch" style="background:#f59e0b"></span> Boss</div>
+          </div>
+          <div id="map-boss-list" class="hidden"></div>
         </div>
       </div>
     </div>

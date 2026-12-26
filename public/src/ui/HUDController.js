@@ -47,6 +47,33 @@ export class HUDController {
 
   setOverviewMap(overviewMap) {
     this.overviewMap = overviewMap;
+    this.terrainCanvas = this._buildTerrainCanvas(overviewMap);
+  }
+
+  _buildTerrainCanvas(overview) {
+    if (!overview) return null;
+    const tileColors = {
+      0: '#499946', 1: '#327035', 2: '#236cb0', 3: '#e3be6d', 4: '#2aa4b8',
+      5: '#dcecf7', 6: '#85ccf0', 7: '#415238', 8: '#68a621', 9: '#4d4161',
+      10: '#1c1726', 11: '#7a3348', 12: '#b0a898'
+    };
+    const mapTiles = overview.mapTiles || 160;
+    const off = document.createElement('canvas');
+    off.width = mapTiles;
+    off.height = mapTiles;
+    const ctx = off.getContext('2d');
+    ctx.imageSmoothingEnabled = false;
+    if (overview.tilesEncoded && overview.tilesEncoded.length === mapTiles * mapTiles) {
+      const enc = overview.tilesEncoded;
+      for (let y = 0; y < mapTiles; y++) {
+        for (let x = 0; x < mapTiles; x++) {
+          const t = parseInt(enc[y * mapTiles + x], 36) || 0;
+          ctx.fillStyle = tileColors[t] || '#499946';
+          ctx.fillRect(x, y, 1, 1);
+        }
+      }
+    }
+    return off;
   }
 
   showAnnouncement(text, type = 'info') {
@@ -183,45 +210,57 @@ export class HUDController {
     const ctx = this.minimapCtx;
     const W = this.minimapCanvas.width;
     const H = this.minimapCanvas.height;
+    ctx.imageSmoothingEnabled = false;
     ctx.clearRect(0, 0, W, H);
 
-    if (this.overviewMap) {
-      const { size, biomes, bossShrines } = this.overviewMap;
+    const mapTiles = this.overviewMap?.mapTiles || 160;
+    const viewTiles = 52;
+    const camMinX = Math.max(0, Math.min(mapTiles - viewTiles, self.x / 32 - viewTiles / 2));
+    const camMinY = Math.max(0, Math.min(mapTiles - viewTiles, self.y / 32 - viewTiles / 2));
+    const toPt = (sx, sy) => ({
+      x: ((sx / 32 - camMinX) / viewTiles) * W,
+      y: ((sy / 32 - camMinY) / viewTiles) * H
+    });
+
+    if (this.terrainCanvas) {
+      ctx.drawImage(this.terrainCanvas, camMinX, camMinY, viewTiles, viewTiles, 0, 0, W, H);
+    } else if (this.overviewMap) {
+      const { size, biomes } = this.overviewMap;
       const cellW = W / size;
       const cellH = H / size;
       for (let y = 0; y < size; y++) {
         for (let x = 0; x < size; x++) {
-          const b = biomes[y * size + x];
-          ctx.fillStyle = BIOME_COLORS[b] || '#3d8c40';
+          ctx.fillStyle = BIOME_COLORS[biomes[y * size + x]] || '#3d8c40';
           ctx.fillRect(Math.floor(x * cellW), Math.floor(y * cellH), Math.ceil(cellW), Math.ceil(cellH));
         }
       }
-      // Boss shrine markers
-      ctx.fillStyle = '#f59e0b';
-      for (const s of bossShrines || []) {
-        const mx = (s.x / WORLD_PIXEL_SIZE) * W;
-        const my = (s.y / WORLD_PIXEL_SIZE) * H;
-        ctx.fillRect(mx - 2, my - 2, 4, 4);
-      }
     }
 
-    // Buildings & towers
+    for (const s of this.overviewMap?.bossShrines || []) {
+      const pt = toPt(s.x, s.y);
+      if (pt.x < -5 || pt.y < -5 || pt.x > W + 5 || pt.y > H + 5) continue;
+      ctx.fillStyle = '#090c14';
+      ctx.fillRect(pt.x - 3, pt.y - 3, 6, 6);
+      ctx.fillStyle = '#f59e0b';
+      ctx.fillRect(pt.x - 2, pt.y - 2, 4, 4);
+    }
+
     const scene = window.PW_WORLD_SCENE;
     if (scene) {
-      ctx.fillStyle = '#38bdf8';
       for (const b of scene.buildings.values()) {
-        const bx = (b.data.x / WORLD_PIXEL_SIZE) * W;
-        const by = (b.data.y / WORLD_PIXEL_SIZE) * H;
-        ctx.fillRect(bx - 1, by - 1, 2, 2);
+        const pt = toPt(b.data.x, b.data.y);
+        if (pt.x < -4 || pt.y < -4 || pt.x > W + 4 || pt.y > H + 4) continue;
+        ctx.fillStyle = b.data.isTower ? '#38bdf8' : '#a78bfa';
+        ctx.fillRect(pt.x - 2, pt.y - 2, 4, 4);
       }
     }
 
-    // Players
     for (const p of players) {
-      const px = (p.x / WORLD_PIXEL_SIZE) * W;
-      const py = (p.y / WORLD_PIXEL_SIZE) * H;
+      const pt = toPt(p.x, p.y);
+      ctx.fillStyle = '#090c14';
+      ctx.fillRect(pt.x - 3, pt.y - 3, 7, 7);
       ctx.fillStyle = p.id === self.id ? '#fde047' : '#ffffff';
-      ctx.fillRect(px - 2, py - 2, 5, 5);
+      ctx.fillRect(pt.x - 2, pt.y - 2, 5, 5);
     }
   }
 }

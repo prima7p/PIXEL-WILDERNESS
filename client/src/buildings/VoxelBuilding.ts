@@ -11,16 +11,18 @@ export class VoxelBuilding {
   public readonly uid: string;
   public data: BuildingState;
   public readonly root = new THREE.Group();
+  private readonly models: VoxelModels;
   private readonly animPart?: THREE.Object3D;
   private readonly turretHead?: THREE.Object3D;
   private readonly light?: THREE.PointLight;
-  private readonly hpBg: THREE.Mesh;
-  private readonly hpFill: THREE.Mesh;
+  private readonly hpBar: THREE.Sprite;
   private readonly readyMarker: THREE.Mesh;
+  private lastHpPct = -1;
   private phase = Math.random() * Math.PI * 2;
   private recoil = 0;
 
   constructor(models: VoxelModels, data: BuildingState) {
+    this.models = models;
     this.uid = data.uid;
     this.data = data;
 
@@ -48,10 +50,10 @@ export class VoxelBuilding {
       this.root.add(this.light);
     }
 
-    const barY = data.isTower ? 2.85 : 1.45;
-    this.hpBg = models.box(0.86, 0.1, 0.06, models.mat(0x0f172a), 0, barY, 0, false);
-    this.hpFill = models.box(0.82, 0.07, 0.08, models.mat(0x38bdf8), 0, barY, 0, false);
-    this.root.add(this.hpBg, this.hpFill);
+    const barY = data.isTower ? 2.95 : 1.55;
+    this.hpBar = models.createHpBarSprite('#38bdf8', 1);
+    this.hpBar.position.set(0, barY, 0);
+    this.root.add(this.hpBar);
 
     this.readyMarker = models.box(0.24, 0.24, 0.24, models.mat(0xef4444, 0x991b1b), 0, 0.65, 0, false);
     this.root.add(this.readyMarker);
@@ -63,12 +65,14 @@ export class VoxelBuilding {
     this.data = data;
     this.root.rotation.y = -((data.rotation || 0) * Math.PI) / 180;
 
-    const ratio = Math.max(0.01, Math.min(1, data.hp / Math.max(1, data.maxHp)));
+    const ratio = Math.max(0, Math.min(1, data.hp / Math.max(1, data.maxHp)));
     const damaged = ratio < 0.99;
-    this.hpBg.visible = damaged;
-    this.hpFill.visible = damaged;
-    this.hpFill.scale.x = ratio;
-    this.hpFill.position.x = -0.41 * (1 - ratio);
+    this.hpBar.visible = damaged;
+    const pct = Math.round(ratio * 100);
+    if (damaged && pct !== this.lastHpPct) {
+      this.lastHpPct = pct;
+      this.models.updateHpBarSprite(this.hpBar, '#38bdf8', ratio);
+    }
 
     this.readyMarker.visible = Boolean(data.type === 'farm_plot' && data.state?.ready);
   }

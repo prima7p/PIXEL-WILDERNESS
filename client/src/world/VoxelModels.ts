@@ -334,45 +334,93 @@ export class VoxelModels {
     return { root, animPart, turretHead };
   }
 
-  createNameSprite(text: string, color = '#fde047'): THREE.Sprite {
+  /**
+   * Combined crisp pixel-art Billboard Sprite showing Name + straight horizontal HP Bar.
+   * Always faces the camera squarely (never tilts or distorts in 3D!).
+   */
+  createUnitPlate(text: string, textColor = '#fde047', barColor = '#4ade80', hpRatio = 1, isBoss = false): THREE.Sprite {
     const canvas = document.createElement('canvas');
     canvas.width = 256;
-    canvas.height = 48;
-    const ctx = canvas.getContext('2d')!;
-    ctx.font = 'bold 20px "Courier New", monospace';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.lineWidth = 5;
-    ctx.strokeStyle = '#090c14';
-    ctx.strokeText(text, 128, 24);
-    ctx.fillStyle = color;
-    ctx.fillText(text, 128, 24);
-
+    canvas.height = 64;
     const tex = new THREE.CanvasTexture(canvas);
     tex.magFilter = THREE.NearestFilter;
     tex.minFilter = THREE.NearestFilter;
     const mat = new THREE.SpriteMaterial({ map: tex, transparent: true, depthTest: false });
     const sprite = new THREE.Sprite(mat);
-    sprite.scale.set(2.8, 0.52, 1);
+    sprite.scale.set(isBoss ? 3.8 : 2.5, isBoss ? 0.95 : 0.64, 1);
     sprite.renderOrder = 999;
+    this.updateUnitPlate(sprite, text, textColor, barColor, hpRatio);
     return sprite;
   }
 
-  updateNameSprite(sprite: THREE.Sprite, text: string, color = '#fde047'): void {
+  updateUnitPlate(sprite: THREE.Sprite, text: string, textColor = '#fde047', barColor = '#4ade80', hpRatio = 1): void {
     const mat = sprite.material as THREE.SpriteMaterial;
     const tex = mat.map as THREE.CanvasTexture | null;
     const canvas = tex?.image as HTMLCanvasElement | undefined;
     if (!canvas) return;
     const ctx = canvas.getContext('2d')!;
     ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+    // Crisp name label
     ctx.font = 'bold 20px "Courier New", monospace';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.lineWidth = 5;
     ctx.strokeStyle = '#090c14';
-    ctx.strokeText(text, 128, 24);
-    ctx.fillStyle = color;
-    ctx.fillText(text, 128, 24);
+    ctx.strokeText(text, 128, 20);
+    ctx.fillStyle = textColor;
+    ctx.fillText(text, 128, 20);
+
+    // Crisp horizontal HP bar directly beneath name
+    const barW = 144;
+    const barH = 12;
+    const bx = (256 - barW) / 2;
+    const by = 40;
+    ctx.fillStyle = '#090c14';
+    ctx.fillRect(bx - 2, by - 2, barW + 4, barH + 4);
+    ctx.fillStyle = '#1e293b';
+    ctx.fillRect(bx, by, barW, barH);
+    const ratio = Math.max(0, Math.min(1, hpRatio));
+    ctx.fillStyle = ratio < 0.28 ? '#ef4444' : barColor;
+    ctx.fillRect(bx, by, Math.round(barW * ratio), barH);
+    ctx.fillStyle = 'rgba(255,255,255,0.22)';
+    ctx.fillRect(bx, by, Math.round(barW * ratio), 3);
+
+    tex!.needsUpdate = true;
+  }
+
+  /**
+   * Compact crisp horizontal billboard HP Bar for damaged buildings & resource nodes.
+   */
+  createHpBarSprite(barColor = '#4ade80', ratio = 1): THREE.Sprite {
+    const canvas = document.createElement('canvas');
+    canvas.width = 128;
+    canvas.height = 20;
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.magFilter = THREE.NearestFilter;
+    tex.minFilter = THREE.NearestFilter;
+    const mat = new THREE.SpriteMaterial({ map: tex, transparent: true, depthTest: false });
+    const sprite = new THREE.Sprite(mat);
+    sprite.scale.set(1.15, 0.18, 1);
+    sprite.renderOrder = 998;
+    this.updateHpBarSprite(sprite, barColor, ratio);
+    return sprite;
+  }
+
+  updateHpBarSprite(sprite: THREE.Sprite, barColor = '#4ade80', ratio = 1): void {
+    const mat = sprite.material as THREE.SpriteMaterial;
+    const tex = mat.map as THREE.CanvasTexture | null;
+    const canvas = tex?.image as HTMLCanvasElement | undefined;
+    if (!canvas) return;
+    const ctx = canvas.getContext('2d')!;
+    ctx.clearRect(0, 0, 128, 20);
+    ctx.fillStyle = '#090c14';
+    ctx.fillRect(4, 2, 120, 16);
+    ctx.fillStyle = '#1e293b';
+    ctx.fillRect(6, 4, 116, 12);
+    const r = Math.max(0, Math.min(1, ratio));
+    ctx.fillStyle = r < 0.28 ? '#ef4444' : barColor;
+    ctx.fillRect(6, 4, Math.round(116 * r), 12);
     tex!.needsUpdate = true;
   }
 }

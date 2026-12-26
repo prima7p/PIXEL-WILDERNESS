@@ -188,6 +188,9 @@ export interface OverviewMapData {
   size: number;
   step: number;
   biomes: string[];
+  mapTiles?: number;
+  tilesEncoded?: string;
+  spawn?: { x: number; y: number };
   bossShrines: Array<{ bossType: string; biome: string; name: string; x: number; y: number }>;
 }
 

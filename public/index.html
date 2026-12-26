@@ -372,25 +372,46 @@
       <div id="achievements-list" class="quest-list hidden"></div>
     </div>
 
-    <!-- Full World Map Panel -->
-    <div id="panel-map" class="game-modal pixel-panel hidden">
-      <div class="panel-header-row">
-        <h2>WORLD MAP (5 BIOMES &amp; BOSS SHRINES)</h2>
-        <button class="px-btn px-btn-xs" data-close-modal>✖</button>
+    <!-- Full-Screen World Map & Progression Roadmap ([M]) -->
+    <div id="panel-map" class="game-modal pixel-panel fullscreen-map-modal hidden">
+      <div class="panel-header-row map-topbar">
+        <div>
+          <h2 style="margin:0">🗺 PIXEL WILDERNESS — WORLD ROADMAP (5 BIOMES &amp; BOSS SHRINES)</h2>
+          <span class="muted-text" style="margin:0;font-size:11px">Scroll Mouse: Zoom • Drag Map: Pan • Click Stage Card to Locate Shrine • Press [M] or [Esc] to Close</span>
+        </div>
+        <div class="inline-btns">
+          <button id="btn-map-zoom-in" class="px-btn px-btn-xs" title="Zoom In">+ ZOOM</button>
+          <button id="btn-map-zoom-out" class="px-btn px-btn-xs" title="Zoom Out">- ZOOM</button>
+          <button id="btn-map-center" class="px-btn px-btn-xs px-btn-accent" title="Center on Player">◎ ME</button>
+          <button id="btn-map-reset" class="px-btn px-btn-xs" title="Reset Full Island View">⤢ FULL</button>
+          <button id="btn-map-route" class="px-btn px-btn-xs px-btn-primary" title="Toggle Roadmap Route">★ ROUTE: ON</button>
+          <button class="px-btn px-btn-xs px-btn-danger" data-close-modal>✖ CLOSE [M]</button>
+        </div>
       </div>
-      <div class="map-layout">
-        <canvas id="worldmap-canvas" width="360" height="360"></canvas>
-        <div class="map-legend">
-          <h3>BIOMES</h3>
-          <div class="legend-item"><span class="swatch" style="background:#3d8c40"></span> Green Forest (Center Spawn)</div>
-          <div class="legend-item"><span class="swatch" style="background:#cfe6f7"></span> Snow Mountain (NW)</div>
-          <div class="legend-item"><span class="swatch" style="background:#e0bd6d"></span> Desert &amp; Oasis (SW)</div>
-          <div class="legend-item"><span class="swatch" style="background:#3a5241"></span> Dark Swamp (SE)</div>
-          <div class="legend-item"><span class="swatch" style="background:#4a3d5c"></span> Ancient Dungeon (NE)</div>
+
+      <div class="fullscreen-map-body">
+        <div id="worldmap-viewport" class="worldmap-viewport">
+          <canvas id="worldmap-canvas" width="960" height="720"></canvas>
+          <div id="worldmap-coords-bar" class="worldmap-coords-bar">Cursor: X:80 Z:80 • Zoom: 1.0× • Drag to Pan</div>
+        </div>
+
+        <div class="roadmap-sidebar">
+          <h3>🧭 ADVENTURE ROADMAP (STAGE 1 → 5)</h3>
+          <div id="roadmap-stages-list" class="roadmap-stages"></div>
+
           <div class="divider"></div>
-          <h3>MARKERS</h3>
-          <div class="legend-item">★ Boss Shrine • ▲ Player • ■ Building</div>
-          <div id="map-boss-list" class="muted-text"></div>
+          <h3>TERRAIN &amp; MARKER LEGEND</h3>
+          <div class="legend-grid">
+            <div class="legend-item"><span class="swatch" style="background:#499946"></span> Forest Meadow</div>
+            <div class="legend-item"><span class="swatch" style="background:#b0a898"></span> Explorer Road</div>
+            <div class="legend-item"><span class="swatch" style="background:#236cb0"></span> Ocean / River</div>
+            <div class="legend-item"><span class="swatch" style="background:#dcecf7"></span> Snow Mountain</div>
+            <div class="legend-item"><span class="swatch" style="background:#e3be6d"></span> Desert &amp; Oasis</div>
+            <div class="legend-item"><span class="swatch" style="background:#415238"></span> Dark Swamp</div>
+            <div class="legend-item"><span class="swatch" style="background:#4d4161"></span> Dungeon Keep</div>
+            <div class="legend-item"><span class="swatch" style="background:#fde047"></span> ★ You / Shrine</div>
+          </div>
+          <div id="map-boss-list" class="hidden"></div>
         </div>
       </div>
     </div>

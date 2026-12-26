@@ -26,8 +26,8 @@ export class VoxelPlayer {
   private armorGroup = new THREE.Group();
   private weaponGroup = new THREE.Group();
 
-  private nameSprite: THREE.Sprite;
-  private hpBarFill: THREE.Mesh;
+  private unitPlate: THREE.Sprite;
+  private lastPlateSig = '';
 
   public targetPos = new THREE.Vector3();
   private targetYaw = 0;
@@ -50,13 +50,17 @@ export class VoxelPlayer {
     this._buildBody();
 
     this.lastLabel = `${data.name} Lv.${data.level}`;
-    this.nameSprite = models.createNameSprite(this.lastLabel, isLocal ? '#fde047' : '#e2e8f0');
-    this.nameSprite.position.set(0, 2.38, 0);
-    this.root.add(this.nameSprite);
-
-    const hpBg = models.box(0.95, 0.1, 0.06, models.mat(0x0f172a), 0, 1.98, 0, false);
-    this.hpBarFill = models.box(0.9, 0.07, 0.08, models.mat(isLocal ? 0x4ade80 : 0x60a5fa), 0, 1.98, 0, false);
-    this.root.add(hpBg, this.hpBarFill);
+    const hpRatio = data.hp / Math.max(1, data.maxHp);
+    this.unitPlate = models.createUnitPlate(
+      this.lastLabel,
+      isLocal ? '#fde047' : '#e2e8f0',
+      isLocal ? '#4ade80' : '#60a5fa',
+      hpRatio,
+      false
+    );
+    this.unitPlate.position.set(0, 2.25, 0);
+    this.root.add(this.unitPlate);
+    this.lastPlateSig = `${this.lastLabel}:${Math.round(hpRatio * 100)}`;
 
     this.sync(data, true);
   }
@@ -219,14 +223,19 @@ export class VoxelPlayer {
     this._syncEquipment(data.equipment?.weapon, data.equipment?.armor);
 
     const nextLabel = `${data.name} Lv.${data.level}`;
-    if (nextLabel !== this.lastLabel) {
+    const ratio = Math.max(0, Math.min(1, data.hp / Math.max(1, data.maxHp)));
+    const plateSig = `${nextLabel}:${Math.round(ratio * 100)}`;
+    if (plateSig !== this.lastPlateSig) {
       this.lastLabel = nextLabel;
-      this.models.updateNameSprite(this.nameSprite, nextLabel, this.isLocal ? '#fde047' : '#e2e8f0');
+      this.lastPlateSig = plateSig;
+      this.models.updateUnitPlate(
+        this.unitPlate,
+        nextLabel,
+        this.isLocal ? '#fde047' : '#e2e8f0',
+        this.isLocal ? '#4ade80' : '#60a5fa',
+        ratio
+      );
     }
-
-    const ratio = Math.max(0.01, Math.min(1, data.hp / Math.max(1, data.maxHp)));
-    this.hpBarFill.scale.x = ratio;
-    this.hpBarFill.position.x = -0.45 * (1 - ratio);
 
     this.currentAnim = data.anim || 'idle';
   }

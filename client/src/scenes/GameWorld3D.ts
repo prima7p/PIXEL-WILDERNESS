@@ -28,8 +28,8 @@ interface ResourceEntry {
   uid: string;
   data: ResourceNodeState;
   group: THREE.Group;
-  hpBg: THREE.Mesh;
-  hpFill: THREE.Mesh;
+  hpBar: THREE.Sprite;
+  lastHpPct: number;
 }
 
 /**
@@ -587,11 +587,11 @@ export class GameWorld3D {
     if (!entry) {
       const group = this.models.createResourceMesh(node.type);
       group.position.set(toWorldX(node.x), 0, toWorldZ(node.y));
-      const hpBg = this.models.box(0.84, 0.09, 0.05, this.models.mat(0x0f172a), 0, 1.85, 0, false);
-      const hpFill = this.models.box(0.8, 0.06, 0.07, this.models.mat(0x4ade80), 0, 1.85, 0, false);
-      group.add(hpBg, hpFill);
+      const hpBar = this.models.createHpBarSprite('#4ade80', 1);
+      hpBar.position.set(0, 1.95, 0);
+      group.add(hpBar);
       this.scene.add(group);
-      entry = { uid: node.uid, data: node, group, hpBg, hpFill };
+      entry = { uid: node.uid, data: node, group, hpBar, lastHpPct: 100 };
       this.resources.set(node.uid, entry);
     } else {
       entry.data = node;
@@ -599,10 +599,12 @@ export class GameWorld3D {
 
     const ratio = node.hp / Math.max(1, node.maxHp);
     const dmg = ratio < 0.99;
-    entry.hpBg.visible = dmg;
-    entry.hpFill.visible = dmg;
-    entry.hpFill.scale.x = Math.max(0.01, ratio);
-    entry.hpFill.position.x = -0.4 * (1 - ratio);
+    entry.hpBar.visible = dmg;
+    const pct = Math.round(ratio * 100);
+    if (dmg && pct !== entry.lastHpPct) {
+      entry.lastHpPct = pct;
+      this.models.updateHpBarSprite(entry.hpBar, '#4ade80', ratio);
+    }
   }
 
   private _spawnLoot(drop: LootDropState): void {

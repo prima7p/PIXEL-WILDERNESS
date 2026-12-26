@@ -1,7 +1,8 @@
-import { BIOME_COLORS, WORLD_PIXEL_SIZE } from '../core/constants.ts';
+import { BIOME_COLORS, SERVER_TILE_PX, WORLD_PIXEL_SIZE } from '../core/constants.ts';
 import type {
   GameSettings,
   InventoryData,
+  MonsterState,
   OverviewMapData,
   PlayerState,
   QuestProgress,
@@ -9,14 +10,94 @@ import type {
 } from '../core/types.ts';
 import type { GameWorld3D } from '../scenes/GameWorld3D.ts';
 
+// Crisp cartographic colors for all 13 server tile IDs (0..12)
+export const MAP_TILE_COLORS: Record<number, string> = {
+  0: '#499946', // Grass
+  1: '#327035', // Forest floor
+  2: '#236cb0', // Lake Water
+  3: '#e3be6d', // Desert Sand
+  4: '#2aa4b8', // Oasis Water
+  5: '#dcecf7', // Snow
+  6: '#85ccf0', // Ice Sheet
+  7: '#415238', // Swamp Mud
+  8: '#68a621', // Swamp Poison Pool
+  9: '#4d4161', // Dungeon Floor
+  10: '#1c1726', // Dungeon Wall (high contrast!)
+  11: '#7a3348', // Dungeon Trap
+  12: '#b0a898'  // Stone Spawn Plaza / Shrine
+};
+
+/**
+ * Builds a cached high-resolution 160x160 offscreen terrain canvas from the server's
+ * exact tile encoding, including shoreline rims and wall contrast outlines.
+ */
+export function buildTerrainMapCanvas(overview: OverviewMapData): HTMLCanvasElement {
+  const mapTiles = overview.mapTiles || 160;
+  const off = document.createElement('canvas');
+  off.width = mapTiles;
+  off.height = mapTiles;
+  const ctx = off.getContext('2d')!;
+  ctx.imageSmoothingEnabled = false;
+
+  if (overview.tilesEncoded && overview.tilesEncoded.length === mapTiles * mapTiles) {
+    const enc = overview.tilesEncoded;
+    const tileAt = (x: number, y: number): number => {
+      if (x < 0 || y < 0 || x >= mapTiles || y >= mapTiles) return 2;
+      return parseInt(enc[y * mapTiles + x], 36) || 0;
+    };
+
+    for (let y = 0; y < mapTiles; y++) {
+      for (let x = 0; x < mapTiles; x++) {
+        const t = tileAt(x, y);
+        let col = MAP_TILE_COLORS[t] || '#499946';
+
+        // Crisp shoreline highlight where water meets walkable land
+        if (t === 2 || t === 4) {
+          const nearLand =
+            (tileAt(x - 1, y) !== 2 && tileAt(x - 1, y) !== 4) ||
+            (tileAt(x + 1, y) !== 2 && tileAt(x + 1, y) !== 4) ||
+            (tileAt(x, y - 1) !== 2 && tileAt(x, y - 1) !== 4) ||
+            (tileAt(x, y + 1) !== 2 && tileAt(x, y + 1) !== 4);
+          if (nearLand) col = t === 4 ? '#7eeaf2' : '#58a8e8';
+        }
+        // Subtle checkerboard depth on dungeon floors & forests
+        else if ((x + y) % 2 === 0 && (t === 0 || t === 3 || t === 5 || t === 7)) {
+          ctx.fillStyle = col;
+          ctx.fillRect(x, y, 1, 1);
+          ctx.fillStyle = 'rgba(0,0,0,0.06)';
+          ctx.fillRect(x, y, 1, 1);
+          continue;
+        }
+
+        ctx.fillStyle = col;
+        ctx.fillRect(x, y, 1, 1);
+      }
+    }
+  } else {
+    // Fallback if older server only sent 40x40 biomes
+    const { size, biomes } = overview;
+    const cell = mapTiles / size;
+    for (let y = 0; y < size; y++) {
+      for (let x = 0; x < size; x++) {
+        ctx.fillStyle = BIOME_COLORS[biomes[y * size + x]] || '#3d8c40';
+        ctx.fillRect(Math.floor(x * cell), Math.floor(y * cell), Math.ceil(cell), Math.ceil(cell));
+      }
+    }
+  }
+
+  return off;
+}
+
 /**
  * In-Game 3D HUD Controller: Survival Bars, Active Quest Tracker, Boss Health Bar,
- * Day/Night + Weather clock, Minimap Canvas, Resource Strip, and 8-Slot Hotbar.
+ * Day/Night + Weather clock, Crisp Zoomed Radar / World Minimap, Resource Strip, and Hotbar.
  */
 export class HUD3D {
   public overviewMap: OverviewMapData | null = null;
+  public terrainCanvas: HTMLCanvasElement | null = null;
   public latestSnapshot: WorldSnapshotPayload | null = null;
   public selectedHotbarIndex = 0;
+  public minimapMode: 'radar' | 'world' = 'radar';
 
   private readonly hudRoot = document.getElementById('hud-root')!;
   private readonly minimapCanvas = document.getElementById('minimap-canvas') as HTMLCanvasElement;
@@ -28,9 +109,21 @@ export class HUD3D {
     private readonly getIcons: () => Record<string, string>,
     private readonly getWorld: () => GameWorld3D | null,
     private readonly onHotbarActivate: (slotIdx: number) => void,
-    private readonly onOpenQuests: () => void
+    private readonly onOpenQuests: () => void,
+    private readonly onOpenMap: () => void
   ) {
     document.getElementById('hud-quest-tracker')?.addEventListener('click', () => this.onOpenQuests());
+    document.getElementById('btn-minimap-expand')?.addEventListener('click', () => this.onOpenMap());
+    const modeBtn = document.getElementById('btn-minimap-mode');
+    modeBtn?.addEventListener('click', () => {
+      this.minimapMode = this.minimapMode === 'radar' ? 'world' : 'radar';
+      modeBtn.textContent = this.minimapMode === 'radar' ? 'RADAR' : 'WORLD';
+    });
+  }
+
+  setOverviewMap(overview: OverviewMapData): void {
+    this.overviewMap = overview;
+    this.terrainCanvas = buildTerrainMapCanvas(overview);
   }
 
   setVisible(visible: boolean): void {
@@ -99,6 +192,11 @@ export class HUD3D {
     document.getElementById('hud-temp')!.textContent = `🌡 ${self.temperature}°C`;
     document.getElementById('hud-poison')!.classList.toggle('hidden', !self.poisoned);
 
+    const coordsEl = document.getElementById('minimap-coords');
+    if (coordsEl) {
+      coordsEl.textContent = `X:${Math.floor(self.x / SERVER_TILE_PX)} Z:${Math.floor(self.y / SERVER_TILE_PX)}`;
+    }
+
     if (snap.survival) {
       const s = snap.survival;
       document.getElementById('hud-day-phase')!.textContent = `${s.isNight ? '🌙' : '☀'} Day ${s.dayNumber} • ${s.timeLabel} (${s.phase})`;
@@ -109,7 +207,6 @@ export class HUD3D {
     document.getElementById('hud-player-count')!.textContent = `👥 ${snap.players.length} Online`;
     document.getElementById('hud-room-code')!.textContent = roomCode || 'SOLO';
 
-    // Boss Health Bar if near any active boss
     let activeBoss: { name: string; hp: number; maxHp: number } | null = null;
     let bestD = 700;
     for (const b of snap.bosses || []) {
@@ -132,11 +229,15 @@ export class HUD3D {
 
     this.minimapBox.classList.toggle('hidden', !settings.showMinimap);
     if (settings.showMinimap) {
-      this._renderMinimap(self, snap.players || []);
+      this._renderMinimap(self, snap.players || [], snap.monsters || []);
     }
   }
 
-  updateInventoryHUD(inventory: InventoryData | null, resources: Record<string, number>, itemDefs: Record<string, { name: string; rarity: string; description: string }>): void {
+  updateInventoryHUD(
+    inventory: InventoryData | null,
+    resources: Record<string, number>,
+    itemDefs: Record<string, { name: string; rarity: string; description: string }>
+  ): void {
     const icons = this.getIcons();
     const strip = document.getElementById('hud-resource-strip')!;
     strip.innerHTML = ['wood', 'stone', 'iron_ore', 'gold_ore', 'crystal']
@@ -170,39 +271,157 @@ export class HUD3D {
     document.getElementById(`txt-${id}`)!.textContent = label;
   }
 
-  private _renderMinimap(self: PlayerState, players: PlayerState[]): void {
+  /**
+   * Renders a crystal-clear Minimap in either:
+   * - RADAR mode (zoomed 52x52 tile view around the player showing real lakes, walls, trees, mobs, towers, & directional player arrow)
+   * - WORLD mode (full 160x160 detailed terrain overview with biome labels & boss skulls)
+   */
+  private _renderMinimap(self: PlayerState, players: PlayerState[], monsters: MonsterState[]): void {
     const ctx = this.minimapCtx;
     const W = this.minimapCanvas.width;
     const H = this.minimapCanvas.height;
-    ctx.clearRect(0, 0, W, H);
+    ctx.imageSmoothingEnabled = false;
+    ctx.fillStyle = '#0c1420';
+    ctx.fillRect(0, 0, W, H);
 
-    if (this.overviewMap) {
-      const { size, biomes, bossShrines } = this.overviewMap;
-      const cw = W / size;
-      const ch = H / size;
-      for (let y = 0; y < size; y++) {
-        for (let x = 0; x < size; x++) {
-          ctx.fillStyle = BIOME_COLORS[biomes[y * size + x]] || '#3d8c40';
-          ctx.fillRect(Math.floor(x * cw), Math.floor(y * ch), Math.ceil(cw), Math.ceil(ch));
-        }
-      }
-      ctx.fillStyle = '#f59e0b';
-      for (const s of bossShrines || []) {
-        ctx.fillRect((s.x / WORLD_PIXEL_SIZE) * W - 2, (s.y / WORLD_PIXEL_SIZE) * H - 2, 4, 4);
-      }
+    const mapTiles = this.overviewMap?.mapTiles || 160;
+    const isRadar = this.minimapMode === 'radar';
+    const viewTiles = isRadar ? 52 : mapTiles;
+    const selfTx = self.x / SERVER_TILE_PX;
+    const selfTy = self.y / SERVER_TILE_PX;
+
+    const camMinX = isRadar ? Math.max(0, Math.min(mapTiles - viewTiles, selfTx - viewTiles / 2)) : 0;
+    const camMinY = isRadar ? Math.max(0, Math.min(mapTiles - viewTiles, selfTy - viewTiles / 2)) : 0;
+
+    const toCanvas = (serverX: number, serverY: number) => ({
+      x: ((serverX / SERVER_TILE_PX - camMinX) / viewTiles) * W,
+      y: ((serverY / SERVER_TILE_PX - camMinY) / viewTiles) * H
+    });
+
+    // 1. Real 160x160 terrain bitmap
+    if (this.terrainCanvas) {
+      ctx.drawImage(this.terrainCanvas, camMinX, camMinY, viewTiles, viewTiles, 0, 0, W, H);
     }
 
+    // 2. Subtle tactical grid lines
+    ctx.strokeStyle = 'rgba(255,255,255,0.08)';
+    ctx.lineWidth = 1;
+    const stepPx = W / 4;
+    for (let i = 1; i < 4; i++) {
+      ctx.beginPath();
+      ctx.moveTo(i * stepPx, 0); ctx.lineTo(i * stepPx, H);
+      ctx.moveTo(0, i * stepPx); ctx.lineTo(W, i * stepPx);
+      ctx.stroke();
+    }
+
+    // 3. Loaded Resource nodes (subtle dark-green tree & ore dots in Radar mode!)
     const world = this.getWorld();
-    if (world) {
-      ctx.fillStyle = '#38bdf8';
-      for (const b of world.buildings.values()) {
-        ctx.fillRect((b.data.x / WORLD_PIXEL_SIZE) * W - 1, (b.data.y / WORLD_PIXEL_SIZE) * H - 1, 2, 2);
+    if (world && isRadar) {
+      for (const r of world.resources.values()) {
+        const pt = toCanvas(r.data.x, r.data.y);
+        if (pt.x < -3 || pt.y < -3 || pt.x > W + 3 || pt.y > H + 3) continue;
+        ctx.fillStyle =
+          r.data.type.includes('tree') ? '#194d20' :
+          r.data.type === 'crystal_node' ? '#60a5fa' :
+          r.data.type === 'gold_vein' || r.data.type === 'dungeon_chest' ? '#facc15' : '#cbd5e1';
+        ctx.fillRect(Math.floor(pt.x) - 1, Math.floor(pt.y) - 1, 3, 3);
       }
     }
 
-    for (const p of players) {
-      ctx.fillStyle = p.id === self.id ? '#fde047' : '#ffffff';
-      ctx.fillRect((p.x / WORLD_PIXEL_SIZE) * W - 2, (p.y / WORLD_PIXEL_SIZE) * H - 2, 5, 5);
+    // 4. Base Buildings & Towers (bright cyan/blue with dark outline)
+    if (world) {
+      for (const b of world.buildings.values()) {
+        const pt = toCanvas(b.data.x, b.data.y);
+        if (pt.x < -4 || pt.y < -4 || pt.x > W + 4 || pt.y > H + 4) continue;
+        const sz = b.data.isTower ? 5 : 3;
+        ctx.fillStyle = '#090c14';
+        ctx.fillRect(Math.floor(pt.x) - Math.floor(sz / 2) - 1, Math.floor(pt.y) - Math.floor(sz / 2) - 1, sz + 2, sz + 2);
+        ctx.fillStyle = b.data.isTower ? '#38bdf8' : b.data.type === 'campfire' ? '#f97316' : '#a78bfa';
+        ctx.fillRect(Math.floor(pt.x) - Math.floor(sz / 2), Math.floor(pt.y) - Math.floor(sz / 2), sz, sz);
+      }
     }
+
+    // 5. Boss Shrines (crisp diamond markers)
+    for (const s of this.overviewMap?.bossShrines || []) {
+      const pt = toCanvas(s.x, s.y);
+      if (pt.x < -6 || pt.y < -6 || pt.x > W + 6 || pt.y > H + 6) continue;
+      ctx.fillStyle = '#090c14';
+      ctx.beginPath();
+      ctx.arc(pt.x, pt.y, 5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#f59e0b';
+      ctx.beginPath();
+      ctx.arc(pt.x, pt.y, 3.5, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // 6. Active Monsters & Bosses
+    for (const m of monsters) {
+      const pt = toCanvas(m.x, m.y);
+      if (pt.x < -4 || pt.y < -4 || pt.x > W + 4 || pt.y > H + 4) continue;
+      if (m.isBoss) {
+        ctx.fillStyle = '#090c14';
+        ctx.fillRect(pt.x - 4, pt.y - 4, 8, 8);
+        ctx.fillStyle = '#ef4444';
+        ctx.fillRect(pt.x - 3, pt.y - 3, 6, 6);
+      } else if (isRadar) {
+        ctx.fillStyle = '#ef4444';
+        ctx.fillRect(Math.floor(pt.x) - 1, Math.floor(pt.y) - 1, 3, 3);
+      }
+    }
+
+    // 7. Players (allies = crisp white/cyan dot; self = bold golden directional pointer!)
+    for (const p of players) {
+      const pt = toCanvas(p.x, p.y);
+      if (p.id === self.id) {
+        ctx.save();
+        ctx.translate(pt.x, pt.y);
+        const rot =
+          p.facing === 'up' ? 0 :
+          p.facing === 'right' ? Math.PI / 2 :
+          p.facing === 'down' ? Math.PI : -Math.PI / 2;
+        ctx.rotate(rot);
+        ctx.fillStyle = '#090c14';
+        ctx.beginPath();
+        ctx.moveTo(0, -7); ctx.lineTo(5.5, 5.5); ctx.lineTo(0, 3); ctx.lineTo(-5.5, 5.5); ctx.closePath();
+        ctx.fill();
+        ctx.fillStyle = '#fde047';
+        ctx.beginPath();
+        ctx.moveTo(0, -5); ctx.lineTo(4, 4); ctx.lineTo(0, 2); ctx.lineTo(-4, 4); ctx.closePath();
+        ctx.fill();
+        ctx.restore();
+      } else {
+        ctx.fillStyle = '#090c14';
+        ctx.fillRect(pt.x - 3.5, pt.y - 3.5, 7, 7);
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(pt.x - 2.5, pt.y - 2.5, 5, 5);
+      }
+    }
+
+    // 8. Crisp Biome mini-labels in WORLD mode + Compass 'N' badge
+    if (!isRadar) {
+      ctx.font = 'bold 9px "Courier New", monospace';
+      ctx.textAlign = 'center';
+      const drawMiniTag = (txt: string, x: number, y: number) => {
+        ctx.lineWidth = 2.5;
+        ctx.strokeStyle = 'rgba(0,0,0,0.85)';
+        ctx.strokeText(txt, x, y);
+        ctx.fillStyle = '#f8fafc';
+        ctx.fillText(txt, x, y);
+      };
+      drawMiniTag('SNOW', W * 0.22, H * 0.16);
+      drawMiniTag('DUNGEON', W * 0.78, H * 0.16);
+      drawMiniTag('FOREST', W * 0.5, H * 0.52);
+      drawMiniTag('DESERT', W * 0.22, H * 0.88);
+      drawMiniTag('SWAMP', W * 0.78, H * 0.88);
+    }
+
+    // North compass indicator
+    ctx.fillStyle = 'rgba(10, 15, 24, 0.8)';
+    ctx.fillRect(W / 2 - 8, 2, 16, 12);
+    ctx.font = 'bold 10px "Courier New", monospace';
+    ctx.textAlign = 'center';
+    ctx.fillStyle = '#f87171';
+    ctx.fillText('N', W / 2, 11);
   }
 }

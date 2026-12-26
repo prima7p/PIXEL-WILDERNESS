@@ -8,8 +8,11 @@ const {
 } = require('../config/gameConfig');
 
 /**
- * Deterministic PRNG & 2D Value Noise for consistent seeded open-world generation
- * across all 5 biomes, secret chests, dungeon corridors, and boss shrines.
+ * Deterministic PRNG & 2D Value Noise for rich organic seeded open-world generation:
+ * - Natural domain-warped 5-biome island geography (no artificial straight quadrant cuts!)
+ * - Scenic winding river with stone bridges
+ * - Explorer cobblestone trails radiating from central Spawn Plaza to outer biomes
+ * - Varied Ancient Dungeon fortress with outer walls, grand gate, halls & Dragon Sanctum
  */
 function hash2D(x, y, seed) {
   let h = Math.imul(x, 374761393) + Math.imul(y, 668265263) + Math.imul(seed, 1442695041);
@@ -56,45 +59,104 @@ class WorldGenerator {
     this.seed = Number(seed) || 12345;
     this.centerTile = Math.floor(WORLD_TILES / 2); // (80, 80)
 
-    // Deterministic Boss Shrine coordinates in each of the 5 biomes
+    // Deterministic Boss Shrine coordinates across all 5 biomes
     this.bossShrines = [
-      { bossType: 'forest_guardian', biome: 'green_forest', tileX: 60, tileY: 78, name: 'Ancient Grove Shrine' },
-      { bossType: 'frost_king', biome: 'snow_mountain', tileX: 28, tileY: 26, name: 'Frozen Crown Peak' },
-      { bossType: 'desert_colossus', biome: 'desert', tileX: 30, tileY: 132, name: 'Sunken Sand Temple' },
-      { bossType: 'swamp_abomination', biome: 'dark_swamp', tileX: 130, tileY: 130, name: 'Blighted Bog Heart' },
-      { bossType: 'ancient_dragon', biome: 'ancient_dungeon', tileX: 134, tileY: 26, name: 'Dragon Sanctum' }
+      { bossType: 'forest_guardian', biome: 'green_forest', tileX: 57, tileY: 74, name: 'Ancient Grove Shrine' },
+      { bossType: 'frost_king', biome: 'snow_mountain', tileX: 30, tileY: 28, name: 'Frozen Crown Peak' },
+      { bossType: 'desert_colossus', biome: 'desert', tileX: 32, tileY: 130, name: 'Sunken Sand Temple' },
+      { bossType: 'swamp_abomination', biome: 'dark_swamp', tileX: 128, tileY: 128, name: 'Blighted Bog Heart' },
+      { bossType: 'ancient_dragon', biome: 'ancient_dungeon', tileX: 130, tileY: 28, name: 'Dragon Sanctum' }
     ];
+
+    // Precompute winding cobblestone explorer roads from Spawn (80,80) to the 5 shrines & landmarks
+    this.roadTiles = new Set();
+    this._carveRoad(80, 80, 57, 74, 1); // Forest Shrine
+    this._carveRoad(80, 80, 38, 38, 2); // North-West road toward Snow Mountain
+    this._carveRoad(80, 80, 52, 108, 3); // South-West road right to Desert Oasis shore
+    this._carveRoad(80, 80, 116, 118, 4); // South-East road into Dark Swamp
+    this._carveRoad(80, 80, 112, 50, 5); // North-East road to Ancient Dungeon Gate
+  }
+
+  _carveRoad(x0, y0, x1, y1, salt) {
+    const steps = Math.ceil(Math.hypot(x1 - x0, y1 - y0) * 2);
+    for (let i = 0; i <= steps; i++) {
+      const t = i / steps;
+      const sway = Math.sin(t * Math.PI) * (fbm2D(t * 3.5, salt * 2.1, this.seed + 409) - 0.5) * 14;
+      const perpX = -(y1 - y0) / Math.max(1, Math.hypot(x1 - x0, y1 - y0));
+      const perpY = (x1 - x0) / Math.max(1, Math.hypot(x1 - x0, y1 - y0));
+      const rx = Math.round(x0 + (x1 - x0) * t + perpX * sway);
+      const ry = Math.round(y0 + (y1 - y0) * t + perpY * sway);
+      for (let dy = 0; dy <= 1; dy++) {
+        for (let dx = 0; dx <= 1; dx++) {
+          this.roadTiles.add(`${rx + dx},${ry + dy}`);
+        }
+      }
+    }
   }
 
   /**
-   * Returns which of the 5 biomes occupies tile (tx, ty).
-   * Center is always Green Forest for a welcoming starting area;
-   * outer quadrants organically blend into Snow Mountain, Desert, Dark Swamp, and Ancient Dungeon.
+   * Natural ocean coastline mask so the world looks like a rich fantasy island continent.
+   */
+  _isOceanBorder(tx, ty) {
+    const nx = (tx - this.centerTile) / (WORLD_TILES * 0.5);
+    const ny = (ty - this.centerTile) / (WORLD_TILES * 0.5);
+    // Squircle island contour with organic noisy coastline!
+    const edgeDist = Math.max(Math.abs(nx), Math.abs(ny)) * 0.72 + Math.hypot(nx, ny) * 0.28;
+    const coastNoise = (fbm2D(tx * 0.05, ty * 0.05, this.seed + 701) - 0.5) * 0.14;
+    return edgeDist + coastNoise > 0.94 || tx <= 2 || ty <= 2 || tx >= WORLD_TILES - 3 || ty >= WORLD_TILES - 3;
+  }
+
+  /**
+   * Scenic winding river flowing from Snow Mountain (NW) past Green Forest into Dark Swamp (SE).
+   */
+  _isWindingRiver(tx, ty) {
+    // Diagonal spline curve from (12, 46) -> (94, 88) -> (148, 118)
+    const u = (tx - 10) / 145;
+    if (u < 0 || u > 1) return false;
+    const baseY = 44 + u * 78 + Math.sin(u * Math.PI * 2.2) * 11 + (fbm2D(u * 4, 1.3, this.seed + 511) - 0.5) * 8;
+    const dist = Math.abs(ty - baseY);
+    const width = 1.65 + fbm2D(tx * 0.08, ty * 0.08, this.seed + 523) * 1.1;
+    // Keep generous starter meadow around Spawn Plaza dry for base building
+    if (Math.hypot(tx - this.centerTile, ty - this.centerTile) < 9.5) return false;
+    return dist < width;
+  }
+
+  /**
+   * Returns which of the 5 biomes occupies tile (tx, ty) using strong organic domain warping
+   * (zero artificial straight '+' lines!).
    */
   getBiomeAtTile(tx, ty) {
     const cx = this.centerTile;
     const cy = this.centerTile;
-    const warpX = (fbm2D(tx * 0.04, ty * 0.04, this.seed + 17) - 0.5) * 16;
-    const warpY = (fbm2D(tx * 0.04, ty * 0.04, this.seed + 53) - 0.5) * 16;
+
+    // Two-layer organic domain warp for curved natural biome borders
+    const warpX =
+      (fbm2D(tx * 0.024, ty * 0.024, this.seed + 17) - 0.5) * 34 +
+      (fbm2D(tx * 0.075, ty * 0.075, this.seed + 113) - 0.5) * 10;
+    const warpY =
+      (fbm2D(tx * 0.024, ty * 0.024, this.seed + 53) - 0.5) * 34 +
+      (fbm2D(tx * 0.075, ty * 0.075, this.seed + 197) - 0.5) * 10;
 
     const wx = tx + warpX;
     const wy = ty + warpY;
-    const distFromCenter = Math.hypot(wx - cx, wy - cy);
 
-    // Safe central Green Forest ring
-    if (distFromCenter < 34) {
+    // Organic central Green Forest valley
+    const forestDist = Math.hypot((wx - cx) * 0.92, (wy - cy) * 1.05);
+    if (forestDist < 34) {
       return 'green_forest';
     }
 
-    // Ancient Dungeon in North-East quadrant (distinct rectangular/ruined stronghold)
-    if (tx >= 104 && ty <= 56) {
+    // Ancient Dungeon citadel in North-East highland
+    const dungeonDist = Math.hypot((tx - 129) * 0.88, (ty - 29) * 0.92) + (fbm2D(tx * 0.05, ty * 0.05, this.seed + 307) - 0.5) * 14;
+    if (dungeonDist < 29) {
       return 'ancient_dungeon';
     }
 
-    // Other outer quadrants
-    if (wx < cx && wy < cy) return 'snow_mountain';
-    if (wx < cx && wy >= cy) return 'desert';
-    if (wx >= cx && wy >= cy) return 'dark_swamp';
+    // Organic curved angular sectors for Snow Mountain (NW), Desert (SW), Dark Swamp (SE), Ancient Dungeon (NE)
+    const angle = Math.atan2(wy - cy, wx - cx); // -PI..PI
+    if (angle < -Math.PI * 0.48 || angle > Math.PI * 0.92) return 'snow_mountain';
+    if (angle >= Math.PI * 0.44) return 'desert';
+    if (angle >= -Math.PI * 0.04) return 'dark_swamp';
     return 'ancient_dungeon';
   }
 
@@ -105,71 +167,103 @@ class WorldGenerator {
   }
 
   /**
-   * Determines the tile ID at global tile (tx, ty).
+   * Determines the exact tile ID at global tile (tx, ty).
    */
   getTileAt(tx, ty) {
-    // World boundary border
-    if (tx <= 0 || ty <= 0 || tx >= WORLD_TILES - 1 || ty >= WORLD_TILES - 1) {
+    // 1. Natural island ocean border
+    if (this._isOceanBorder(tx, ty)) {
       return TILES.WATER;
     }
 
-    // Keep exact spawn clearing safe and open with a small welcoming stone plaza
+    // 2. Central Green Forest Spawn Plaza (always safe & welcoming)
     const distSpawn = Math.hypot(tx - this.centerTile, ty - this.centerTile);
-    if (distSpawn <= 3.2) return TILES.STONE_PATH;
-    if (distSpawn <= 8) return TILES.GRASS;
+    if (distSpawn <= 3.6) return TILES.STONE_PATH;
 
-    // Keep boss shrines walkable
+    // 3. Boss Shrines circular plazas
     for (const s of this.bossShrines) {
       const ds = Math.hypot(tx - s.tileX, ty - s.tileY);
-      if (ds <= 5) {
+      if (ds <= 4.6) {
         return s.biome === 'ancient_dungeon' ? TILES.DUNGEON_FLOOR : TILES.STONE_PATH;
       }
     }
 
+    // 4. Explorer Cobblestone Roads & Stone Bridges across river!
+    if (this.roadTiles.has(`${tx},${ty}`)) {
+      return TILES.STONE_PATH;
+    }
+
+    // 5. Scenic Winding River
+    if (this._isWindingRiver(tx, ty)) {
+      const b = this.getBiomeAtTile(tx, ty);
+      return b === 'snow_mountain' ? TILES.ICE : TILES.WATER;
+    }
+
+    if (distSpawn <= 8.5) return TILES.GRASS;
+
     const biome = this.getBiomeAtTile(tx, ty);
-    const n1 = fbm2D(tx * 0.09, ty * 0.09, this.seed + 7);
-    const n2 = fbm2D(tx * 0.16, ty * 0.16, this.seed + 91);
+    const n1 = fbm2D(tx * 0.07, ty * 0.07, this.seed + 7);
+    const n2 = fbm2D(tx * 0.14, ty * 0.14, this.seed + 91);
 
     if (biome === 'green_forest') {
-      // Nice freshwater lake east-south of spawn for drinking water
-      const lakeDist = Math.hypot(tx - (this.centerTile + 11), ty - (this.centerTile + 5));
-      if (lakeDist < 4.5) return TILES.WATER;
+      // Crystal Forest Lake south-east of spawn
+      const lakeDist = Math.hypot((tx - 92) * 0.85, (ty - 85) * 1.1) + (n2 - 0.5) * 3;
+      if (lakeDist < 5.2) return TILES.WATER;
+      if (lakeDist < 6.4) return TILES.SAND; // gentle sandy beach around lake!
       if (n1 < 0.24) return TILES.WATER;
-      if (n2 > 0.62) return TILES.FOREST_FLOOR;
+      if (n2 > 0.54) return TILES.FOREST_FLOOR;
       return TILES.GRASS;
     }
 
     if (biome === 'snow_mountain') {
-      if (n1 < 0.30) return TILES.ICE;
+      const glacier = Math.hypot(tx - 46, ty - 26) + (n2 - 0.5) * 6;
+      if (glacier < 6.5 || n1 < 0.30) return TILES.ICE;
+      if (n1 > 0.72) return TILES.STONE_PATH; // rocky mountain ridges
       return TILES.SNOW;
     }
 
     if (biome === 'desert') {
-      // Deterministic Desert Oasis
-      const oasisDist = Math.hypot(tx - 44, ty - 116);
-      if (oasisDist < 4.5) return TILES.OASIS_WATER;
-      if (oasisDist < 7.2) return TILES.GRASS;
+      // Iconic Lush Desert Oasis with turquoise lagoon + green grass ring!
+      const oasisDist = Math.hypot((tx - 46) * 0.9, (ty - 114) * 1.1) + (n2 - 0.5) * 2.5;
+      if (oasisDist < 5.4) return TILES.OASIS_WATER;
+      if (oasisDist < 8.4) return TILES.GRASS;
       if (n1 < 0.20) return TILES.OASIS_WATER;
       return TILES.SAND;
     }
 
     if (biome === 'dark_swamp') {
-      if (n1 < 0.25) return TILES.SWAMP_POISON;
-      if (n1 < 0.34) return TILES.WATER;
+      if (n1 < 0.27) return TILES.SWAMP_POISON;
+      if (n1 < 0.37) return TILES.WATER;
+      if (n2 > 0.64) return TILES.FOREST_FLOOR;
       return TILES.SWAMP_MUD;
     }
 
-    // Ancient Dungeon: room & corridor grid pattern + spike traps!
-    const roomX = tx % 12;
-    const roomY = ty % 12;
-    const isBorderWall = roomX === 0 || roomY === 0;
-    const isDoorway = (roomX === 0 && roomY >= 5 && roomY <= 7) || (roomY === 0 && roomX >= 5 && roomX <= 7);
-    if (isBorderWall && !isDoorway) {
-      return TILES.DUNGEON_WALL;
+    // Ancient Dungeon: Realistic Fortress Ruins with grand outer perimeter, open Dragon courtyard, and varied chambers!
+    const inKeep = tx >= 108 && tx <= 150 && ty >= 10 && ty <= 50;
+    if (inKeep) {
+      const onOuterWall = tx === 108 || tx === 150 || ty === 10 || ty === 50;
+      const isMainGate = (tx === 108 && ty >= 36 && ty <= 44) || (ty === 50 && tx >= 112 && tx <= 122);
+      if (onOuterWall && !isMainGate) return TILES.DUNGEON_WALL;
+
+      // Grand Dragon Sanctum open hall around (130, 28)
+      const sanctumDist = Math.hypot(tx - 130, ty - 28);
+      if (sanctumDist <= 10.5) {
+        if (sanctumDist >= 9.2 && !(tx >= 126 && tx <= 134 && ty > 34)) {
+          return TILES.DUNGEON_WALL;
+        }
+        return TILES.DUNGEON_FLOOR;
+      }
+
+      // Scattered ruined pillars & chamber partitions (organic, NOT uniform + wallpaper!)
+      const pillar = (tx % 7 === 0 && ty % 7 === 0 && n1 > 0.44);
+      const ruinWall = (n1 < 0.27 && n2 > 0.45);
+      if (pillar || ruinWall) return TILES.DUNGEON_WALL;
+      if (n2 > 0.77) return TILES.DUNGEON_TRAP;
+      return TILES.DUNGEON_FLOOR;
     }
-    if (n2 > 0.78 && roomX > 2 && roomX < 10 && roomY > 2 && roomY < 10) {
-      return TILES.DUNGEON_TRAP;
-    }
+
+    // Outer rocky badlands surrounding the Ancient Dungeon fortress
+    if (n1 < 0.24) return TILES.DUNGEON_WALL;
+    if (n2 > 0.68) return TILES.STONE_PATH;
     return TILES.DUNGEON_FLOOR;
   }
 
@@ -178,9 +272,6 @@ class WorldGenerator {
     return SOLID_TILES.has(tile);
   }
 
-  /**
-   * Generates a 16x16 chunk containing tiles, dominant biome, and resource nodes.
-   */
   generateChunk(chunkX, chunkY) {
     const tiles = new Array(CHUNK_TILES * CHUNK_TILES);
     const biomeCounts = {};
@@ -199,18 +290,21 @@ class WorldGenerator {
         const biome = this.getBiomeAtTile(tx, ty);
         biomeCounts[biome] = (biomeCounts[biome] || 0) + 1;
 
-        // Spawn resource nodes deterministically on walkable non-spawn tiles
         const distSpawn = Math.hypot(tx - this.centerTile, ty - this.centerTile);
-        if (distSpawn < 5 || SOLID_TILES.has(tile) || tile === TILES.DUNGEON_TRAP || tile === TILES.SWAMP_POISON) {
+        if (
+          distSpawn < 7.5 ||
+          SOLID_TILES.has(tile) ||
+          tile === TILES.DUNGEON_TRAP ||
+          tile === TILES.SWAMP_POISON ||
+          this.roadTiles.has(`${tx},${ty}`)
+        ) {
           continue;
         }
         if (this._nearBossShrine(tx, ty, 6)) continue;
 
         const r = hash2D(tx, ty, this.seed + 313);
         const node = this._pickResourceNode(biome, tile, tx, ty, r);
-        if (node) {
-          resourceNodes.push(node);
-        }
+        if (node) resourceNodes.push(node);
       }
     }
 
@@ -281,7 +375,6 @@ class WorldGenerator {
       return null;
     }
 
-    // Ancient Dungeon: treasure chests, crystals, gold, iron
     if (r < 0.018) return { uid, type: 'dungeon_chest', biome, x: px, y: py, tx, ty };
     if (r < 0.036) return { uid, type: 'crystal_node', biome, x: px, y: py, tx, ty };
     if (r < 0.052) return { uid, type: 'gold_vein', biome, x: px, y: py, tx, ty };
@@ -290,10 +383,11 @@ class WorldGenerator {
   }
 
   /**
-   * Produces a compact 40x40 biome grid for the world map & minimap overlay.
+   * Produces both the 40x40 biome summary and exact 160x160 terrain encoding
+   * for crisp Radar Minimap and Full World Atlas rendering.
    */
   getOverviewMap() {
-    const step = 4; // 160 / 4 = 40
+    const step = 4;
     const size = Math.floor(WORLD_TILES / step);
     const biomes = [];
     for (let y = 0; y < size; y++) {
@@ -301,10 +395,24 @@ class WorldGenerator {
         biomes.push(this.getBiomeAtTile(x * step + 2, y * step + 2));
       }
     }
+
+    const tileChars = new Array(WORLD_TILES * WORLD_TILES);
+    for (let ty = 0; ty < WORLD_TILES; ty++) {
+      for (let tx = 0; tx < WORLD_TILES; tx++) {
+        tileChars[ty * WORLD_TILES + tx] = this.getTileAt(tx, ty).toString(36);
+      }
+    }
+
     return {
       size,
       step,
       biomes,
+      mapTiles: WORLD_TILES,
+      tilesEncoded: tileChars.join(''),
+      spawn: {
+        x: this.centerTile * TILE_SIZE,
+        y: this.centerTile * TILE_SIZE
+      },
       bossShrines: this.bossShrines.map((s) => ({
         bossType: s.bossType,
         biome: s.biome,

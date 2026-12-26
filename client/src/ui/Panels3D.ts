@@ -22,6 +22,20 @@ export class Panels3D {
   private activeQuestTab = 'quests';
   public inspectingUid: string | null = null;
 
+  // Full-Screen Interactive World Roadmap state (zoom, pan, stage ping)
+  private mapZoom = 1.0;
+  private mapCenterX = WORLD_PIXEL_SIZE / 2;
+  private mapCenterY = WORLD_PIXEL_SIZE / 2;
+  private mapShowRoute = true;
+  private mapDragging = false;
+  private mapDragStartX = 0;
+  private mapDragStartY = 0;
+  private mapDragOrigCX = WORLD_PIXEL_SIZE / 2;
+  private mapDragOrigCY = WORLD_PIXEL_SIZE / 2;
+  private mapFocusedBiome: string | null = null;
+  private mapPingPos: { x: number; y: number; until: number } | null = null;
+  private lastRoadmapSig = '';
+
   constructor(
     private readonly network: NetworkClient,
     private readonly audio: AudioEngine,
@@ -60,6 +74,115 @@ export class Panels3D {
       chatInput.value = '';
       chatInput.blur();
     });
+
+    this._initFullScreenMapControls();
+  }
+
+  private _initFullScreenMapControls(): void {
+    const canvas = document.getElementById('worldmap-canvas') as HTMLCanvasElement | null;
+    if (!canvas) return;
+
+    document.getElementById('btn-map-zoom-in')?.addEventListener('click', () => {
+      this.mapZoom = Math.min(4.5, this.mapZoom * 1.35);
+      this.renderWorldMap();
+    });
+    document.getElementById('btn-map-zoom-out')?.addEventListener('click', () => {
+      this.mapZoom = Math.max(1.0, this.mapZoom / 1.35);
+      if (this.mapZoom <= 1.02) {
+        this.mapZoom = 1.0;
+        this.mapCenterX = WORLD_PIXEL_SIZE / 2;
+        this.mapCenterY = WORLD_PIXEL_SIZE / 2;
+      }
+      this.renderWorldMap();
+    });
+    document.getElementById('btn-map-reset')?.addEventListener('click', () => {
+      this.mapZoom = 1.0;
+      this.mapCenterX = WORLD_PIXEL_SIZE / 2;
+      this.mapCenterY = WORLD_PIXEL_SIZE / 2;
+      this.mapFocusedBiome = null;
+      this.mapPingPos = null;
+      this.renderWorldMap();
+    });
+    document.getElementById('btn-map-center')?.addEventListener('click', () => {
+      const selfId = this.getState().selfPlayerId;
+      const self = this.hud.latestSnapshot?.players.find((p) => p.id === selfId);
+      if (self) {
+        this.mapCenterX = self.x;
+        this.mapCenterY = self.y;
+        this.mapZoom = Math.max(2.2, this.mapZoom);
+        this.renderWorldMap();
+      }
+    });
+    const routeBtn = document.getElementById('btn-map-route');
+    routeBtn?.addEventListener('click', () => {
+      this.mapShowRoute = !this.mapShowRoute;
+      routeBtn.textContent = this.mapShowRoute ? '★ ROUTE: ON' : '★ ROUTE: OFF';
+      this.renderWorldMap();
+    });
+
+    canvas.addEventListener('wheel', (e) => {
+      e.preventDefault();
+      const factor = e.deltaY < 0 ? 1.2 : 1 / 1.2;
+      this.mapZoom = Math.max(1.0, Math.min(4.5, this.mapZoom * factor));
+      if (this.mapZoom <= 1.02) {
+        this.mapZoom = 1.0;
+        this.mapCenterX = WORLD_PIXEL_SIZE / 2;
+        this.mapCenterY = WORLD_PIXEL_SIZE / 2;
+      }
+      this.renderWorldMap();
+    }, { passive: false });
+
+    canvas.addEventListener('mousedown', (e) => {
+      if (e.button !== 0) return;
+      this.mapDragging = true;
+      this.mapDragStartX = e.clientX;
+      this.mapDragStartY = e.clientY;
+      this.mapDragOrigCX = this.mapCenterX;
+      this.mapDragOrigCY = this.mapCenterY;
+    });
+
+    window.addEventListener('mousemove', (e) => {
+      const panel = document.getElementById('panel-map');
+      if (!panel || panel.classList.contains('hidden')) return;
+      if (this.mapDragging) {
+        const rect = canvas.getBoundingClientRect();
+        const span = WORLD_PIXEL_SIZE / this.mapZoom;
+        const scale = span / Math.max(1, Math.min(rect.width, rect.height));
+        this.mapCenterX = Math.max(0, Math.min(WORLD_PIXEL_SIZE, this.mapDragOrigCX - (e.clientX - this.mapDragStartX) * scale));
+        this.mapCenterY = Math.max(0, Math.min(WORLD_PIXEL_SIZE, this.mapDragOrigCY - (e.clientY - this.mapDragStartY) * scale));
+        this.renderWorldMap();
+      } else if (e.target === canvas) {
+        const rect = canvas.getBoundingClientRect();
+        const { ox, oy, drawSize } = this._mapProjection(canvas);
+        const cx = ((e.clientX - rect.left) / rect.width) * canvas.width;
+        const cy = ((e.clientY - rect.top) / rect.height) * canvas.height;
+        const span = WORLD_PIXEL_SIZE / this.mapZoom;
+        const wx = this.mapCenterX - span / 2 + ((cx - ox) / drawSize) * span;
+        const wy = this.mapCenterY - span / 2 + ((cy - oy) / drawSize) * span;
+        const tx = Math.max(0, Math.min(159, Math.floor(wx / 32)));
+        const ty = Math.max(0, Math.min(159, Math.floor(wy / 32)));
+        const bar = document.getElementById('worldmap-coords-bar');
+        if (bar) bar.textContent = `Cursor: X:${tx} Z:${ty} • Zoom: ${this.mapZoom.toFixed(1)}× • Scroll: Zoom • Drag: Pan`;
+      }
+    });
+
+    window.addEventListener('mouseup', () => {
+      this.mapDragging = false;
+    });
+
+    window.addEventListener('resize', () => {
+      const panel = document.getElementById('panel-map');
+      if (panel && !panel.classList.contains('hidden')) this.renderWorldMap();
+    });
+  }
+
+  private _mapProjection(canvas: HTMLCanvasElement): { ox: number; oy: number; drawSize: number } {
+    const drawSize = Math.min(canvas.width, canvas.height);
+    return {
+      ox: (canvas.width - drawSize) / 2,
+      oy: (canvas.height - drawSize) / 2,
+      drawSize
+    };
   }
 
   private getIcons(): Record<string, string> {
@@ -432,51 +555,254 @@ export class Panels3D {
     }
   }
 
-  // === FULL WORLD MAP ===
+  // === FULL-SCREEN INTERACTIVE WORLD ROADMAP ([M]) ===
   renderWorldMap(): void {
     const overview = this.hud.overviewMap;
+    const viewport = document.getElementById('worldmap-viewport');
     const canvas = document.getElementById('worldmap-canvas') as HTMLCanvasElement;
+    if (!canvas) return;
+
+    // Match full-screen viewport pixels crisply
+    if (viewport && viewport.clientWidth > 60 && viewport.clientHeight > 60) {
+      if (canvas.width !== viewport.clientWidth || canvas.height !== viewport.clientHeight) {
+        canvas.width = viewport.clientWidth;
+        canvas.height = viewport.clientHeight;
+      }
+    }
+
     const ctx = canvas.getContext('2d')!;
     const W = canvas.width;
     const H = canvas.height;
-    ctx.clearRect(0, 0, W, H);
+    ctx.imageSmoothingEnabled = false;
+    ctx.fillStyle = '#0c1d33';
+    ctx.fillRect(0, 0, W, H);
 
-    if (overview) {
-      const { size, biomes, bossShrines } = overview;
-      const cw = W / size;
-      const ch = H / size;
+    const { ox, oy, drawSize } = this._mapProjection(canvas);
+    const span = WORLD_PIXEL_SIZE / this.mapZoom;
+    const halfSpan = span / 2;
+    this.mapCenterX = Math.max(halfSpan, Math.min(WORLD_PIXEL_SIZE - halfSpan, this.mapCenterX));
+    this.mapCenterY = Math.max(halfSpan, Math.min(WORLD_PIXEL_SIZE - halfSpan, this.mapCenterY));
+
+    const viewMinX = this.mapCenterX - halfSpan;
+    const viewMinY = this.mapCenterY - halfSpan;
+    const toScreen = (wx: number, wy: number) => ({
+      x: ox + ((wx - viewMinX) / span) * drawSize,
+      y: oy + ((wy - viewMinY) / span) * drawSize
+    });
+
+    // Clip to square map canvas area
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(ox, oy, drawSize, drawSize);
+    ctx.clip();
+
+    // 1. Crisp 160x160 full real terrain (island, river, bridges, explorer roads, oasis, dungeon keep!)
+    const mapTiles = overview?.mapTiles || 160;
+    if (this.hud.terrainCanvas) {
+      const srcX = (viewMinX / WORLD_PIXEL_SIZE) * mapTiles;
+      const srcY = (viewMinY / WORLD_PIXEL_SIZE) * mapTiles;
+      const srcSpan = (span / WORLD_PIXEL_SIZE) * mapTiles;
+      ctx.drawImage(this.hud.terrainCanvas, srcX, srcY, srcSpan, srcSpan, ox, oy, drawSize, drawSize);
+    } else if (overview) {
+      const { size, biomes } = overview;
+      const cw = drawSize / size;
+      const ch = drawSize / size;
       for (let y = 0; y < size; y++) {
         for (let x = 0; x < size; x++) {
           ctx.fillStyle = BIOME_COLORS[biomes[y * size + x]] || '#3d8c40';
-          ctx.fillRect(Math.floor(x * cw), Math.floor(y * ch), Math.ceil(cw), Math.ceil(ch));
+          ctx.fillRect(ox + Math.floor(x * cw), oy + Math.floor(y * ch), Math.ceil(cw), Math.ceil(ch));
         }
       }
-      ctx.font = 'bold 13px monospace';
-      for (const s of bossShrines) {
-        ctx.fillStyle = '#fde047';
-        ctx.fillText('★', (s.x / WORLD_PIXEL_SIZE) * W - 5, (s.y / WORLD_PIXEL_SIZE) * H + 5);
-      }
-      document.getElementById('map-boss-list')!.innerHTML = bossShrines
-        .map((s) => `• ${s.name} (${s.bossType.replace(/_/g, ' ')})`)
-        .join('<br/>');
     }
 
+    // 2. Subtle tactical grid
+    ctx.strokeStyle = 'rgba(255,255,255,0.09)';
+    ctx.lineWidth = 1;
+    for (let i = 1; i < 4; i++) {
+      const gx = ox + (drawSize / 4) * i;
+      const gy = oy + (drawSize / 4) * i;
+      ctx.beginPath();
+      ctx.moveTo(gx, oy); ctx.lineTo(gx, oy + drawSize);
+      ctx.moveTo(ox, gy); ctx.lineTo(ox + drawSize, gy);
+      ctx.stroke();
+    }
+
+    const drawBanner = (text: string, x: number, y: number, color = '#ffffff', fontSize = 13) => {
+      ctx.font = `bold ${fontSize}px "Courier New", monospace`;
+      ctx.textAlign = 'center';
+      ctx.lineWidth = 4;
+      ctx.strokeStyle = 'rgba(8, 12, 20, 0.94)';
+      ctx.strokeText(text, x, y);
+      ctx.fillStyle = color;
+      ctx.fillText(text, x, y);
+    };
+
+    // 3. Stage 1 -> 5 Progression Roadmap Dashed Route Line
+    if (this.mapShowRoute && overview?.bossShrines?.length) {
+      const routePoints = [
+        ...(overview.spawn ? [overview.spawn] : []),
+        ...overview.bossShrines
+      ];
+      ctx.save();
+      ctx.strokeStyle = 'rgba(253, 224, 71, 0.78)';
+      ctx.lineWidth = 2.5;
+      ctx.setLineDash([7, 5]);
+      ctx.beginPath();
+      routePoints.forEach((pt, idx) => {
+        const sp = toScreen(pt.x, pt.y);
+        if (idx === 0) ctx.moveTo(sp.x, sp.y);
+        else ctx.lineTo(sp.x, sp.y);
+      });
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // 4. Biome Region Titles projected cleanly in world space
+    const regions = [
+      { label: '❄ SNOW MOUNTAIN (STAGE 2)', x: 1120, y: 520, color: '#e0f2fe' },
+      { label: '⚔ ANCIENT DUNGEON (STAGE 5)', x: 4050, y: 420, color: '#e9d5ff' },
+      { label: '🌲 GREEN FOREST (STAGE 1)', x: 2560, y: 2180, color: '#bbf7d0' },
+      { label: '☀ DESERT & OASIS (STAGE 3)', x: 1180, y: 4680, color: '#fef08a' },
+      { label: '☠ DARK SWAMP (STAGE 4)', x: 3960, y: 4680, color: '#bef264' }
+    ];
+    for (const r of regions) {
+      const sp = toScreen(r.x, r.y);
+      drawBanner(r.label, sp.x, sp.y, r.color, 13);
+    }
+
+    // 5. Spawn Plaza Home Marker
+    if (overview?.spawn) {
+      const sp = toScreen(overview.spawn.x, overview.spawn.y);
+      ctx.fillStyle = '#090c14';
+      ctx.beginPath(); ctx.arc(sp.x, sp.y, 7, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = '#4ade80';
+      ctx.beginPath(); ctx.arc(sp.x, sp.y, 5, 0, Math.PI * 2); ctx.fill();
+      drawBanner('⌂ SPAWN PLAZA', sp.x, sp.y + 19, '#86efac', 11);
+    }
+
+    // 6. Boss Shrines with numbered Stage Badges (1..5)
+    if (overview) {
+      overview.bossShrines.forEach((s, idx) => {
+        const sp = toScreen(s.x, s.y);
+        ctx.fillStyle = '#090c14';
+        ctx.beginPath(); ctx.arc(sp.x, sp.y, 11, 0, Math.PI * 2); ctx.fill();
+        ctx.fillStyle = this.mapFocusedBiome === s.biome ? '#ef4444' : '#f59e0b';
+        ctx.beginPath(); ctx.arc(sp.x, sp.y, 8.5, 0, Math.PI * 2); ctx.fill();
+        ctx.font = 'bold 11px "Courier New", monospace';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillStyle = '#090c14';
+        ctx.fillText(String(idx + 1), sp.x, sp.y + 0.5);
+        ctx.textBaseline = 'alphabetic';
+        drawBanner(`☠ ${s.bossType.replace(/_/g, ' ').toUpperCase()}`, sp.x, sp.y - 14, '#fde047', 11);
+      });
+    }
+
+    // 7. Base Buildings & Towers
     const world = this.getWorld();
     if (world) {
-      ctx.fillStyle = '#38bdf8';
       for (const b of world.buildings.values()) {
-        ctx.fillRect((b.data.x / WORLD_PIXEL_SIZE) * W - 2, (b.data.y / WORLD_PIXEL_SIZE) * H - 2, 5, 5);
+        const sp = toScreen(b.data.x, b.data.y);
+        const sz = b.data.isTower ? 7 : 5;
+        ctx.fillStyle = '#090c14';
+        ctx.fillRect(sp.x - sz / 2 - 1, sp.y - sz / 2 - 1, sz + 2, sz + 2);
+        ctx.fillStyle = b.data.isTower ? '#38bdf8' : b.data.type === 'campfire' ? '#f97316' : '#a78bfa';
+        ctx.fillRect(sp.x - sz / 2, sp.y - sz / 2, sz, sz);
       }
     }
 
+    // 8. Active Monsters (red dots when zoomed in)
+    for (const m of this.hud.latestSnapshot?.monsters || []) {
+      const sp = toScreen(m.x, m.y);
+      if (m.isBoss) {
+        ctx.strokeStyle = '#ef4444';
+        ctx.lineWidth = 2;
+        ctx.beginPath(); ctx.arc(sp.x, sp.y, 14, 0, Math.PI * 2); ctx.stroke();
+      } else if (this.mapZoom >= 1.5) {
+        ctx.fillStyle = '#ef4444';
+        ctx.fillRect(sp.x - 2, sp.y - 2, 4, 4);
+      }
+    }
+
+    // 9. Pulsing Focus Ping Ring when user clicks a Roadmap Stage
+    if (this.mapPingPos && Date.now() < this.mapPingPos.until) {
+      const sp = toScreen(this.mapPingPos.x, this.mapPingPos.y);
+      const pulse = 14 + ((Date.now() % 800) / 800) * 26;
+      ctx.strokeStyle = '#fde047';
+      ctx.lineWidth = 3;
+      ctx.beginPath(); ctx.arc(sp.x, sp.y, pulse, 0, Math.PI * 2); ctx.stroke();
+    }
+
+    // 10. Online Players with crisp directional marker & names
     const selfId = this.getState().selfPlayerId;
     for (const p of this.hud.latestSnapshot?.players || []) {
-      const px = (p.x / WORLD_PIXEL_SIZE) * W;
-      const py = (p.y / WORLD_PIXEL_SIZE) * H;
+      const sp = toScreen(p.x, p.y);
+      ctx.fillStyle = '#090c14';
+      ctx.beginPath(); ctx.arc(sp.x, sp.y, 7.5, 0, Math.PI * 2); ctx.fill();
       ctx.fillStyle = p.id === selfId ? '#fde047' : '#ffffff';
-      ctx.fillRect(px - 3, py - 3, 7, 7);
-      ctx.fillStyle = '#fff';
-      ctx.fillText(p.name, px + 5, py + 4);
+      ctx.beginPath(); ctx.arc(sp.x, sp.y, 5.5, 0, Math.PI * 2); ctx.fill();
+      drawBanner(p.id === selfId ? `★ ${p.name}` : p.name, sp.x, sp.y - 11, p.id === selfId ? '#fde047' : '#ffffff', 12);
+    }
+
+    ctx.restore();
+
+    // Crisp outer border + Compass Rose (N/S/E/W)
+    ctx.strokeStyle = '#64748b';
+    ctx.lineWidth = 2;
+    ctx.strokeRect(ox, oy, drawSize, drawSize);
+    drawBanner('N', ox + drawSize / 2, oy + 18, '#f87171', 14);
+    drawBanner('S', ox + drawSize / 2, oy + drawSize - 8, '#cbd5e1', 12);
+    drawBanner('W', ox + 14, oy + drawSize / 2 + 4, '#cbd5e1', 12);
+    drawBanner('E', ox + drawSize - 14, oy + drawSize / 2 + 4, '#cbd5e1', 12);
+
+    // 11. Render interactive Stage 1 -> 5 Progression Roadmap Sidebar
+    this._renderRoadmapSidebar();
+  }
+
+  private _renderRoadmapSidebar(): void {
+    const container = document.getElementById('roadmap-stages-list');
+    const overview = this.hud.overviewMap;
+    if (!container || !overview) return;
+
+    const selfId = this.getState().selfPlayerId;
+    const self = this.hud.latestSnapshot?.players.find((p) => p.id === selfId);
+    const visited = new Set(self?.stats?.visitedBiomes || ['green_forest']);
+    const sig = `${[...visited].sort().join(',')}|${this.mapFocusedBiome || ''}|${overview.bossShrines.length}`;
+    if (sig === this.lastRoadmapSig && container.childElementCount > 0) return;
+    this.lastRoadmapSig = sig;
+
+    const stageMeta: Record<string, { num: number; lv: string; tip: string }> = {
+      green_forest: { num: 1, lv: 'Lv.1–3', tip: 'Build starter Base, Campfire & Archer Tower. Slay Forest Guardian.' },
+      snow_mountain: { num: 2, lv: 'Lv.3–5', tip: 'Follow NW road for Iron & Crystals. Watch freezing temp! Boss: Frost King.' },
+      desert: { num: 3, lv: 'Lv.4–6', tip: 'Follow SW road to Oasis water & Gold Veins. Boss: Desert Colossus.' },
+      dark_swamp: { num: 4, lv: 'Lv.6–8', tip: 'Follow SE road. Bring Healing Potions vs Poison. Boss: Swamp Abomination.' },
+      ancient_dungeon: { num: 5, lv: 'Lv.8+', tip: 'Breach NE Citadel Gate, loot chests & slay Ancient Dragon for Dragonfire Blade!' }
+    };
+
+    container.innerHTML = '';
+    for (const s of overview.bossShrines) {
+      const meta = stageMeta[s.biome] || { num: 1, lv: 'Lv.1+', tip: '' };
+      const isVisited = visited.has(s.biome);
+      const card = document.createElement('div');
+      card.className = `roadmap-card${isVisited ? ' visited' : ''}${this.mapFocusedBiome === s.biome ? ' focused' : ''}`;
+      card.innerHTML = `
+        <div class="roadmap-card-head">
+          <span><span class="stage-num">${meta.num}</span><strong>${s.biome.replace(/_/g, ' ').toUpperCase()}</strong></span>
+          <span class="stage-badge ${isVisited ? 'done' : ''}">${isVisited ? '✓ VISITED' : meta.lv}</span>
+        </div>
+        <div style="color:#fde047;margin-bottom:2px">☠ ${s.bossType.replace(/_/g, ' ')} • ${s.name}</div>
+        <div class="muted-text" style="margin:0;font-size:10px">${meta.tip}</div>
+      `;
+      card.addEventListener('click', () => {
+        this.mapFocusedBiome = s.biome;
+        this.mapCenterX = s.x;
+        this.mapCenterY = s.y;
+        this.mapZoom = 2.4;
+        this.mapPingPos = { x: s.x, y: s.y, until: Date.now() + 4500 };
+        this.audio.playSfx('ui_click');
+        this.renderWorldMap();
+      });
+      container.appendChild(card);
     }
   }
 

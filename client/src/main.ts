@@ -62,7 +62,8 @@ class PixelWilderness3DApp {
         }
         this.hud.updateInventoryHUD(this.state.inventory, this.state.resources, this.network.catalog?.items || {});
       },
-      () => this.menu.openModal('panel-quests')
+      () => this.menu.openModal('panel-quests'),
+      () => this.menu.openModal('panel-map')
     );
 
     this.panels = new Panels3D(
@@ -136,7 +137,7 @@ class PixelWilderness3DApp {
 
     net.on('world:init', (data: WorldInitPayload) => {
       this.state.selfPlayerId = data.selfPlayerId;
-      this.hud.overviewMap = data.overviewMap;
+      this.hud.setOverviewMap(data.overviewMap);
       this.menu.showScreen('playing');
     });
 

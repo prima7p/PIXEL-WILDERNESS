@@ -1,7 +1,3 @@
-/**
- * Building & 6-Tower Palette UI + Building/Tower Inspector (Upgrade, Repair,
- * Target Mode, Demolish, and interactive Storage Chest Transfer).
- */
 export class BuildingUI {
   constructor(app) {
     this.app = app;

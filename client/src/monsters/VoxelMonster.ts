@@ -14,7 +14,9 @@ export class VoxelMonster {
   private readonly body = new THREE.Group();
   private readonly models: VoxelModels;
   private wings: THREE.Object3D[] = [];
-  private hpFill: THREE.Mesh;
+  private unitPlate: THREE.Sprite;
+  private displayName: string;
+  private lastHpPct = -1;
   private auraRing?: THREE.Mesh;
 
   public targetPos = new THREE.Vector3();
@@ -32,17 +34,17 @@ export class VoxelMonster {
     this.root.add(this.body);
     this._buildMonster64();
 
-    const barY = this.isBoss ? 3.8 : 1.78;
-    const barW = this.isBoss ? 2.3 : 0.92;
-
-    const label = models.createNameSprite(data.name, this.isBoss ? '#fde047' : '#fca5a5');
-    label.position.set(0, barY + 0.36, 0);
-    if (this.isBoss) label.scale.set(3.9, 0.72, 1);
-    this.root.add(label);
-
-    const hpBg = models.box(barW + 0.06, 0.12, 0.06, models.mat(0x0f172a), 0, barY, 0, false);
-    this.hpFill = models.box(barW, 0.09, 0.08, models.mat(this.isBoss ? 0xf59e0b : 0xef4444), 0, barY, 0, false);
-    this.root.add(hpBg, this.hpFill);
+    const plateY = this.isBoss ? 4.05 : 1.95;
+    this.displayName = data.name;
+    this.unitPlate = models.createUnitPlate(
+      data.name,
+      this.isBoss ? '#fde047' : '#fca5a5',
+      this.isBoss ? '#f59e0b' : '#ef4444',
+      data.hp / Math.max(1, data.maxHp),
+      this.isBoss
+    );
+    this.unitPlate.position.set(0, plateY, 0);
+    this.root.add(this.unitPlate);
 
     if (this.isBoss) {
       const ringGeo = new THREE.RingGeometry(1.25, 1.55, 28);
@@ -207,10 +209,18 @@ export class VoxelMonster {
     if (snap) this.root.position.copy(this.targetPos);
     this.state = data.state || 'idle';
 
-    const ratio = Math.max(0.01, Math.min(1, data.hp / Math.max(1, data.maxHp)));
-    const fullW = this.isBoss ? 2.3 : 0.92;
-    this.hpFill.scale.x = ratio;
-    this.hpFill.position.x = -(fullW / 2) * (1 - ratio);
+    const ratio = Math.max(0, Math.min(1, data.hp / Math.max(1, data.maxHp)));
+    const hpPct = Math.round(ratio * 100);
+    if (hpPct !== this.lastHpPct) {
+      this.lastHpPct = hpPct;
+      this.models.updateUnitPlate(
+        this.unitPlate,
+        this.displayName,
+        this.isBoss ? '#fde047' : '#fca5a5',
+        this.isBoss ? '#f59e0b' : '#ef4444',
+        ratio
+      );
+    }
 
     if (data.state === 'take_damage') this.body.scale.set(1.14, 0.86, 1.14);
     else this.body.scale.set(1, 1, 1);
