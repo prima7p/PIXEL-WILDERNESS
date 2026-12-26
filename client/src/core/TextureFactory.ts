@@ -7,11 +7,104 @@ import * as THREE from 'three';
  * low-poly material helpers and 32x32 UI item icons.
  */
 export class TextureFactory {
-  private readonly materialCache = new Map<string, THREE.MeshLambertMaterial>();
+  private readonly materialCache = new Map<string, THREE.MeshStandardMaterial>();
+  private readonly customTextures = new Map<string, THREE.Texture>();
+  private readonly customBumpMaps = new Map<string, THREE.Texture>();
+  private readonly animatedWaterKeys = new Set(['tile_2', 'tile_4', 'tile_8']);
+  private waterClock = 0;
   public readonly itemIcons: Record<string, string> = {};
 
   constructor() {
     this._generateItemIcons32();
+  }
+
+  private _pbrProfileFor(key: string): { bumpKey: string; bumpScale: number; roughness: number; metalness: number } {
+    if (key === 'tile_2' || key === 'tile_4') return { bumpKey: 'bump_water_128', bumpScale: 0.045, roughness: 0.16, metalness: 0.14 };
+    if (key === 'tile_6') return { bumpKey: 'bump_water_128', bumpScale: 0.032, roughness: 0.18, metalness: 0.12 };
+    if (key === 'tile_8') return { bumpKey: 'bump_water_128', bumpScale: 0.04, roughness: 0.24, metalness: 0.08 };
+    if (key === 'tile_12' || key === 'stone_block') return { bumpKey: 'bump_cobble_128', bumpScale: 0.065, roughness: 0.80, metalness: 0.04 };
+    if (key === 'tile_9' || key === 'tile_10' || key === 'tile_11') return { bumpKey: 'bump_dungeon_128', bumpScale: 0.075, roughness: 0.76, metalness: 0.08 };
+    if (key === 'wood_bark' || key === 'wood_plank' || key === 'roof_red') return { bumpKey: 'bump_wood_128', bumpScale: 0.055, roughness: 0.86, metalness: 0.02 };
+    return { bumpKey: 'bump_ground_128', bumpScale: 0.028, roughness: 0.92, metalness: 0.0 };
+  }
+
+  /**
+   * Registers a user-provided crisp pixel-art texture (from `/assets/textures/`).
+   * If a material with `key` is already cached and in use in the scene, updates it live!
+   */
+  applyCustomTexture(key: string, texture: THREE.Texture): void {
+    texture.magFilter = THREE.NearestFilter;
+    texture.minFilter = THREE.NearestFilter;
+    texture.generateMipmaps = false;
+    texture.colorSpace = THREE.SRGBColorSpace;
+    if (this.animatedWaterKeys.has(key)) {
+      texture.wrapS = THREE.RepeatWrapping;
+      texture.wrapT = THREE.RepeatWrapping;
+    }
+    texture.needsUpdate = true;
+
+    this.customTextures.set(key, texture);
+    const existing = this.materialCache.get(key);
+    if (existing) {
+      existing.map = texture;
+      existing.needsUpdate = true;
+    }
+  }
+
+  /**
+   * Registers a 128-bit grayscale relief/bump map (`bump_*.png`) and binds it live
+   * to all matching cached MeshStandardMaterials for tactile 3D surface lighting!
+   */
+  applyCustomBumpMap(bumpKey: string, texture: THREE.Texture): void {
+    texture.magFilter = THREE.NearestFilter;
+    texture.minFilter = THREE.NearestFilter;
+    texture.generateMipmaps = false;
+    texture.wrapS = THREE.RepeatWrapping;
+    texture.wrapT = THREE.RepeatWrapping;
+    texture.needsUpdate = true;
+    this.customBumpMaps.set(bumpKey, texture);
+
+    for (const [matKey, mat] of this.materialCache.entries()) {
+      const prof = this._pbrProfileFor(matKey);
+      if (prof.bumpKey === bumpKey) {
+        mat.bumpMap = this.animatedWaterKeys.has(matKey) ? texture.clone() : texture;
+        if (mat.bumpMap) mat.bumpMap.needsUpdate = true;
+        mat.bumpScale = prof.bumpScale;
+        mat.needsUpdate = true;
+      }
+    }
+  }
+
+  /**
+   * Gently scrolls liquid Albedo + counter-phase BumpMap UV offsets every frame
+   * so rivers, lakes, oases, and poison pools shimmer with live 128-bit specular caustics!
+   */
+  updateAnimatedTextures(dtSec: number): void {
+    this.waterClock += dtSec;
+    for (const key of this.animatedWaterKeys) {
+      const mat = this.materialCache.get(key);
+      const map = mat?.map;
+      if (!map) continue;
+      if (map.wrapS !== THREE.RepeatWrapping) {
+        map.wrapS = THREE.RepeatWrapping;
+        map.wrapT = THREE.RepeatWrapping;
+        map.needsUpdate = true;
+      }
+      const speed = key === 'tile_8' ? 0.045 : 0.082;
+      map.offset.x = (this.waterClock * speed) % 1;
+      map.offset.y = Math.sin(this.waterClock * 0.9) * 0.035;
+      if (mat.bumpMap) {
+        mat.bumpMap.offset.x = (-this.waterClock * speed * 0.65 + 10) % 1;
+        mat.bumpMap.offset.y = Math.cos(this.waterClock * 1.15) * 0.05;
+      }
+    }
+  }
+
+  /**
+   * Overrides a procedural 32x32 UI icon with a custom image URL from `/assets/icons/`.
+   */
+  applyCustomIcon(itemId: string, url: string): void {
+    this.itemIcons[itemId] = url;
   }
 
   private _createCanvas(w: number, h: number): { canvas: HTMLCanvasElement; ctx: CanvasRenderingContext2D } {
@@ -34,10 +127,10 @@ export class TextureFactory {
   }
 
   /**
-   * Returns a cached 64x64 pixel-art MeshLambertMaterial with flatShading
-   * so low-poly 64-bit geometry catches directional sunlight cleanly.
+   * Returns a cached 128-bit PBR pixel-art MeshStandardMaterial with NearestFilter,
+   * relief bumpMap, and calibrated roughness/metalness so water glints and stones show depth.
    */
-  getVoxelMaterial(key: string): THREE.MeshLambertMaterial {
+  getVoxelMaterial(key: string): THREE.MeshStandardMaterial {
     const existing = this.materialCache.get(key);
     if (existing) return existing;
 
@@ -194,12 +287,23 @@ export class TextureFactory {
       }
     }
 
-    const mat = new THREE.MeshLambertMaterial({
-      map: this._makeTexture(canvas),
+    const customTex = this.customTextures.get(key);
+    const prof = this._pbrProfileFor(key);
+    const baseBump = this.customBumpMaps.get(prof.bumpKey);
+    const bumpTex = baseBump ? (this.animatedWaterKeys.has(key) ? baseBump.clone() : baseBump) : null;
+    if (bumpTex) bumpTex.needsUpdate = true;
+
+    const mat = new THREE.MeshStandardMaterial({
+      map: customTex || this._makeTexture(canvas),
+      bumpMap: bumpTex,
+      bumpScale: prof.bumpScale,
+      roughness: prof.roughness,
+      metalness: prof.metalness,
       flatShading: true,
       transparent: Boolean(s.transparent),
       opacity: s.opacity ?? 1,
-      emissive: s.emissive ? new THREE.Color(s.emissive) : new THREE.Color(0x000000)
+      emissive: s.emissive ? new THREE.Color(s.emissive) : new THREE.Color(0x000000),
+      emissiveIntensity: s.emissive ? 0.85 : 0
     });
     this.materialCache.set(key, mat);
     return mat;

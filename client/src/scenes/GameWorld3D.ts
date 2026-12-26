@@ -1,10 +1,11 @@
 import * as THREE from 'three';
 import { SERVER_TILE_PX, toServerX, toServerY, toWorldX, toWorldZ } from '../core/constants.ts';
+import { AssetLoader } from '../core/AssetLoader.ts';
 import { GameRenderer } from '../core/Renderer.ts';
 import { TextureFactory } from '../core/TextureFactory.ts';
 import { TopDownCamera } from '../camera/TopDownCamera.ts';
 import { ChunkManager } from '../chunks/ChunkManager.ts';
-import { LightingController } from '../world/LightingController.ts';
+import { LightingController, type VisualThemeMode } from '../world/LightingController.ts';
 import { VoxelModels } from '../world/VoxelModels.ts';
 import { VoxelPlayer } from '../player/VoxelPlayer.ts';
 import { VoxelMonster } from '../monsters/VoxelMonster.ts';
@@ -16,6 +17,7 @@ import type { NetworkClient } from '../network/NetworkClient.ts';
 import type {
   BuildingState,
   ChunkData,
+  GameSettings,
   LootDropState,
   MonsterState,
   PlayerState,
@@ -30,6 +32,9 @@ interface ResourceEntry {
   group: THREE.Group;
   hpBar: THREE.Sprite;
   lastHpPct: number;
+  lastHp: number;
+  mixer?: THREE.AnimationMixer;
+  hitShake: number;
 }
 
 /**
@@ -42,6 +47,7 @@ export class GameWorld3D {
   public readonly scene: THREE.Scene;
   public readonly camera: TopDownCamera;
   public readonly textures: TextureFactory;
+  public readonly assets: AssetLoader;
   public readonly models: VoxelModels;
   public readonly chunks: ChunkManager;
   public readonly lighting: LightingController;
@@ -57,6 +63,14 @@ export class GameWorld3D {
   public readonly lootDrops = new Map<string, THREE.Mesh>();
 
   private readonly previewDiorama = new THREE.Group();
+  private dioramaMixers: THREE.AnimationMixer[] = [];
+  private dioramaHeroSlot: THREE.Group | null = null;
+  private dioramaHeroMixer: THREE.AnimationMixer | null = null;
+  private dioramaHeroClass = 'ranger';
+  private dioramaFireLight: THREE.PointLight | null = null;
+  private dioramaEmbers: Array<{ mesh: THREE.Mesh; baseAngle: number; radius: number; y: number; speed: number }> = [];
+  private dioramaEmberMat: THREE.MeshBasicMaterial | null = null;
+  private currentWeather = 'clear';
   private readonly hoverRangeRing: THREE.Mesh;
   private readonly hoverTooltipEl: HTMLElement;
 
@@ -71,10 +85,23 @@ export class GameWorld3D {
   private mouseClientX = 0;
   private mouseClientY = 0;
   private leftMouseHeld = false;
+  private orbitDragging = false;
+  private orbitStartX = 0;
+  private orbitStartY = 0;
+  private orbitDragDist = 0;
+  private orbitButton = -1;
   private lastInputSig = '';
   private lastInputAt = 0;
   private lastHoldAt = 0;
   private lastDustAt = 0;
+  private lastSplashAt = 0;
+  private lastPoisonAt = 0;
+  private selfPoisoned = false;
+  private hitstopSec = 0;
+  public reducedMotion = false;
+  private showPerfOverlay = false;
+  private smoothFrameMs = 16.6;
+  private perfFrameCount = 0;
   private currentBiome = 'green_forest';
   private lastFrameMs = performance.now();
   private dioramaAngle = 0;
@@ -101,12 +128,13 @@ export class GameWorld3D {
     this.renderer = new GameRenderer(opts.container);
     this.scene = new THREE.Scene();
     this.textures = new TextureFactory();
-    this.models = new VoxelModels(this.textures);
+    this.assets = new AssetLoader(this.textures);
+    this.models = new VoxelModels(this.textures, this.assets);
     this.camera = new TopDownCamera(opts.container.clientWidth || 1280, opts.container.clientHeight || 720);
     this.chunks = new ChunkManager(this.scene, this.textures);
     this.lighting = new LightingController(this.scene);
     this.buildPreview = new BuildPreview3D(this.scene, this.models);
-    this.vfx = new VFXManager(this.scene, this.camera, this.renderer.renderer.domElement, opts.dmgOverlay);
+    this.vfx = new VFXManager(this.scene, this.camera, this.renderer.renderer.domElement, opts.dmgOverlay, this.assets);
 
     // Hovered Tower Range Ring
     this.hoverRangeRing = new THREE.Mesh(
@@ -122,6 +150,14 @@ export class GameWorld3D {
     this._bindInputs();
     this._bindNetworkEvents();
 
+    // Wire quick HUD toggles for 3D Camera Mode [V] and Neon 64-Bit Style [N]
+    document.getElementById('btn-hud-cam')?.addEventListener('click', () => this.toggleCameraMode());
+    document.getElementById('btn-hud-theme')?.addEventListener('click', () => this.toggleNeonTheme());
+
+    // Expose quick inspector helper for Blockbench / Blender asset testing in DevTools (F12)
+    (window as unknown as { pwAssets?: () => ReturnType<AssetLoader['getLoadedSummary']> }).pwAssets = () =>
+      this.assets.getLoadedSummary();
+
     window.addEventListener('resize', () => {
       const { width, height } = this.renderer.resize();
       this.camera.resize(width, height);
@@ -131,38 +167,148 @@ export class GameWorld3D {
   }
 
   /**
-   * Charming live 3D voxel Green Forest island rotating softly behind the Main Menu!
+   * Loads custom `.glb` models, pixel textures, and UI icons declared in `/assets/manifest.json`.
+   * Rebuilds the live Main Menu diorama automatically if custom assets are found.
+   */
+  async loadCustomAssets(): Promise<void> {
+    const hasCustom = await this.assets.loadManifest('/assets/manifest.json');
+    if (hasCustom && !this.active) {
+      this._buildMenuDiorama();
+    }
+  }
+
+  /**
+   * Lush live 3D Voxel Hero Island rotating smoothly behind the Main Menu!
+   * Features the user's selected 3D Hero class, flickering campfire PointLight,
+   * Archer & Magic towers, swaying trees, bouncing slime, and rising 3D fireflies.
    */
   private _buildMenuDiorama(): void {
+    this.previewDiorama.clear();
+    this.dioramaMixers = [];
+    this.dioramaHeroMixer = null;
+    this.dioramaEmbers = [];
+
     const grass = this.textures.getVoxelMaterial('tile_0');
+    const forest = this.textures.getVoxelMaterial('tile_1');
     const water = this.textures.getVoxelMaterial('tile_2');
+    const stone = this.textures.getVoxelMaterial('tile_12');
+    const cliffMat = this.models.mat(0x5c3e26);
+
     for (let x = -5; x <= 5; x++) {
       for (let z = -5; z <= 5; z++) {
         const dist = Math.hypot(x, z);
-        const isW = dist > 4.6;
-        const b = this.models.box(1, 1, 1, isW ? water : grass, x, isW ? -0.68 : -0.5, z, false);
+        if (dist > 5.3) continue;
+        const isW = dist > 4.25;
+        const isPlaza = dist < 1.85;
+        const topMat = isW ? water : isPlaza ? stone : (x + z) % 2 === 0 ? grass : forest;
+        const b = this.models.box(1, 1, 1, topMat, x, isW ? -0.66 : -0.5, z, false);
         this.previewDiorama.add(b);
+        if (!isW && dist < 4.1) {
+          const underH = dist < 2.2 ? 1.5 : 0.9;
+          this.previewDiorama.add(this.models.box(0.96, underH, 0.96, cliffMat, x, -1.0 - underH * 0.5, z, false));
+        }
       }
     }
-    for (const [tx, tz] of [[-2.5, -2.5], [2.8, -1.8], [-3.0, 2.0]]) {
-      const tree = this.models.createResourceMesh('tree');
-      tree.position.set(tx, 0, tz);
-      this.previewDiorama.add(tree);
+
+    for (const [tx, tz, kind] of [
+      [-2.8, -2.1, 'tree'],
+      [2.8, -2.0, 'pine_tree'],
+      [-2.9, 1.9, 'tree'],
+      [2.6, 2.1, 'crystal_node'],
+      [-0.8, -3.1, 'gold_vein']
+    ] as const) {
+      const node = this.models.createResourceVisual(kind);
+      node.group.position.set(tx, 0, tz);
+      this.previewDiorama.add(node.group);
+      if (node.mixer) this.dioramaMixers.push(node.mixer);
     }
-    const rock = this.models.createResourceMesh('iron_vein');
-    rock.position.set(2.2, 0, 2.2);
-    this.previewDiorama.add(rock);
 
-    const tower = this.models.createBuildingMesh('archer_tower').root;
-    tower.position.set(0.5, 0, -1.5);
-    this.previewDiorama.add(tower);
+    const tower = this.models.createBuildingMesh('archer_tower');
+    tower.root.position.set(1.5, 0, -1.7);
+    this.previewDiorama.add(tower.root);
+    if (tower.mixer) this.dioramaMixers.push(tower.mixer);
 
-    const camp = this.models.createBuildingMesh('campfire').root;
-    camp.position.set(-0.8, 0, 0.8);
-    this.previewDiorama.add(camp);
+    const magicTower = this.models.createBuildingMesh('magic_tower');
+    magicTower.root.position.set(-1.9, 0, -1.2);
+    this.previewDiorama.add(magicTower.root);
+    if (magicTower.mixer) this.dioramaMixers.push(magicTower.mixer);
 
-    this.scene.add(this.previewDiorama);
+    const chest = this.models.createBuildingMesh('storage_chest');
+    chest.root.position.set(-1.1, 0, 1.45);
+    chest.root.rotation.y = 0.6;
+    this.previewDiorama.add(chest.root);
+    if (chest.mixer) this.dioramaMixers.push(chest.mixer);
+
+    const camp = this.models.createBuildingMesh('campfire');
+    camp.root.position.set(-0.35, 0, 0.25);
+    this.previewDiorama.add(camp.root);
+    if (camp.mixer) this.dioramaMixers.push(camp.mixer);
+
+    // Warm campfire point light illuminating the hero & island!
+    this.dioramaFireLight = new THREE.PointLight(0xff9b3d, 3.2, 11, 1.4);
+    this.dioramaFireLight.position.set(-0.35, 1.15, 0.25);
+    this.previewDiorama.add(this.dioramaFireLight);
+
+    // Cute patrolling Slime on the island edge
+    const slimeModel = this.assets.instantiateModel(['monster_slime', 'slime']);
+    if (slimeModel) {
+      slimeModel.root.position.set(2.15, 0, 0.65);
+      slimeModel.root.rotation.y = -0.8;
+      this.previewDiorama.add(slimeModel.root);
+      const idleClip = slimeModel.clips.get('idle') || [...slimeModel.clips.values()][0];
+      if (slimeModel.mixer && idleClip) {
+        slimeModel.mixer.clipAction(idleClip).play();
+        this.dioramaMixers.push(slimeModel.mixer);
+      }
+    }
+
+    // Live swappable 3D Hero showcase slot right beside the campfire!
+    this.dioramaHeroSlot = new THREE.Group();
+    this.dioramaHeroSlot.position.set(0.65, 0, 0.72);
+    this.dioramaHeroSlot.rotation.y = -0.35;
+    this.previewDiorama.add(this.dioramaHeroSlot);
+    this._populateDioramaHero();
+
+    // Floating glowing 3D pixel fireflies & campfire embers orbiting the island
+    this.dioramaEmberMat = new THREE.MeshBasicMaterial({ color: 0xfde047 });
+    const emberGeo = new THREE.BoxGeometry(0.11, 0.11, 0.11);
+    for (let i = 0; i < 26; i++) {
+      const mesh = new THREE.Mesh(emberGeo, this.dioramaEmberMat);
+      const baseAngle = (i / 26) * Math.PI * 2;
+      const radius = 1.2 + (i % 5) * 0.85;
+      const y = 0.5 + Math.random() * 3.2;
+      mesh.position.set(Math.cos(baseAngle) * radius, y, Math.sin(baseAngle) * radius);
+      this.previewDiorama.add(mesh);
+      this.dioramaEmbers.push({ mesh, baseAngle, radius, y, speed: 0.45 + (i % 4) * 0.22 });
+    }
+
+    if (!this.previewDiorama.parent) {
+      this.scene.add(this.previewDiorama);
+    }
     this.camera.snapTo(0, 0);
+  }
+
+  private _populateDioramaHero(): void {
+    if (!this.dioramaHeroSlot) return;
+    this.dioramaHeroSlot.clear();
+    this.dioramaHeroMixer = null;
+    const cls = this.dioramaHeroClass || 'ranger';
+    const inst = this.assets.instantiateModel([`player_${cls}`, cls, 'player_ranger']);
+    if (inst) {
+      inst.root.scale.setScalar(1.32);
+      this.dioramaHeroSlot.add(inst.root);
+      const clip = inst.clips.get('idle') || [...inst.clips.values()][0];
+      if (inst.mixer && clip) {
+        inst.mixer.clipAction(clip).play();
+        this.dioramaHeroMixer = inst.mixer;
+      }
+    }
+  }
+
+  public setMenuPreviewHero(characterClass: string): void {
+    if (!characterClass || this.dioramaHeroClass === characterClass) return;
+    this.dioramaHeroClass = characterClass;
+    this._populateDioramaHero();
   }
 
   private _isTyping(): boolean {
@@ -174,6 +320,77 @@ export class GameWorld3D {
     const self = this.selfPlayerId != null ? this.players.get(this.selfPlayerId) : null;
     if (self) return { x: self.root.position.x, z: self.root.position.z };
     return { x: 80, z: 80 };
+  }
+
+  public applyVisualSettings(settings: GameSettings): void {
+    this.reducedMotion = Boolean(settings.reducedMotion);
+    this.showPerfOverlay = Boolean(settings.showPerfOverlay);
+    this.renderer.setShadowsEnabled(settings.shadowsEnabled);
+    this.camera.reducedMotion = this.reducedMotion;
+    this.vfx.reducedMotion = this.reducedMotion;
+    this.vfx.showDamageNumbers = settings.showDamageNumbers;
+    this.vfx.setIntensity(settings.vfxIntensity || 'medium');
+    document.body.classList.toggle('reduced-motion', this.reducedMotion);
+    document.documentElement.style.setProperty('--hud-scale', String(settings.uiScale || 1));
+    document.getElementById('perf-overlay')?.classList.toggle('hidden', !this.showPerfOverlay);
+  }
+
+  public runVfxStudioTest(mode: 'single' | 'multi'): void {
+    const pos = this._selfWorldPos();
+    this.vfx.runStudioTest(mode, pos.x, pos.z);
+    this.audio.playSfx(mode === 'multi' ? 'boss_skill' : 'attack');
+  }
+
+  public toggleCameraMode(): void {
+    const mode = this.camera.toggleMode();
+    const btn = document.getElementById('btn-hud-cam');
+    if (btn) btn.textContent = mode === 'orbit' ? '🎥 [V] Orbit 3D' : '🎥 [V] Top-Down';
+    document.querySelectorAll<HTMLInputElement>('input[name="set-camera"]').forEach((r) => {
+      r.checked = r.value === mode;
+    });
+    this.audio.playSfx('ui_click');
+    this.onToast(
+      mode === 'orbit'
+        ? 'Camera: Third-Person Orbit 3D (Drag RMB to rotate 360°!)'
+        : 'Camera: Orthographic Top-Down 3D',
+      'info'
+    );
+  }
+
+  public setVisualTheme(next: VisualThemeMode, silent = false): void {
+    this.lighting.setThemeMode(next);
+    document.body.classList.toggle('theme-neon', next === 'neon');
+    document.body.classList.toggle('theme-obsidian', next === 'obsidian');
+    if (this.dioramaEmberMat) {
+      this.dioramaEmberMat.color.setHex(next === 'neon' ? 0x22d3ee : next === 'obsidian' ? 0xc084fc : 0xfde047);
+    }
+    const btn = document.getElementById('btn-hud-theme');
+    if (btn) {
+      btn.textContent =
+        next === 'neon' ? '✨ [N] Neon 64-Bit' :
+        next === 'obsidian' ? '🔥 [N] Obsidian' :
+        '✨ [N] Classic';
+    }
+    document.querySelectorAll<HTMLElement>('[data-menu-theme]').forEach((b) => {
+      b.classList.toggle('active', b.dataset.menuTheme === next);
+    });
+    document.querySelectorAll<HTMLInputElement>('input[name="set-theme"]').forEach((r) => {
+      r.checked = r.value === next;
+    });
+    if (!silent) {
+      this.audio.playSfx('ui_click');
+      const label =
+        next === 'neon' ? 'Neon 64-Bit Cyber Mode ON!' :
+        next === 'obsidian' ? 'Obsidian Boss Raid Theme ON!' :
+        'Classic 64-Bit Wood & Gold';
+      this.onToast(`Visual Theme: ${label}`, 'info');
+    }
+  }
+
+  public toggleNeonTheme(): void {
+    const order: readonly VisualThemeMode[] = ['classic', 'neon', 'obsidian'];
+    const idx = order.indexOf(this.lighting.themeMode);
+    this.setVisualTheme(order[(idx + 1) % order.length]);
   }
 
   private _bindInputs(): void {
@@ -189,6 +406,16 @@ export class GameWorld3D {
         this.audio.playSfx('ui_click');
       } else if (k === 'e' && !this.isBlocked()) {
         this._interactNearby();
+      } else if (k === 'v' && !this.isBlocked()) {
+        this.toggleCameraMode();
+      } else if (k === 'n' && !this.isBlocked()) {
+        this.toggleNeonTheme();
+      } else if (k === '[' && !this.isBlocked()) {
+        this.camera.rotateStep(-45);
+      } else if (k === ']' && !this.isBlocked()) {
+        this.camera.rotateStep(45);
+      } else if (e.key === 'Home' && !this.isBlocked()) {
+        this.camera.resetAngle();
       }
     });
 
@@ -199,6 +426,12 @@ export class GameWorld3D {
     dom.addEventListener('contextmenu', (e) => e.preventDefault());
 
     dom.addEventListener('mousemove', (e) => {
+      if (this.orbitDragging) {
+        const dx = e.clientX - this.mouseClientX;
+        const dy = e.clientY - this.mouseClientY;
+        this.orbitDragDist += Math.hypot(dx, dy);
+        this.camera.orbitBy(-dx * 0.0075, dy * 0.0055);
+      }
       this.mouseClientX = e.clientX;
       this.mouseClientY = e.clientY;
     });
@@ -207,11 +440,14 @@ export class GameWorld3D {
       if (!this.active || this.isBlocked()) return;
       this.audio.unlock();
 
-      if (e.button === 2) {
-        if (this.buildPreview.activeType) {
-          this.buildPreview.cancel();
-          this.onBuildChanged(null);
-        }
+      if (e.button === 2 || e.button === 1) {
+        this.orbitDragging = true;
+        this.orbitButton = e.button;
+        this.orbitStartX = e.clientX;
+        this.orbitStartY = e.clientY;
+        this.orbitDragDist = 0;
+        this.mouseClientX = e.clientX;
+        this.mouseClientY = e.clientY;
         return;
       }
       if (e.button !== 0) return;
@@ -220,8 +456,19 @@ export class GameWorld3D {
       this._handlePrimaryClick(e.clientX, e.clientY);
     });
 
-    window.addEventListener('mouseup', () => {
-      this.leftMouseHeld = false;
+    window.addEventListener('mouseup', (e) => {
+      if (e.button === 0) {
+        this.leftMouseHeld = false;
+      }
+      if (this.orbitDragging && e.button === this.orbitButton) {
+        // Short right-click (no drag) still cancels Build Mode cleanly!
+        if (this.orbitButton === 2 && this.orbitDragDist < 6 && this.buildPreview.activeType) {
+          this.buildPreview.cancel();
+          this.onBuildChanged(null);
+        }
+        this.orbitDragging = false;
+        this.orbitButton = -1;
+      }
     });
 
     dom.addEventListener('wheel', (e) => {
@@ -334,6 +581,7 @@ export class GameWorld3D {
     this.network.send('resource:collectWater').then((res) => {
       if (res.ok) {
         this.audio.playSfx('heal');
+        this.vfx.spawnWaterSplash(self.x, self.z);
         this.onToast(res.message, 'success');
       } else if (res.error && res.error !== 'Cooldown') {
         this.onToast(res.error, 'info');
@@ -350,7 +598,10 @@ export class GameWorld3D {
       for (const r of data.resources || []) this._upsertResource(r);
     });
     net.on('world:snapshot', (snap: WorldSnapshotPayload) => this.handleSnapshot(snap));
-    net.on('world:weather', (ev: { weather: string }) => this.vfx.setWeather(ev.weather));
+    net.on('world:weather', (ev: { weather: string }) => {
+      this.currentWeather = ev.weather || 'clear';
+      this._syncWeatherVfx();
+    });
 
     net.on('resource:updated', (node: ResourceNodeState) => this._upsertResource(node));
     net.on('resource:depleted', (ev: { uid: string; x: number; y: number; type: string }) => {
@@ -422,7 +673,9 @@ export class GameWorld3D {
 
     net.on('boss:skill', (ev: { x: number; y: number; radius: number; skillName: string }) => {
       this.vfx.spawnRing(toWorldX(ev.x), toWorldZ(ev.y), ev.radius / SERVER_TILE_PX, 0xf43f5e);
-      this.vfx.spawnPixelBurst(toWorldX(ev.x), 1.0, toWorldZ(ev.y), 0xf59e0b, 18, 4.8);
+      this.vfx.spawnSmokeAndSparks(toWorldX(ev.x), 0.9, toWorldZ(ev.y));
+      this.vfx.spawnSpriteVfx('vfx_fire', toWorldX(ev.x), 1.25, toWorldZ(ev.y), 2.8, 0.45, 6, 0.5);
+      if (!this.reducedMotion) this.hitstopSec = 0.05;
       this.camera.triggerShake(0.45, 0.25);
       this.audio.playSfx('boss_skill');
       this.onToast(`BOSS SKILL: ${ev.skillName}!`, 'warning');
@@ -450,6 +703,13 @@ export class GameWorld3D {
 
     net.on('vfx:hit', (ev: { x: number; y: number; amount: number; kind: string }) => {
       this.vfx.spawnDamageNumber(ev.x, ev.y, ev.amount, ev.kind);
+      if (ev.kind === 'crit' && !this.reducedMotion) {
+        this.hitstopSec = 0.048;
+      }
+      if (ev.kind !== 'player_hurt' && ev.kind !== 'gather') {
+        const hitMon = this._findMonsterNear(toWorldX(ev.x), toWorldZ(ev.y), 2.1);
+        hitMon?.triggerHitFlash(ev.kind === 'crit' ? 0.13 : 0.085, this.reducedMotion);
+      }
       if (ev.kind === 'player_hurt') this.audio.playSfx('hurt');
     });
     net.on('vfx:heal', (ev: { x: number; y: number; amount: number }) => {
@@ -489,6 +749,7 @@ export class GameWorld3D {
     this.selfPlayerId = data.selfPlayerId;
 
     this.vfx.setWeather(data.survival?.weather || 'clear');
+    this.vfx.setBiome('green_forest');
     this.lighting.setState(data.survival?.timeOfDay ?? 0.3, 'green_forest');
 
     for (const b of data.buildings || []) this._upsertBuilding(b);
@@ -499,6 +760,7 @@ export class GameWorld3D {
     const self = this.players.get(data.selfPlayerId);
     if (self) {
       this.camera.snapTo(self.root.position.x, self.root.position.z);
+      this.vfx.spawnTeleportBeam(self.root.position.x, self.root.position.z);
     }
     this.audio.startBgm();
   }
@@ -510,9 +772,13 @@ export class GameWorld3D {
     for (const p of snap.players || []) {
       seenP.add(p.id);
       this._upsertPlayer(p, false);
-      if (p.id === this.selfPlayerId && p.biome && p.biome !== this.currentBiome) {
-        this.currentBiome = p.biome;
-        this.audio.setBiome(p.biome);
+      if (p.id === this.selfPlayerId) {
+        this.selfPoisoned = Boolean(p.poisoned);
+        if (p.biome && p.biome !== this.currentBiome) {
+          this.currentBiome = p.biome;
+          this.audio.setBiome(p.biome);
+          this.vfx.setBiome(p.biome);
+        }
       }
     }
     for (const [id, entity] of this.players.entries()) {
@@ -535,9 +801,18 @@ export class GameWorld3D {
     }
 
     if (snap.survival) {
+      this.currentWeather = snap.survival.weather || 'clear';
       this.lighting.setState(snap.survival.timeOfDay, this.currentBiome);
-      this.vfx.setWeather(snap.survival.weather);
+      this._syncWeatherVfx();
     }
+  }
+
+  private _syncWeatherVfx(): void {
+    const effective =
+      this.currentWeather === 'clear' && this.currentBiome === 'dark_swamp'
+        ? 'spores'
+        : this.currentWeather;
+    this.vfx.setWeather(effective);
   }
 
   private _upsertPlayer(data: PlayerState, snap: boolean): void {
@@ -585,15 +860,20 @@ export class GameWorld3D {
 
     let entry = this.resources.get(node.uid);
     if (!entry) {
-      const group = this.models.createResourceMesh(node.type);
+      const visual = this.models.createResourceVisual(node.type);
+      const group = visual.group;
       group.position.set(toWorldX(node.x), 0, toWorldZ(node.y));
       const hpBar = this.models.createHpBarSprite('#4ade80', 1);
       hpBar.position.set(0, 1.95, 0);
       group.add(hpBar);
       this.scene.add(group);
-      entry = { uid: node.uid, data: node, group, hpBar, lastHpPct: 100 };
+      entry = { uid: node.uid, data: node, group, hpBar, lastHpPct: 100, lastHp: node.hp, mixer: visual.mixer, hitShake: 0 };
       this.resources.set(node.uid, entry);
     } else {
+      if (node.hp < entry.lastHp) {
+        entry.hitShake = 1.0;
+      }
+      entry.lastHp = node.hp;
       entry.data = node;
     }
 
@@ -657,30 +937,77 @@ export class GameWorld3D {
   private _loop = (): void => {
     requestAnimationFrame(this._loop);
     const now = performance.now();
-    const dtSec = Math.min(0.05, (now - this.lastFrameMs) / 1000);
+    const rawDtMs = Math.max(1, now - this.lastFrameMs);
+    this.smoothFrameMs = this.smoothFrameMs * 0.9 + Math.min(80, rawDtMs) * 0.1;
+    const dtSec = Math.min(0.05, rawDtMs / 1000);
     this.lastFrameMs = now;
 
     if (!this.active) {
-      // Gentle rotating 3D Voxel Forest Island behind the Main Menu
-      this.dioramaAngle += dtSec * 0.28;
+      // Cinematic 3/4 Perspective Orbit Showcase of the 3D Hero Island behind the Main Menu!
+      this.textures.updateAnimatedTextures(dtSec);
+      this.dioramaAngle += dtSec * 0.24;
       this.previewDiorama.rotation.y = this.dioramaAngle;
-      this.lighting.setState(0.35, 'green_forest');
+      for (const mx of this.dioramaMixers) mx.update(dtSec);
+      this.dioramaHeroMixer?.update(dtSec);
+
+      if (this.dioramaFireLight) {
+        this.dioramaFireLight.intensity = 2.9 + Math.sin(now * 0.012) * 0.55 + Math.cos(now * 0.027) * 0.25;
+      }
+      for (const em of this.dioramaEmbers) {
+        em.y += em.speed * dtSec;
+        if (em.y > 4.2) em.y = 0.45;
+        const a = em.baseAngle + now * 0.00045 * em.speed;
+        em.mesh.position.set(Math.cos(a) * em.radius, em.y, Math.sin(a) * em.radius);
+        const s = 0.65 + Math.sin(now * 0.006 + em.baseAngle) * 0.4;
+        em.mesh.scale.setScalar(s);
+      }
+
+      // Warm dusk-golden hour lighting in Classic mode so the campfire & hero pop dramatically!
+      this.lighting.setState(0.635, 'green_forest');
       this.lighting.update(dtSec, 0, 0);
-      this.camera.update(dtSec);
-      this.renderer.render(this.scene, this.camera.camera);
+
+      // Frame the 3D Hero Island heroically in perspective right in the center window!
+      const pCam = this.camera.perspCamera;
+      pCam.position.set(0, 5.4, 11.4);
+      pCam.lookAt(0, 0.95, 0);
+      this.renderer.render(this.scene, pCam);
       return;
     }
 
-    // Update all 3D entities smoothly
-    for (const p of this.players.values()) p.update(dtSec);
-    for (const m of this.monsters.values()) m.update(dtSec);
-    for (const b of this.buildings.values()) b.update(dtSec);
-    for (const l of this.lootDrops.values()) {
-      l.rotation.y += dtSec * 2.2;
-      l.position.y = 0.28 + Math.sin(now * 0.005) * 0.1;
-    }
-
     const selfPos = this._selfWorldPos();
+    // Brief Arcade Hitstop on Crits & Boss Skills: freeze entity poses while camera shake & hit-flash pop!
+    const inHitstop = this.hitstopSec > 0;
+    if (inHitstop) {
+      this.hitstopSec = Math.max(0, this.hitstopSec - dtSec);
+    } else {
+      // Update all 3D entities smoothly
+      for (const p of this.players.values()) p.update(dtSec);
+      for (const m of this.monsters.values()) m.update(dtSec);
+      for (const b of this.buildings.values()) b.update(dtSec);
+      for (const l of this.lootDrops.values()) {
+        l.rotation.y += dtSec * 2.2;
+        l.position.y = 0.28 + Math.sin(now * 0.005) * 0.1;
+      }
+
+      // Animate visible resource nodes (wind sway speeds up in storm/rain + juicy chop/mine hit wobble!)
+      const windSpeed = this.currentWeather === 'sandstorm' ? 1.9 : this.currentWeather === 'rain' || this.currentWeather === 'snow' ? 1.45 : 1.0;
+      for (const r of this.resources.values()) {
+        if (Math.abs(r.group.position.x - selfPos.x) < 30 && Math.abs(r.group.position.z - selfPos.z) < 30) {
+          if (r.mixer) r.mixer.update(dtSec * windSpeed);
+        }
+        if (r.hitShake > 0) {
+          r.hitShake = Math.max(0, r.hitShake - dtSec * 4.8);
+          const w = Math.sin(r.hitShake * Math.PI * 5) * r.hitShake;
+          r.group.rotation.z = w * 0.18;
+          r.group.scale.set(1 + Math.abs(w) * 0.09, 1 - Math.abs(w) * 0.08, 1 + Math.abs(w) * 0.09);
+        } else if (r.group.rotation.z !== 0) {
+          r.group.rotation.z = 0;
+          r.group.scale.set(1, 1, 1);
+        }
+      }
+    }
+    this.textures.updateAnimatedTextures(dtSec);
+    this.chunks.update(dtSec);
     this.camera.setTarget(selfPos.x, selfPos.z);
     this.camera.update(dtSec);
     this.lighting.update(dtSec, selfPos.x, selfPos.z);
@@ -736,10 +1063,23 @@ export class GameWorld3D {
       dx = Number(moveVec.x.toFixed(3));
       dy = Number(moveVec.z.toFixed(3));
 
-      if (sprint && now - this.lastDustAt > 160) {
+      const tileUnder = this.chunks.getTileAt(selfPos.x, selfPos.z);
+      if ((tileUnder === 2 || tileUnder === 4) && now - this.lastSplashAt > 240) {
+        this.lastSplashAt = now;
+        this.vfx.spawnWaterSplash(selfPos.x, selfPos.z);
+      } else if (tileUnder === 8 && now - this.lastPoisonAt > 360) {
+        this.lastPoisonAt = now;
+        this.vfx.spawnPoisonBubbles(selfPos.x, selfPos.z);
+      } else if (sprint && now - this.lastDustAt > 180) {
         this.lastDustAt = now;
-        this.vfx.spawnPixelBurst(selfPos.x, 0.12, selfPos.z, 0xd6d3d1, 2, 1.2);
+        this.vfx.spawnSprintDust(selfPos.x, selfPos.z);
       }
+    }
+
+    // Periodic rising green toxic bubbles while player is poisoned!
+    if (this.selfPoisoned && now - this.lastPoisonAt > 650) {
+      this.lastPoisonAt = now;
+      this.vfx.spawnPoisonBubbles(selfPos.x, selfPos.z);
     }
 
     const sig = `${dx},${dy},${sprint ? 1 : 0}`;
@@ -750,6 +1090,27 @@ export class GameWorld3D {
     }
 
     this.renderer.render(this.scene, this.camera.camera);
+
+    // Update live Performance & VFX Monitor [F3] every 12 frames when visible
+    if (this.showPerfOverlay && ++this.perfFrameCount % 12 === 0) {
+      const fps = Math.round(1000 / Math.max(1, this.smoothFrameMs));
+      const fpsEl = document.getElementById('perf-fps');
+      const msEl = document.getElementById('perf-ms');
+      const vfxEl = document.getElementById('perf-vfx');
+      const entEl = document.getElementById('perf-entities');
+      if (fpsEl) {
+        fpsEl.textContent = `${fps} FPS`;
+        fpsEl.className = `perf-fps${fps < 35 ? ' low' : fps < 52 ? ' warn' : ''}`;
+      }
+      if (msEl) msEl.textContent = `Frame: ${this.smoothFrameMs.toFixed(1)}ms`;
+      if (vfxEl) {
+        const st = this.vfx.getStats();
+        vfxEl.textContent = `VFX: ${st.particles} pt • ${st.sprites} sp • ${st.meshes} fx`;
+      }
+      if (entEl) {
+        entEl.textContent = `Entities: ${this.players.size}P ${this.monsters.size}M ${this.buildings.size}B ${this.resources.size}R`;
+      }
+    }
   };
 
   private _updateHover(wx: number, wz: number): void {

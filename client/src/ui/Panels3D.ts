@@ -18,7 +18,9 @@ import type { HUD3D } from './HUD3D.ts';
  */
 export class Panels3D {
   private dragFromIndex: number | null = null;
+  private invRarityFilter = 'all';
   private activeCraftCat = 'all';
+  private activeShopTab: 'buy' | 'sell' = 'buy';
   private activeQuestTab = 'quests';
   public inspectingUid: string | null = null;
 
@@ -60,6 +62,15 @@ export class Panels3D {
         document.getElementById('quests-list')!.classList.toggle('hidden', this.activeQuestTab !== 'quests');
         document.getElementById('achievements-list')!.classList.toggle('hidden', this.activeQuestTab !== 'achievements');
         this.renderQuests();
+      });
+    });
+
+    // Shop Buy / Sell tab toggle
+    document.querySelectorAll<HTMLElement>('[data-shop-tab]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.activeShopTab = btn.dataset.shopTab === 'sell' ? 'sell' : 'buy';
+        document.querySelectorAll('[data-shop-tab]').forEach((b) => b.classList.toggle('active', b === btn));
+        this.renderShop();
       });
     });
 
@@ -242,6 +253,25 @@ export class Panels3D {
       eqWrap.appendChild(row);
     }
 
+    // Rarity filter pills above Backpack Grid
+    const filterRow = document.getElementById('inv-rarity-filters');
+    if (filterRow) {
+      filterRow.innerHTML = '';
+      for (const r of ['all', 'common', 'uncommon', 'rare', 'epic', 'legendary']) {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.className = `rarity-pill${this.invRarityFilter === r ? ' active' : ''}`;
+        b.textContent = r === 'all' ? 'ALL' : r.slice(0, 3).toUpperCase();
+        b.title = `Filter: ${r.toUpperCase()}`;
+        b.addEventListener('click', () => {
+          this.invRarityFilter = r;
+          this.audio.playSfx('ui_click');
+          this.renderInventory();
+        });
+        filterRow.appendChild(b);
+      }
+    }
+
     const grid = document.getElementById('inventory-grid')!;
     grid.innerHTML = '';
     const slots = inventory?.slots || new Array(24).fill(null);
@@ -250,7 +280,8 @@ export class Panels3D {
       const slot = slots[i];
       const def = slot ? items[slot.itemId] : null;
       const cell = document.createElement('div');
-      cell.className = 'slot-box';
+      const matchesFilter = this.invRarityFilter === 'all' || (def && def.rarity.toLowerCase() === this.invRarityFilter);
+      cell.className = `slot-box${def?.rarity ? ` rarity-${def.rarity.toLowerCase()}` : ''}${!matchesFilter && slot ? ' dimmed' : ''}`;
       cell.draggable = Boolean(slot);
       if (i < 8) cell.innerHTML = `<span class="slot-key">${i + 1}</span>`;
 
@@ -259,20 +290,44 @@ export class Panels3D {
         if (slot.quantity > 1) cell.innerHTML += `<span class="slot-qty">${slot.quantity}</span>`;
         cell.style.borderColor = RARITY_COLORS[def.rarity] || '#3b4a66';
         cell.addEventListener('mouseenter', () => this._showTooltip(def));
-        cell.addEventListener('click', () => this.useSlot(i));
+        cell.addEventListener('click', () => {
+          this._burstSlotVfx(cell);
+          this.useSlot(i);
+        });
       }
 
-      cell.addEventListener('dragstart', () => { this.dragFromIndex = i; });
+      cell.addEventListener('dragstart', () => {
+        this.dragFromIndex = i;
+        this._burstSlotVfx(cell);
+      });
       cell.addEventListener('dragover', (e) => e.preventDefault());
       cell.addEventListener('drop', (e) => {
         e.preventDefault();
         if (this.dragFromIndex !== null && this.dragFromIndex !== i) {
+          this._burstSlotVfx(cell);
           this.network.send('inventory:move', { fromIndex: this.dragFromIndex, toIndex: i });
           this.audio.playSfx('ui_click');
         }
         this.dragFromIndex = null;
       });
       grid.appendChild(cell);
+    }
+  }
+
+  private _burstSlotVfx(slotEl: HTMLElement): void {
+    slotEl.classList.remove('slot-pop');
+    void slotEl.offsetWidth;
+    slotEl.classList.add('slot-pop');
+    const dirs: Array<[number, number]> = [[-14, -14], [14, -14], [-14, 14], [14, 14]];
+    for (const [dx, dy] of dirs) {
+      const sp = document.createElement('span');
+      sp.className = 'slot-spark';
+      sp.style.left = '21px';
+      sp.style.top = '21px';
+      sp.style.setProperty('--sx', `${dx}px`);
+      sp.style.setProperty('--sy', `${dy}px`);
+      slotEl.appendChild(sp);
+      window.setTimeout(() => sp.remove(), 360);
     }
   }
 
@@ -288,25 +343,46 @@ export class Panels3D {
         return;
       }
       this.audio.playSfx(res.action === 'consumed' ? 'heal' : 'ui_click');
+      if (res.action === 'equipped' || res.action === 'consumed') {
+        const selfId = this.getState().selfPlayerId;
+        const p = selfId != null ? this.getWorld()?.players.get(selfId)?.root.position : null;
+        if (p) this.getWorld()?.vfx.spawnShieldBubble(p.x, p.z);
+      }
       if (res.message) this.toast(res.message, 'success');
     });
   }
 
   private _showTooltip(def: ItemDef): void {
     const tip = document.getElementById('item-tooltip')!;
+    const { equipment } = this.getState();
+    const items = this.network.catalog?.items || {};
+    const equippedId = def.equipSlot ? equipment[def.equipSlot] : null;
+    const eq = equippedId && equippedId !== def.id ? items[equippedId] : null;
+
+    const cmp = (label: string, val: number, cur: number) => {
+      if (!eq) return `${label}: ${val}`;
+      const diff = val - cur;
+      if (diff === 0) return `${label}: ${val} (=)`;
+      const cls = diff > 0 ? 'cmp-up' : 'cmp-down';
+      return `${label}: ${cur}→${val} <span class="${cls}">${diff > 0 ? `▲+${diff}` : `▼${diff}`}</span>`;
+    };
+
     const extras: string[] = [];
-    if (def.damage) extras.push(`ATK: ${def.damage}`);
-    if (def.defense) extras.push(`DEF: +${def.defense}`);
-    if (def.maxHpBonus) extras.push(`Max HP: +${def.maxHpBonus}`);
-    if (def.gatherPower) extras.push(`Gather: ${def.gatherPower}`);
+    if (def.damage || eq?.damage) extras.push(cmp('ATK', def.damage || 0, eq?.damage || 0));
+    if (def.defense || eq?.defense) extras.push(cmp('DEF', def.defense || 0, eq?.defense || 0));
+    if (def.maxHpBonus || eq?.maxHpBonus) extras.push(cmp('MaxHP', def.maxHpBonus || 0, eq?.maxHpBonus || 0));
+    if (def.gatherPower || eq?.gatherPower) extras.push(cmp('Gather', def.gatherPower || 0, eq?.gatherPower || 0));
     if (def.hungerRestore) extras.push(`Hunger: +${def.hungerRestore}`);
     if (def.thirstRestore) extras.push(`Thirst: +${def.thirstRestore}`);
     if (def.hpRestore) extras.push(`Heal: +${def.hpRestore}`);
+
+    const cmpNote = eq ? `<div style="font-size:10px;color:#7dd3fc;margin-top:2px">Banding vs Equipped: ${eq.name}</div>` : '';
     tip.innerHTML = `
       <strong style="color:${RARITY_COLORS[def.rarity] || '#fff'}">${def.name}</strong>
       <span style="color:#94a3b8;font-size:10px">[${def.rarity.toUpperCase()} ${def.category.toUpperCase()}]</span>
       <div style="margin:4px 0;color:#cbd5e1">${def.description}</div>
       ${extras.length ? `<div style="color:#fde047">${extras.join(' • ')}</div>` : ''}
+      ${cmpNote}
     `;
   }
 
@@ -349,6 +425,14 @@ export class Panels3D {
 
       const row = document.createElement('div');
       row.className = 'recipe-row';
+      let craftQty = 1;
+      const maxCraftable = Math.max(
+        1,
+        Math.min(
+          10,
+          ...Object.entries(r.ingredients).map(([k, req]) => Math.floor(countOwned(k) / Math.max(1, req)))
+        )
+      );
       row.innerHTML = `
         <div class="recipe-left">
           ${icons[out.id] ? `<img src="${icons[out.id]}" alt="${out.id}"/>` : ''}
@@ -357,20 +441,188 @@ export class Panels3D {
             <div style="margin-top:2px">${ingHtml}</div>
           </div>
         </div>
-        <button class="px-btn px-btn-sm ${canCraft ? 'px-btn-primary' : ''}" ${canCraft ? '' : 'disabled'}>CRAFT</button>
+        <div class="stepper-row">
+          <div class="stepper-box" title="Quantity Stepper">
+            <button type="button" class="stepper-btn" data-step="-1">−</button>
+            <span class="stepper-val">1</span>
+            <button type="button" class="stepper-btn" data-step="1">+</button>
+          </div>
+          <button type="button" class="px-btn px-btn-sm craft-go-btn ${canCraft ? 'px-btn-primary' : ''}" ${canCraft ? '' : 'disabled'}>CRAFT</button>
+        </div>
       `;
-      row.querySelector('button')!.addEventListener('click', () => {
-        this.network.send('crafting:craft', { recipeId: r.id }).then((res) => {
-          if (res.ok) {
-            this.audio.playSfx('build');
-            this.toast(res.message, 'success');
-            this.renderCrafting();
-          } else {
-            this.toast(res.error || 'Crafting failed.', 'error');
-          }
+      const valEl = row.querySelector('.stepper-val')!;
+      row.querySelectorAll<HTMLButtonElement>('.stepper-btn').forEach((sb) => {
+        sb.addEventListener('click', () => {
+          const delta = Number(sb.dataset.step) || 0;
+          craftQty = Math.max(1, Math.min(Math.max(1, maxCraftable), craftQty + delta));
+          valEl.textContent = String(craftQty);
         });
       });
+      row.querySelector('.craft-go-btn')!.addEventListener('click', async () => {
+        let crafted = 0;
+        let lastMsg = '';
+        for (let i = 0; i < craftQty; i++) {
+          const res = await this.network.send('crafting:craft', { recipeId: r.id });
+          if (res.ok) {
+            crafted++;
+            lastMsg = res.message;
+          } else {
+            if (crafted === 0) this.toast(res.error || 'Crafting failed.', 'error');
+            break;
+          }
+        }
+        if (crafted > 0) {
+          this.audio.playSfx('build');
+          this.toast(crafted > 1 ? `Crafted ${crafted}× ${out.name}!` : lastMsg, 'success');
+          this.renderCrafting();
+        }
+      });
       list.appendChild(row);
+    }
+  }
+
+  // === WILDERNESS MERCHANT SHOP (+ TOKO & QUANTITY STEPPER) ===
+  renderShop(): void {
+    const catalog = this.network.catalog;
+    const list = document.getElementById('shop-list');
+    const goldBadge = document.getElementById('shop-gold-balance');
+    if (!catalog || !list) return;
+
+    const icons = this.getIcons();
+    const slots = this.getState().inventory?.slots || [];
+    const countOwned = (id: string) => slots.reduce((sum, s) => sum + (s && s.itemId === id ? s.quantity : 0), 0);
+    const goldOwned = countOwned('gold_ore');
+    if (goldBadge) goldBadge.textContent = `🪙 ${goldOwned} Gold Ore`;
+
+    const buyOffers: Array<{ itemId: string; price: number }> = [
+      { itemId: 'healing_potion', price: 2 },
+      { itemId: 'cooked_meat', price: 1 },
+      { itemId: 'water_flask', price: 1 },
+      { itemId: 'iron_ore', price: 2 },
+      { itemId: 'crystal', price: 4 },
+      { itemId: 'iron_sword', price: 6 },
+      { itemId: 'iron_armor', price: 8 },
+      { itemId: 'boss_summon_orb', price: 10 }
+    ];
+    const sellOffers: Array<{ itemId: string; per: number; gold: number }> = [
+      { itemId: 'wood', per: 5, gold: 1 },
+      { itemId: 'stone', per: 5, gold: 1 },
+      { itemId: 'slime_gel', per: 2, gold: 1 },
+      { itemId: 'iron_ore', per: 2, gold: 1 },
+      { itemId: 'crystal', per: 1, gold: 2 }
+    ];
+
+    list.innerHTML = '';
+    if (this.activeShopTab === 'buy') {
+      for (const offer of buyOffers) {
+        const def = catalog.items[offer.itemId];
+        if (!def) continue;
+        let qty = 1;
+        const row = document.createElement('div');
+        row.className = 'recipe-row';
+        const renderRowState = () => {
+          const total = offer.price * qty;
+          const ok = goldOwned >= total;
+          const btn = row.querySelector<HTMLButtonElement>('.shop-act-btn')!;
+          const priceEl = row.querySelector('.shop-price-txt')!;
+          priceEl.innerHTML = `<span class="ing-tag ${ok ? 'ing-ok' : 'ing-miss'}">🪙 ${total} Gold Ore</span> <span class="muted-text">(Owned: ${countOwned(offer.itemId)})</span>`;
+          btn.disabled = !ok;
+          btn.className = `px-btn px-btn-sm shop-act-btn ${ok ? 'px-btn-primary' : ''}`;
+          row.querySelector('.stepper-val')!.textContent = String(qty);
+        };
+        row.innerHTML = `
+          <div class="recipe-left">
+            ${icons[def.id] ? `<img src="${icons[def.id]}" alt="${def.id}"/>` : ''}
+            <div>
+              <div><strong style="color:${RARITY_COLORS[def.rarity] || '#fff'}">${def.name}</strong></div>
+              <div class="shop-price-txt" style="margin-top:2px"></div>
+            </div>
+          </div>
+          <div class="stepper-row">
+            <div class="stepper-box">
+              <button type="button" class="stepper-btn" data-step="-1">−</button>
+              <span class="stepper-val">1</span>
+              <button type="button" class="stepper-btn" data-step="1">+</button>
+            </div>
+            <button type="button" class="px-btn px-btn-sm shop-act-btn">BUY</button>
+          </div>
+        `;
+        renderRowState();
+        row.querySelectorAll<HTMLButtonElement>('.stepper-btn').forEach((sb) => {
+          sb.addEventListener('click', () => {
+            qty = Math.max(1, Math.min(20, qty + (Number(sb.dataset.step) || 0)));
+            renderRowState();
+          });
+        });
+        row.querySelector('.shop-act-btn')!.addEventListener('click', () => {
+          this.network.send('shop:trade', { mode: 'buy', itemId: offer.itemId, qty }).then((res) => {
+            if (res.ok) {
+              this.audio.playSfx('loot');
+              this.toast(res.message, 'success');
+              this.renderShop();
+            } else {
+              this.toast(res.error || 'Trade failed.', 'error');
+            }
+          });
+        });
+        list.appendChild(row);
+      }
+    } else {
+      for (const offer of sellOffers) {
+        const def = catalog.items[offer.itemId];
+        if (!def) continue;
+        let qty = 1;
+        const owned = countOwned(offer.itemId);
+        const row = document.createElement('div');
+        row.className = 'recipe-row';
+        const renderRowState = () => {
+          const need = offer.per * qty;
+          const gain = offer.gold * qty;
+          const ok = owned >= need;
+          const btn = row.querySelector<HTMLButtonElement>('.shop-act-btn')!;
+          row.querySelector('.shop-price-txt')!.innerHTML =
+            `<span class="ing-tag ${ok ? 'ing-ok' : 'ing-miss'}">Sell ${need}× (${owned} owned)</span> → <strong style="color:#fde047">+${gain} 🪙 Gold</strong>`;
+          btn.disabled = !ok;
+          btn.className = `px-btn px-btn-sm shop-act-btn ${ok ? 'px-btn-accent' : ''}`;
+          row.querySelector('.stepper-val')!.textContent = String(qty);
+        };
+        row.innerHTML = `
+          <div class="recipe-left">
+            ${icons[def.id] ? `<img src="${icons[def.id]}" alt="${def.id}"/>` : ''}
+            <div>
+              <div><strong>${def.name}</strong></div>
+              <div class="shop-price-txt" style="margin-top:2px"></div>
+            </div>
+          </div>
+          <div class="stepper-row">
+            <div class="stepper-box">
+              <button type="button" class="stepper-btn" data-step="-1">−</button>
+              <span class="stepper-val">1</span>
+              <button type="button" class="stepper-btn" data-step="1">+</button>
+            </div>
+            <button type="button" class="px-btn px-btn-sm shop-act-btn">SELL</button>
+          </div>
+        `;
+        renderRowState();
+        row.querySelectorAll<HTMLButtonElement>('.stepper-btn').forEach((sb) => {
+          sb.addEventListener('click', () => {
+            qty = Math.max(1, Math.min(20, qty + (Number(sb.dataset.step) || 0)));
+            renderRowState();
+          });
+        });
+        row.querySelector('.shop-act-btn')!.addEventListener('click', () => {
+          this.network.send('shop:trade', { mode: 'sell', itemId: offer.itemId, qty }).then((res) => {
+            if (res.ok) {
+              this.audio.playSfx('loot');
+              this.toast(res.message, 'success');
+              this.renderShop();
+            } else {
+              this.toast(res.error || 'Trade failed.', 'error');
+            }
+          });
+        });
+        list.appendChild(row);
+      }
     }
   }
 
@@ -806,7 +1058,7 @@ export class Panels3D {
     }
   }
 
-  // === CHARACTER STATS ===
+  // === CHARACTER STATS & 4-CLASS INTERACTIVE SKILL TREE ===
   renderCharacterStats(): void {
     const selfId = this.getState().selfPlayerId;
     const self = this.hud.latestSnapshot?.players.find((p) => p.id === selfId);
@@ -817,6 +1069,31 @@ export class Panels3D {
     }
     const items = this.network.catalog?.items || {};
     const cls = this.network.catalog?.classes?.[self.characterClass];
+
+    const trees: Record<string, Array<{ tier: number; lv: number; name: string; desc: string }>> = {
+      ranger: [
+        { tier: 1, lv: 1, name: 'Swift Stride', desc: '+15% Movement Speed & agile scouting across biomes.' },
+        { tier: 2, lv: 4, name: 'Hawkeye Volley', desc: 'Ranged bow precision & rapid kiting vs Boss AoE.' },
+        { tier: 3, lv: 8, name: 'Wilderness Master', desc: 'Master Crit timing & seamless Forest-to-Dungeon raids.' }
+      ],
+      knight: [
+        { tier: 1, lv: 1, name: 'Iron Bastion', desc: '+Max HP & strong melee poise against night raids.' },
+        { tier: 2, lv: 4, name: 'Vanguard Cleave', desc: 'Heavy sword arcs with Crit hitstop & knock-pressure.' },
+        { tier: 3, lv: 8, name: 'Dragonbane Aegis', desc: 'Frontline Boss tanking with Armor Shield aura.' }
+      ],
+      mage: [
+        { tier: 1, lv: 1, name: 'Arcane Surge', desc: 'Expanded Stamina pool & bonus XP mastery.' },
+        { tier: 2, lv: 4, name: 'Rune Resonance', desc: 'Synergizes with Magic, Frost & Tesla Towers.' },
+        { tier: 3, lv: 8, name: 'Astral Ascension', desc: 'Rapid leveling & elemental crowd control.' }
+      ],
+      builder: [
+        { tier: 1, lv: 1, name: 'Master Harvester', desc: 'Faster Wood/Stone/Ore gathering for quick bases.' },
+        { tier: 2, lv: 4, name: 'Fortress Architect', desc: 'Reinforced Walls, Gates & 6-Tower killbox layouts.' },
+        { tier: 3, lv: 8, name: 'Citadel Commander', desc: 'Self-sustaining Farm Plots, Chests & Boss defenses.' }
+      ]
+    };
+    const nodes = trees[self.characterClass] || trees.ranger;
+
     body.innerHTML = `
       <div class="form-grid">
         <div>
@@ -835,6 +1112,112 @@ export class Panels3D {
           <p>Built: <strong>${self.stats?.built || 0}</strong> • Biomes: <strong>${(self.stats?.visitedBiomes || []).length}/5</strong></p>
         </div>
       </div>
+      <div class="skill-tree-wrap">
+        <h3>✦ CLASS SKILL TREE (${(cls?.name || self.characterClass).toUpperCase()})</h3>
+        <div class="skill-tree-grid">
+          ${nodes.map((n) => {
+            const unlocked = self.level >= n.lv;
+            return `
+              <div class="skill-node${unlocked ? ' unlocked' : ''}">
+                <div class="skill-node-tier">TIER ${n.tier} • ${unlocked ? '✓ UNLOCKED' : `LOCKED (LV.${n.lv})`}</div>
+                <div class="skill-node-name">${n.name}</div>
+                <div class="skill-node-desc">${n.desc}</div>
+              </div>
+            `;
+          }).join('')}
+        </div>
+      </div>
     `;
+  }
+
+  // === NPC GUIDE DIALOG (WITH PIXEL PORTRAIT & INTERACTIVE CHOICES) ===
+  openGuideDialog(topic = 'intro'): void {
+    const scripts: Record<string, { speaker: string; text: string; choices: Array<{ label: string; action: () => void }> }> = {
+      intro: {
+        speaker: '🧙 ELDER RANGER GUIDE',
+        text: 'Selamat datang di Pixel Wilderness! Sebelum malam tiba, kumpulkan Kayu & Batu, buat Campfire + Archer Tower, lalu telusuri jalan batu menuju 5 Boss Shrine.',
+        choices: [
+          { label: '▶ Tips Bertahan Hidup Malam Pertama', action: () => this.openGuideDialog('night') },
+          { label: '▶ Cara Kalahkan 5 Boss & Dapat Dragon Blade', action: () => this.openGuideDialog('boss') },
+          { label: '🛒 Buka Toko Perlengkapan [T]', action: () => this.openModal('panel-shop') },
+          { label: '🗺 Buka Peta Roadmap [M]', action: () => this.openModal('panel-map') },
+          { label: '🛡 Buka Skill Tree & Status [P]', action: () => this.openModal('panel-character') }
+        ]
+      },
+      night: {
+        speaker: '🧙 ELDER RANGER — SURVIVAL',
+        text: 'Perhatikan bar Siang/Malam di kanan atas! Bangun Campfire untuk kehangatan, pagar kayu/batu, dan minimal 2 Tower (Archer + Ice/Fire). Tekan [F] untuk makan cepat & [H] untuk Healing Potion.',
+        choices: [
+          { label: '🏰 Buka Menu Build & 6 Tower [B]', action: () => this.openModal('panel-building') },
+          { label: '← Kembali ke Topik Utama', action: () => this.openGuideDialog('intro') }
+        ]
+      },
+      boss: {
+        speaker: '🧙 ELDER RANGER — BOSS RAID',
+        text: 'Ikuti penunjuk kompas (◆) di atas layar! Urutan terbaik: 1) Forest Guardian → 2) Frost King (Salju) → 3) Desert Colossus (Gurun) → 4) Swamp Abomination (Rawa) → 5) Ancient Dragon di Dungeon!',
+        choices: [
+          { label: '📜 Cek Quest Aktif [Q]', action: () => this.openModal('panel-quests') },
+          { label: '← Kembali ke Topik Utama', action: () => this.openGuideDialog('intro') }
+        ]
+      }
+    };
+    const data = scripts[topic] || scripts.intro;
+    document.getElementById('dialog-speaker')!.textContent = data.speaker;
+    document.getElementById('dialog-text')!.textContent = data.text;
+    const choicesEl = document.getElementById('dialog-choices')!;
+    choicesEl.innerHTML = '';
+    for (const ch of data.choices) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'px-btn dialog-choice-btn';
+      btn.textContent = ch.label;
+      btn.addEventListener('click', () => {
+        this.audio.playSfx('ui_click');
+        ch.action();
+      });
+      choicesEl.appendChild(btn);
+    }
+    this._drawGuidePortrait();
+  }
+
+  private _drawGuidePortrait(): void {
+    const cv = document.getElementById('dialog-portrait') as HTMLCanvasElement | null;
+    if (!cv) return;
+    const c = cv.getContext('2d');
+    if (!c) return;
+    c.imageSmoothingEnabled = false;
+    c.clearRect(0, 0, 64, 64);
+    const px = (x: number, y: number, w: number, h: number, col: string) => { c.fillStyle = col; c.fillRect(x, y, w, h); };
+    px(14, 38, 36, 24, '#1e3a5f'); px(14, 38, 36, 4, '#38bdf8');
+    px(18, 16, 28, 22, '#f4c7a1');
+    px(22, 24, 4, 4, '#0f172a'); px(38, 24, 4, 4, '#0f172a');
+    px(23, 25, 1, 1, '#ffffff'); px(39, 25, 1, 1, '#ffffff');
+    // Wise silver beard & wizard/ranger hood
+    px(20, 32, 24, 10, '#e2e8f0'); px(24, 42, 16, 6, '#cbd5e1');
+    px(12, 12, 40, 7, '#0f294a'); px(18, 5, 28, 8, '#1d4ed8'); px(26, 2, 12, 4, '#fbbf24');
+  }
+
+  // === VICTORY / DEFEAT MATCH RESULT SUMMARY MODAL ===
+  showMatchResult(outcome: 'victory' | 'defeat', subtitle: string): void {
+    const selfId = this.getState().selfPlayerId;
+    const self = this.hud.latestSnapshot?.players.find((p) => p.id === selfId);
+    const day = this.hud.latestSnapshot?.survival?.dayNumber || 1;
+    const kills = self?.stats?.kills || 0;
+    const bosses = self?.stats?.bossesKilled || 0;
+    const built = self?.stats?.built || 0;
+    const biomes = (self?.stats?.visitedBiomes || ['green_forest']).length;
+    const stars = outcome === 'victory' ? 3 : Math.min(3, Math.max(1, Math.floor((kills + bosses * 5 + day) / 6)));
+
+    document.getElementById('result-title')!.textContent = outcome === 'victory' ? `🏆 ${subtitle}` : `☠ ${subtitle}`;
+    document.getElementById('result-stars')!.textContent = '★'.repeat(stars) + '☆'.repeat(3 - stars);
+    document.getElementById('result-body')!.innerHTML = `
+      <div class="result-stat-card"><span>HERO LEVEL</span><strong>LV ${self?.level || 1}</strong></div>
+      <div class="result-stat-card"><span>SURVIVAL DAY</span><strong>DAY ${day}</strong></div>
+      <div class="result-stat-card"><span>MONSTERS SLAIN</span><strong>${kills}</strong></div>
+      <div class="result-stat-card"><span>BOSSES DEFEATED</span><strong>${bosses} / 5</strong></div>
+      <div class="result-stat-card"><span>BASE STRUCTURES</span><strong>${built}</strong></div>
+      <div class="result-stat-card"><span>BIOMES EXPLORED</span><strong>${biomes} / 5</strong></div>
+    `;
+    this.openModal('panel-result');
   }
 }

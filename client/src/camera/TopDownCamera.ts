@@ -1,17 +1,31 @@
 import * as THREE from 'three';
 
+export type CameraMode = 'topdown' | 'orbit';
+
 /**
- * Orthographic Top-Down 3D Camera with angled voxel perspective,
- * smooth follow damping, zoom clamping, camera-aligned XZ movement axes,
- * and ground-plane raycasting.
+ * Dual-Mode 3D Voxel Camera supporting:
+ * 1. `topdown` — Crisp Orthographic Top-Down 3D (now 360° rotatable!)
+ * 2. `orbit`   — Cinematic Third-Person Perspective 3D with free 360° yaw & pitch tilt
+ *
+ * Keeps camera-relative WASD axes (`getMoveAxesXZ`) and ground-plane raycasting
+ * (`screenToGround`) working identically at every angle in both modes.
  */
 export class TopDownCamera {
-  public readonly camera: THREE.OrthographicCamera;
+  public readonly orthoCamera: THREE.OrthographicCamera;
+  public readonly perspCamera: THREE.PerspectiveCamera;
+  public mode: CameraMode = 'topdown';
+
   public target = new THREE.Vector3(80, 0, 80);
   private currentLook = new THREE.Vector3(80, 0, 80);
 
-  // Angled top-down 3D offset showing top + front + right voxel faces clearly!
-  private readonly offset = new THREE.Vector3(6.5, 22, 16.5);
+  // Spherical orbit parameters (default matches original offset ~(6.5, 22, 16.5))
+  private yaw = Math.atan2(6.5, 16.5);
+  private targetYaw = Math.atan2(6.5, 16.5);
+  private pitch = 0.89; // ~51 deg elevation
+  private targetPitch = 0.89;
+  private distance = 28.2;
+  private targetDistance = 28.2;
+
   private readonly baseFrustumHeight = 15.5;
   private aspect = 1280 / 720;
   public zoom = 1.05;
@@ -21,7 +35,8 @@ export class TopDownCamera {
   private readonly raycaster = new THREE.Raycaster();
   private readonly groundPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
 
-  // Shake support
+  // Shake support (respects Mode Nyaman / Reduced Motion accessibility setting)
+  public reducedMotion = false;
   private shakeIntensity = 0;
   private shakeTime = 0;
 
@@ -30,35 +45,87 @@ export class TopDownCamera {
     const halfH = this.baseFrustumHeight / 2;
     const halfW = halfH * this.aspect;
 
-    this.camera = new THREE.OrthographicCamera(-halfW, halfW, halfH, -halfH, 0.1, 140);
-    this.camera.zoom = this.zoom;
-    this.camera.position.copy(this.currentLook).add(this.offset);
-    this.camera.lookAt(this.currentLook);
-    this.camera.updateProjectionMatrix();
+    this.orthoCamera = new THREE.OrthographicCamera(-halfW, halfW, halfH, -halfH, 0.1, 160);
+    this.orthoCamera.zoom = this.zoom;
+    this.orthoCamera.updateProjectionMatrix();
+
+    this.perspCamera = new THREE.PerspectiveCamera(48, this.aspect, 0.25, 160);
+    this.perspCamera.updateProjectionMatrix();
+
+    this._applyPose(0, 0);
+  }
+
+  public get camera(): THREE.Camera {
+    return this.mode === 'orbit' ? this.perspCamera : this.orthoCamera;
+  }
+
+  public toggleMode(): CameraMode {
+    this.setMode(this.mode === 'topdown' ? 'orbit' : 'topdown');
+    return this.mode;
+  }
+
+  public setMode(mode: CameraMode): void {
+    this.mode = mode;
+    if (mode === 'orbit') {
+      // Closer, dramatic third-person voxel perspective
+      this.targetPitch = 0.56; // ~32 deg
+      this.targetDistance = 13.5;
+    } else {
+      // Classic angled top-down 3D orthographic view
+      this.targetPitch = 0.89; // ~51 deg
+      this.targetDistance = 28.2;
+    }
+  }
+
+  public orbitBy(deltaYaw: number, deltaPitch = 0): void {
+    this.targetYaw += deltaYaw;
+    this.targetPitch = THREE.MathUtils.clamp(this.targetPitch + deltaPitch, 0.32, 1.24);
+  }
+
+  public rotateStep(degrees: number): void {
+    this.targetYaw += (degrees * Math.PI) / 180;
+  }
+
+  public resetAngle(): void {
+    this.targetYaw = Math.atan2(6.5, 16.5);
+    this.targetPitch = this.mode === 'orbit' ? 0.56 : 0.89;
+    this.targetDistance = this.mode === 'orbit' ? 13.5 : 28.2;
+    this.zoom = 1.05;
+    this.orthoCamera.zoom = this.zoom;
+    this.orthoCamera.updateProjectionMatrix();
   }
 
   resize(width: number, height: number): void {
     this.aspect = width / Math.max(1, height);
     const halfH = this.baseFrustumHeight / 2;
     const halfW = halfH * this.aspect;
-    this.camera.left = -halfW;
-    this.camera.right = halfW;
-    this.camera.top = halfH;
-    this.camera.bottom = -halfH;
-    this.camera.updateProjectionMatrix();
+    this.orthoCamera.left = -halfW;
+    this.orthoCamera.right = halfW;
+    this.orthoCamera.top = halfH;
+    this.orthoCamera.bottom = -halfH;
+    this.orthoCamera.updateProjectionMatrix();
+
+    this.perspCamera.aspect = this.aspect;
+    this.perspCamera.updateProjectionMatrix();
   }
 
   adjustZoom(deltaY: number): void {
-    this.zoom = Math.max(this.minZoom, Math.min(this.maxZoom, this.zoom - deltaY * 0.0009));
-    this.camera.zoom = this.zoom;
-    this.camera.updateProjectionMatrix();
+    if (this.mode === 'orbit') {
+      this.targetDistance = THREE.MathUtils.clamp(this.targetDistance + deltaY * 0.012, 7.0, 26.0);
+    } else {
+      this.zoom = Math.max(this.minZoom, Math.min(this.maxZoom, this.zoom - deltaY * 0.0009));
+      this.orthoCamera.zoom = this.zoom;
+      this.orthoCamera.updateProjectionMatrix();
+    }
   }
 
   snapTo(x: number, z: number): void {
     this.target.set(x, 0, z);
     this.currentLook.set(x, 0, z);
-    this.camera.position.copy(this.currentLook).add(this.offset);
-    this.camera.lookAt(this.currentLook);
+    this.yaw = this.targetYaw;
+    this.pitch = this.targetPitch;
+    this.distance = this.targetDistance;
+    this._applyPose(0, 0);
   }
 
   setTarget(x: number, z: number): void {
@@ -66,14 +133,37 @@ export class TopDownCamera {
   }
 
   triggerShake(intensity = 0.25, duration = 0.16): void {
-    this.shakeIntensity = Math.max(this.shakeIntensity, intensity);
-    this.shakeTime = Math.max(this.shakeTime, duration);
+    const effInt = this.reducedMotion ? intensity * 0.18 : intensity;
+    const effDur = this.reducedMotion ? Math.min(duration, 0.06) : duration;
+    this.shakeIntensity = Math.max(this.shakeIntensity, effInt);
+    this.shakeTime = Math.max(this.shakeTime, effDur);
+  }
+
+  private _applyPose(sx: number, sz: number): void {
+    const horiz = Math.cos(this.pitch) * this.distance;
+    const ox = Math.sin(this.yaw) * horiz;
+    const oy = Math.sin(this.pitch) * this.distance;
+    const oz = Math.cos(this.yaw) * horiz;
+
+    const lookY = this.mode === 'orbit' ? 0.85 : 0;
+    const px = this.currentLook.x + ox + sx;
+    const py = oy + lookY;
+    const pz = this.currentLook.z + oz + sz;
+
+    this.orthoCamera.position.set(px, py, pz);
+    this.orthoCamera.lookAt(this.currentLook.x + sx * 0.5, 0, this.currentLook.z + sz * 0.5);
+
+    this.perspCamera.position.set(px, py, pz);
+    this.perspCamera.lookAt(this.currentLook.x + sx * 0.5, lookY, this.currentLook.z + sz * 0.5);
   }
 
   update(dtSec: number): void {
-    // Exponential smoothing for silky non-stiff camera follow
     const smooth = 1 - Math.exp(-8.5 * dtSec);
+    const orbitSmooth = 1 - Math.exp(-12.0 * dtSec);
     this.currentLook.lerp(this.target, smooth);
+    this.yaw += (this.targetYaw - this.yaw) * orbitSmooth;
+    this.pitch += (this.targetPitch - this.pitch) * orbitSmooth;
+    this.distance += (this.targetDistance - this.distance) * orbitSmooth;
 
     let sx = 0;
     let sz = 0;
@@ -84,17 +174,12 @@ export class TopDownCamera {
       if (this.shakeTime <= 0) this.shakeIntensity = 0;
     }
 
-    this.camera.position.set(
-      this.currentLook.x + this.offset.x + sx,
-      this.offset.y,
-      this.currentLook.z + this.offset.z + sz
-    );
-    this.camera.lookAt(this.currentLook.x + sx * 0.5, 0, this.currentLook.z + sz * 0.5);
+    this._applyPose(sx, sz);
   }
 
   /**
    * Returns normalized camera-relative forward & right vectors projected onto XZ plane
-   * so WASD ALWAYS moves exactly Up/Down/Left/Right on screen (never inverted!).
+   * so WASD ALWAYS moves exactly Up/Down/Left/Right on screen at ANY 360° orbit angle!
    */
   getMoveAxesXZ(): { forward: THREE.Vector3; right: THREE.Vector3 } {
     const forward = new THREE.Vector3();

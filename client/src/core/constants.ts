@@ -66,5 +66,9 @@ export const DEFAULT_SETTINGS: GameSettings = {
   muted: false,
   showMinimap: true,
   showDamageNumbers: true,
-  shadowsEnabled: true
+  shadowsEnabled: true,
+  uiScale: 1.0,
+  vfxIntensity: 'medium',
+  reducedMotion: false,
+  showPerfOverlay: false
 };

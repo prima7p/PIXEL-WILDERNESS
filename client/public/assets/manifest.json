@@ -1,7 +1,578 @@
 {
-  "note": "Drop Blender / Blockbench (.glb/.gltf) 3D voxel models, custom pixel textures (.png), audio (.ogg/.mp3), or icons into the matching subfolders.",
-  "models": {},
-  "textures": {},
+  "note": "127 Aset 128-Bit HD Lengkap: 54 model 3D .glb + 15 tekstur 128x128 + 5 peta relief bumpMap + 16 ikon 32x32 + 15 sprite sheet + 10 tileset biome + 12 aset UI 9-slice!",
+  "models": {
+    "player_ranger": {
+      "file": "ranger.glb",
+      "scale": 1,
+      "animations": {
+        "idle": "Idle",
+        "walk": "Walk",
+        "run": "Run",
+        "attack": "Attack",
+        "gather": "Gather",
+        "build": "Build",
+        "hurt": "Hurt",
+        "death": "Death"
+      }
+    },
+    "player_knight": {
+      "file": "knight.glb",
+      "scale": 1,
+      "animations": {
+        "idle": "Idle",
+        "walk": "Walk",
+        "run": "Run",
+        "attack": "Attack",
+        "gather": "Gather",
+        "build": "Build",
+        "hurt": "Hurt",
+        "death": "Death"
+      }
+    },
+    "player_mage": {
+      "file": "mage.glb",
+      "scale": 1,
+      "animations": {
+        "idle": "Idle",
+        "walk": "Walk",
+        "run": "Run",
+        "attack": "Attack",
+        "gather": "Gather",
+        "build": "Build",
+        "hurt": "Hurt",
+        "death": "Death"
+      }
+    },
+    "player_builder": {
+      "file": "builder.glb",
+      "scale": 1,
+      "animations": {
+        "idle": "Idle",
+        "walk": "Walk",
+        "run": "Run",
+        "attack": "Attack",
+        "gather": "Gather",
+        "build": "Build",
+        "hurt": "Hurt",
+        "death": "Death"
+      }
+    },
+    "building_wooden_wall": {
+      "file": "wooden_wall.glb",
+      "scale": 1,
+      "animations": {
+        "idle": "Idle"
+      }
+    },
+    "building_stone_wall": {
+      "file": "stone_wall.glb",
+      "scale": 1,
+      "animations": {
+        "idle": "Idle"
+      }
+    },
+    "building_gate": {
+      "file": "gate.glb",
+      "scale": 1,
+      "animations": {
+        "idle": "Idle"
+      }
+    },
+    "building_floor": {
+      "file": "floor.glb",
+      "scale": 1,
+      "animations": {
+        "idle": "Idle"
+      }
+    },
+    "building_roof": {
+      "file": "roof.glb",
+      "scale": 1,
+      "autoGround": false,
+      "animations": {
+        "idle": "Idle"
+      }
+    },
+    "building_storage_chest": {
+      "file": "storage_chest.glb",
+      "scale": 1,
+      "animations": {
+        "idle": "Idle"
+      }
+    },
+    "building_workbench": {
+      "file": "workbench.glb",
+      "scale": 1,
+      "animations": {
+        "idle": "Idle"
+      }
+    },
+    "building_campfire": {
+      "file": "campfire.glb",
+      "scale": 1,
+      "animations": {
+        "idle": "Idle"
+      }
+    },
+    "building_torch": {
+      "file": "torch.glb",
+      "scale": 1,
+      "animations": {
+        "idle": "Idle"
+      }
+    },
+    "building_farm_plot": {
+      "file": "farm_plot.glb",
+      "scale": 1,
+      "animations": {
+        "idle": "Idle"
+      }
+    },
+    "building_archer_tower": {
+      "file": "archer_tower.glb",
+      "scale": 1,
+      "animations": {
+        "idle": "Idle"
+      }
+    },
+    "building_cannon_tower": {
+      "file": "cannon_tower.glb",
+      "scale": 1,
+      "animations": {
+        "idle": "Idle"
+      }
+    },
+    "building_magic_tower": {
+      "file": "magic_tower.glb",
+      "scale": 1,
+      "animations": {
+        "idle": "Idle"
+      }
+    },
+    "building_ice_tower": {
+      "file": "ice_tower.glb",
+      "scale": 1,
+      "animations": {
+        "idle": "Idle"
+      }
+    },
+    "building_fire_tower": {
+      "file": "fire_tower.glb",
+      "scale": 1,
+      "animations": {
+        "idle": "Idle"
+      }
+    },
+    "building_tesla_tower": {
+      "file": "tesla_tower.glb",
+      "scale": 1,
+      "animations": {
+        "idle": "Idle"
+      }
+    },
+    "monster_slime": {
+      "file": "slime.glb",
+      "scale": 1,
+      "animations": {
+        "idle": "Idle",
+        "patrol": "Walk",
+        "chase": "Walk",
+        "attack": "Attack",
+        "take_damage": "Hurt"
+      }
+    },
+    "monster_ice_slime": {
+      "file": "ice_slime.glb",
+      "scale": 1,
+      "animations": {
+        "idle": "Idle",
+        "patrol": "Walk",
+        "chase": "Walk",
+        "attack": "Attack",
+        "take_damage": "Hurt"
+      }
+    },
+    "monster_poison_slime": {
+      "file": "poison_slime.glb",
+      "scale": 1,
+      "animations": {
+        "idle": "Idle",
+        "patrol": "Walk",
+        "chase": "Walk",
+        "attack": "Attack",
+        "take_damage": "Hurt"
+      }
+    },
+    "monster_goblin": {
+      "file": "goblin.glb",
+      "scale": 1,
+      "animations": {
+        "idle": "Idle",
+        "patrol": "Walk",
+        "chase": "Walk",
+        "attack": "Attack",
+        "take_damage": "Hurt"
+      }
+    },
+    "monster_desert_raider": {
+      "file": "desert_raider.glb",
+      "scale": 1,
+      "animations": {
+        "idle": "Idle",
+        "patrol": "Walk",
+        "chase": "Walk",
+        "attack": "Attack",
+        "take_damage": "Hurt"
+      }
+    },
+    "monster_swamp_zombie": {
+      "file": "swamp_zombie.glb",
+      "scale": 1,
+      "animations": {
+        "idle": "Idle",
+        "patrol": "Walk",
+        "chase": "Walk",
+        "attack": "Attack",
+        "take_damage": "Hurt"
+      }
+    },
+    "monster_skeleton": {
+      "file": "skeleton.glb",
+      "scale": 1,
+      "animations": {
+        "idle": "Idle",
+        "patrol": "Walk",
+        "chase": "Walk",
+        "attack": "Attack",
+        "take_damage": "Hurt"
+      }
+    },
+    "monster_dark_knight": {
+      "file": "dark_knight.glb",
+      "scale": 1,
+      "animations": {
+        "idle": "Idle",
+        "patrol": "Walk",
+        "chase": "Walk",
+        "attack": "Attack",
+        "take_damage": "Hurt"
+      }
+    },
+    "monster_wolf": {
+      "file": "wolf.glb",
+      "scale": 1,
+      "animations": {
+        "idle": "Idle",
+        "patrol": "Walk",
+        "chase": "Walk",
+        "attack": "Attack",
+        "take_damage": "Hurt"
+      }
+    },
+    "monster_frost_wolf": {
+      "file": "frost_wolf.glb",
+      "scale": 1,
+      "animations": {
+        "idle": "Idle",
+        "patrol": "Walk",
+        "chase": "Walk",
+        "attack": "Attack",
+        "take_damage": "Hurt"
+      }
+    },
+    "monster_scorpion": {
+      "file": "scorpion.glb",
+      "scale": 1,
+      "animations": {
+        "idle": "Idle",
+        "patrol": "Walk",
+        "chase": "Walk",
+        "attack": "Attack",
+        "take_damage": "Hurt"
+      }
+    },
+    "monster_sand_worm": {
+      "file": "sand_worm.glb",
+      "scale": 1,
+      "animations": {
+        "idle": "Idle",
+        "patrol": "Walk",
+        "chase": "Walk",
+        "attack": "Attack",
+        "take_damage": "Hurt"
+      }
+    },
+    "monster_snow_golem": {
+      "file": "snow_golem.glb",
+      "scale": 1,
+      "animations": {
+        "idle": "Idle",
+        "patrol": "Walk",
+        "chase": "Walk",
+        "attack": "Attack",
+        "take_damage": "Hurt"
+      }
+    },
+    "monster_shadow_creature": {
+      "file": "shadow_creature.glb",
+      "scale": 1,
+      "animations": {
+        "idle": "Idle",
+        "patrol": "Walk",
+        "chase": "Walk",
+        "attack": "Attack",
+        "take_damage": "Hurt"
+      }
+    },
+    "monster_ancient_guardian": {
+      "file": "ancient_guardian.glb",
+      "scale": 1,
+      "animations": {
+        "idle": "Idle",
+        "patrol": "Walk",
+        "chase": "Walk",
+        "attack": "Attack",
+        "take_damage": "Hurt"
+      }
+    },
+    "monster_forest_guardian": {
+      "file": "forest_guardian.glb",
+      "scale": 1,
+      "animations": {
+        "idle": "Idle",
+        "patrol": "Idle",
+        "chase": "Chase",
+        "attack": "Attack",
+        "take_damage": "Hurt"
+      }
+    },
+    "monster_frost_king": {
+      "file": "frost_king.glb",
+      "scale": 1,
+      "animations": {
+        "idle": "Idle",
+        "patrol": "Idle",
+        "chase": "Chase",
+        "attack": "Attack",
+        "take_damage": "Hurt"
+      }
+    },
+    "monster_desert_colossus": {
+      "file": "desert_colossus.glb",
+      "scale": 1,
+      "animations": {
+        "idle": "Idle",
+        "patrol": "Idle",
+        "chase": "Chase",
+        "attack": "Attack",
+        "take_damage": "Hurt"
+      }
+    },
+    "monster_swamp_abomination": {
+      "file": "swamp_abomination.glb",
+      "scale": 1,
+      "animations": {
+        "idle": "Idle",
+        "patrol": "Idle",
+        "chase": "Chase",
+        "attack": "Attack",
+        "take_damage": "Hurt"
+      }
+    },
+    "monster_ancient_dragon": {
+      "file": "ancient_dragon.glb",
+      "scale": 1,
+      "animations": {
+        "idle": "Idle",
+        "patrol": "Idle",
+        "chase": "Chase",
+        "attack": "Attack",
+        "take_damage": "Hurt"
+      }
+    },
+    "resource_tree": {
+      "file": "tree.glb",
+      "scale": 1,
+      "animations": {
+        "idle": "Idle"
+      }
+    },
+    "resource_pine_tree": {
+      "file": "pine_tree.glb",
+      "scale": 1,
+      "animations": {
+        "idle": "Idle"
+      }
+    },
+    "resource_dead_tree": {
+      "file": "dead_tree.glb",
+      "scale": 1,
+      "animations": {
+        "idle": "Idle"
+      }
+    },
+    "resource_rock": {
+      "file": "rock.glb",
+      "scale": 1,
+      "animations": {
+        "idle": "Idle"
+      }
+    },
+    "resource_desert_rock": {
+      "file": "desert_rock.glb",
+      "scale": 1,
+      "animations": {
+        "idle": "Idle"
+      }
+    },
+    "resource_iron_vein": {
+      "file": "iron_vein.glb",
+      "scale": 1,
+      "animations": {
+        "idle": "Idle"
+      }
+    },
+    "resource_gold_vein": {
+      "file": "gold_vein.glb",
+      "scale": 1,
+      "animations": {
+        "idle": "Idle"
+      }
+    },
+    "resource_coal_vein": {
+      "file": "coal_vein.glb",
+      "scale": 1,
+      "animations": {
+        "idle": "Idle"
+      }
+    },
+    "resource_crystal_node": {
+      "file": "crystal_node.glb",
+      "scale": 1,
+      "animations": {
+        "idle": "Idle"
+      }
+    },
+    "resource_fiber_bush": {
+      "file": "fiber_bush.glb",
+      "scale": 1,
+      "animations": {
+        "idle": "Idle"
+      }
+    },
+    "resource_berry_bush": {
+      "file": "berry_bush.glb",
+      "scale": 1,
+      "animations": {
+        "idle": "Idle"
+      }
+    },
+    "resource_cactus": {
+      "file": "cactus.glb",
+      "scale": 1,
+      "animations": {
+        "idle": "Idle"
+      }
+    },
+    "resource_wild_animal": {
+      "file": "wild_animal.glb",
+      "scale": 1,
+      "animations": {
+        "idle": "Idle"
+      }
+    },
+    "resource_dungeon_chest": {
+      "file": "dungeon_chest.glb",
+      "scale": 1,
+      "animations": {
+        "idle": "Idle"
+      }
+    }
+  },
+  "textures": {
+    "tile_0": "tile_0_64.png",
+    "tile_1": "tile_1_64.png",
+    "tile_2": "tile_2_64.png",
+    "tile_3": "tile_3_64.png",
+    "tile_4": "tile_4_64.png",
+    "tile_5": "tile_5_64.png",
+    "tile_6": "tile_6_64.png",
+    "tile_7": "tile_7_64.png",
+    "tile_8": "tile_8_64.png",
+    "tile_9": "tile_9_64.png",
+    "tile_10": "tile_10_64.png",
+    "tile_12": "tile_12_64.png",
+    "wood_bark": "wood_bark_64.png",
+    "wood_plank": "wood_plank_64.png",
+    "stone_block": "stone_block_64.png"
+  },
+  "icons": {
+    "wooden_sword": "wooden_sword_32.png",
+    "stone_sword": "stone_sword_32.png",
+    "iron_sword": "iron_sword_32.png",
+    "dragon_blade": "dragon_blade_32.png",
+    "axe": "axe_32.png",
+    "pickaxe": "pickaxe_32.png",
+    "bow": "bow_32.png",
+    "healing_potion": "healing_potion_32.png",
+    "water_flask": "water_flask_32.png",
+    "cooked_meat": "cooked_meat_32.png",
+    "wood": "wood_32.png",
+    "stone": "stone_32.png",
+    "iron_ore": "iron_ore_32.png",
+    "gold_ore": "gold_ore_32.png",
+    "crystal": "crystal_32.png",
+    "campfire": "campfire_32.png"
+  },
   "audio": {},
-  "icons": {}
+  "sprites": {
+    "anim_slime": "anim_slime_512x64.png",
+    "anim_knight_slash": "anim_knight_slash_512x64.png",
+    "anim_ranger_run": "anim_ranger_run_512x64.png",
+    "anim_dragon_fly": "anim_dragon_fly_512x64.png",
+    "anim_campfire": "anim_campfire_512x64.png",
+    "turnaround_ranger": "turnaround_ranger_256x64.png",
+    "turnaround_knight": "turnaround_knight_256x64.png",
+    "turnaround_mage": "turnaround_mage_256x64.png",
+    "turnaround_builder": "turnaround_builder_256x64.png",
+    "vfx_slash": "vfx_slash_384x64.png",
+    "vfx_fire": "vfx_fire_384x64.png",
+    "vfx_lightning": "vfx_lightning_384x64.png",
+    "vfx_frost": "vfx_frost_384x64.png",
+    "vfx_levelup": "vfx_levelup_384x64.png",
+    "vfx_dust": "vfx_dust_384x64.png"
+  },
+  "tilesets": {
+    "forest": "tileset_forest_256x128.png",
+    "snow": "tileset_snow_256x128.png",
+    "desert": "tileset_desert_256x128.png",
+    "swamp": "tileset_swamp_256x128.png",
+    "dungeon": "tileset_dungeon_256x128.png",
+    "forest_128": "tileset_forest_512x256.png",
+    "snow_128": "tileset_snow_512x256.png",
+    "desert_128": "tileset_desert_512x256.png",
+    "swamp_128": "tileset_swamp_512x256.png",
+    "dungeon_128": "tileset_dungeon_512x256.png"
+  },
+  "ui": {
+    "panel_wood_9slice": "panel_wood_9slice.png",
+    "panel_neon_9slice": "panel_neon_9slice.png",
+    "panel_obsidian_9slice": "panel_obsidian_9slice.png",
+    "btn_wood_9slice": "btn_wood_9slice.png",
+    "btn_neon_9slice": "btn_neon_9slice.png",
+    "btn_obsidian_9slice": "btn_obsidian_9slice.png",
+    "slot_common": "slot_common.png",
+    "slot_rare": "slot_rare.png",
+    "slot_epic": "slot_epic.png",
+    "slot_legendary": "slot_legendary.png",
+    "boss_bar_frame": "boss_bar_frame.png",
+    "minimap_frame": "minimap_frame.png"
+  },
+  "bumpMaps": {
+    "bump_ground_128": "bump_ground_128.png",
+    "bump_cobble_128": "bump_cobble_128.png",
+    "bump_dungeon_128": "bump_dungeon_128.png",
+    "bump_water_128": "bump_water_128.png",
+    "bump_wood_128": "bump_wood_128.png"
+  }
 }

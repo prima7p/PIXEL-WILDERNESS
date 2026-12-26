@@ -1,10 +1,13 @@
 import * as THREE from 'three';
 import { toWorldX, toWorldZ } from '../core/constants.ts';
+import type { InstantiatedModel } from '../core/AssetLoader.ts';
 import type { MonsterState } from '../core/types.ts';
 import type { VoxelModels } from '../world/VoxelModels.ts';
 
 /**
  * 64-Bit Low-Poly 3D Monsters (16 Biome Monsters) & 5 Colossal 3D Bosses.
+ * Supports custom `.glb` / `.gltf` overrides (`monster_<type>` or `<type>`)
+ * from `/assets/manifest.json` with automatic fallback to procedural meshes.
  */
 export class VoxelMonster {
   public readonly uid: string;
@@ -13,6 +16,9 @@ export class VoxelMonster {
   public readonly root = new THREE.Group();
   private readonly body = new THREE.Group();
   private readonly models: VoxelModels;
+  private customModel: InstantiatedModel | null = null;
+  private activeAction: THREE.AnimationAction | null = null;
+  private activeClipName: string | null = null;
   private wings: THREE.Object3D[] = [];
   private unitPlate: THREE.Sprite;
   private displayName: string;
@@ -23,6 +29,8 @@ export class VoxelMonster {
   private targetYaw = 0;
   private phase = Math.random() * Math.PI * 2;
   private state = 'idle';
+  private hitFlashTimer = 0;
+  private readonly savedEmissive = new Map<THREE.MeshStandardMaterial, { hex: number; intensity: number }>();
 
   constructor(models: VoxelModels, data: MonsterState) {
     this.models = models;
@@ -59,6 +67,13 @@ export class VoxelMonster {
   }
 
   private _buildMonster64(): void {
+    const custom = this.models.assets.instantiateModel([`monster_${this.type}`, this.type]);
+    if (custom) {
+      this.customModel = custom;
+      this.body.add(custom.root);
+      return;
+    }
+
     const m = this.models;
     const styles: Record<string, { color: number; hi: number; eye: number; kind: string }> = {
       slime: { color: 0x22c55e, hi: 0x86efac, eye: 0x052e16, kind: 'slime' },
@@ -222,11 +237,80 @@ export class VoxelMonster {
       );
     }
 
-    if (data.state === 'take_damage') this.body.scale.set(1.14, 0.86, 1.14);
-    else this.body.scale.set(1, 1, 1);
+    if (data.state === 'take_damage') {
+      this.body.scale.set(1.14, 0.86, 1.14);
+      this.triggerHitFlash(0.085);
+    } else {
+      this.body.scale.set(1, 1, 1);
+    }
+  }
+
+  public triggerHitFlash(duration = 0.095, soft = false): void {
+    this.hitFlashTimer = Math.max(this.hitFlashTimer, soft ? duration * 0.75 : duration);
+    this.body.traverse((obj) => {
+      if (!(obj as THREE.Mesh).isMesh) return;
+      const mats = Array.isArray((obj as THREE.Mesh).material)
+        ? ((obj as THREE.Mesh).material as THREE.Material[])
+        : [(obj as THREE.Mesh).material as THREE.Material];
+      for (const mat of mats) {
+        const std = mat as THREE.MeshStandardMaterial;
+        if (!std || !std.emissive) continue;
+        if (!this.savedEmissive.has(std)) {
+          this.savedEmissive.set(std, { hex: std.emissive.getHex(), intensity: std.emissiveIntensity ?? 1 });
+        }
+        std.emissive.setHex(soft ? 0xfbbf24 : 0xffffff);
+        std.emissiveIntensity = soft ? 0.38 : 0.85;
+      }
+    });
+  }
+
+  private _playCustomClip(state: string): void {
+    if (!this.customModel?.mixer || this.customModel.clips.size === 0) return;
+    const mapped = this.customModel.animMap[state]?.toLowerCase();
+    const aliases: Record<string, string[]> = {
+      idle: ['idle', 'stand'],
+      patrol: ['walk', 'move', 'idle'],
+      chase: ['run', 'chase', 'walk'],
+      attack: ['attack', 'bite', 'slash'],
+      take_damage: ['hurt', 'hit', 'damage']
+    };
+    const candidates = [mapped, state.toLowerCase(), ...(aliases[state] || ['idle'])].filter(
+      (v): v is string => Boolean(v)
+    );
+    let chosen: THREE.AnimationClip | undefined;
+    for (const c of candidates) {
+      chosen = this.customModel.clips.get(c);
+      if (chosen) break;
+      for (const [k, clip] of this.customModel.clips.entries()) {
+        if (k.includes(c)) {
+          chosen = clip;
+          break;
+        }
+      }
+      if (chosen) break;
+    }
+    if (!chosen || this.activeClipName === chosen.name) return;
+    const nextAction = this.customModel.mixer.clipAction(chosen);
+    nextAction.reset().fadeIn(0.12).play();
+    if (this.activeAction && this.activeAction !== nextAction) {
+      this.activeAction.fadeOut(0.12);
+    }
+    this.activeAction = nextAction;
+    this.activeClipName = chosen.name;
   }
 
   update(dtSec: number): void {
+    if (this.hitFlashTimer > 0) {
+      this.hitFlashTimer -= dtSec;
+      if (this.hitFlashTimer <= 0) {
+        for (const [std, prev] of this.savedEmissive.entries()) {
+          std.emissive.setHex(prev.hex);
+          std.emissiveIntensity = prev.intensity;
+        }
+        this.savedEmissive.clear();
+      }
+    }
+
     this.root.position.lerp(this.targetPos, Math.min(1, dtSec * 12));
     const diff = Math.atan2(Math.sin(this.targetYaw - this.body.rotation.y), Math.cos(this.targetYaw - this.body.rotation.y));
     this.body.rotation.y += diff * Math.min(1, dtSec * 10);
@@ -234,8 +318,10 @@ export class VoxelMonster {
     const speed = this.state === 'chase' || this.state === 'attack' ? 9 : 4;
     this.phase += dtSec * speed;
 
-    // Squash & stretch bounce for Slimes, floating bob for others
-    if (this.type.includes('slime')) {
+    if (this.customModel?.mixer) {
+      this._playCustomClip(this.state);
+      this.customModel.mixer.update(dtSec);
+    } else if (this.type.includes('slime')) {
       const bounce = Math.abs(Math.sin(this.phase));
       this.body.position.y = bounce * 0.24;
       this.body.scale.set(1 + (1 - bounce) * 0.12, 0.9 + bounce * 0.18, 1 + (1 - bounce) * 0.12);

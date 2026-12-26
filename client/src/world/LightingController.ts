@@ -1,6 +1,8 @@
 import * as THREE from 'three';
 import { BIOME_FOG_COLORS } from '../core/constants.ts';
 
+export type VisualThemeMode = 'classic' | 'neon' | 'obsidian';
+
 /**
  * Dynamic 3D Lighting & Fog Controller.
  * Drives Ambient + Hemisphere + Directional Sun/Moon light (with lightweight shadow map
@@ -12,12 +14,19 @@ export class LightingController {
   private readonly hemi: THREE.HemisphereLight;
   private readonly sun: THREE.DirectionalLight;
   private readonly playerLantern: THREE.PointLight;
+  private readonly neonCyan: THREE.PointLight;
+  private readonly neonMagenta: THREE.PointLight;
   private readonly fog: THREE.Fog;
 
   private currentBiome = 'green_forest';
   private timeOfDay = 0.3;
+  public themeMode: VisualThemeMode = 'classic';
   private readonly skyColor = new THREE.Color(0x7cb8d8);
   private readonly targetSkyColor = new THREE.Color(0x7cb8d8);
+
+  public get neonMode(): boolean {
+    return this.themeMode === 'neon';
+  }
 
   constructor(scene: THREE.Scene) {
     this.scene = scene;
@@ -41,11 +50,23 @@ export class LightingController {
     this.playerLantern = new THREE.PointLight(0xffd27d, 0, 9.5, 1.6);
     this.playerLantern.position.set(80, 1.8, 80);
 
+    // Dual electric rim lights activated in Neon 64-Bit Mode!
+    this.neonCyan = new THREE.PointLight(0x22d3ee, 0, 16, 1.3);
+    this.neonMagenta = new THREE.PointLight(0xe879f9, 0, 16, 1.3);
+
     this.fog = new THREE.Fog(0x7cb8d8, 28, 62);
     this.scene.fog = this.fog;
     this.scene.background = this.skyColor;
 
-    this.scene.add(this.ambient, this.hemi, this.sun, this.sun.target, this.playerLantern);
+    this.scene.add(this.ambient, this.hemi, this.sun, this.sun.target, this.playerLantern, this.neonCyan, this.neonMagenta);
+  }
+
+  setNeonMode(enabled: boolean): void {
+    this.themeMode = enabled ? 'neon' : 'classic';
+  }
+
+  setThemeMode(mode: VisualThemeMode): void {
+    this.themeMode = mode;
   }
 
   setState(timeOfDay: number, biome: string): void {
@@ -75,15 +96,81 @@ export class LightingController {
     this.sun.target.position.set(focusX, 0, focusZ);
     this.sun.target.updateMatrixWorld();
 
+    if (this.themeMode === 'neon') {
+      // Dramatic Neon 64-Bit Arcade / Cyber-Arcane Lighting!
+      this.sun.intensity = 0.78;
+      this.sun.color.setHex(0x8be9fd);
+      this.ambient.intensity = 0.42;
+      this.ambient.color.setHex(0x8b5cf6);
+      this.hemi.intensity = 0.52;
+      this.hemi.color.setHex(0x38bdf8);
+      this.hemi.groundColor.setHex(0x3b0764);
+
+      this.playerLantern.position.set(focusX, 1.8, focusZ);
+      this.playerLantern.intensity = 1.6;
+      this.playerLantern.color.setHex(0x38bdf8);
+
+      this.neonCyan.color.setHex(0x22d3ee);
+      this.neonCyan.position.set(focusX - 4.5, 3.2, focusZ + 3.5);
+      this.neonCyan.intensity = 2.6;
+      this.neonMagenta.color.setHex(0xe879f9);
+      this.neonMagenta.position.set(focusX + 4.5, 3.2, focusZ - 3.5);
+      this.neonMagenta.intensity = 2.4;
+
+      this.targetSkyColor.setHex(0x0d0a24);
+      this.skyColor.lerp(this.targetSkyColor, Math.min(1, dtSec * 4.5));
+      this.fog.color.copy(this.skyColor);
+      this.fog.near = 18;
+      this.fog.far = 52;
+      return;
+    }
+
+    if (this.themeMode === 'obsidian') {
+      // Dark Dungeon Boss Raid Atmosphere (Violet Rim + Molten Ember Torchlight!)
+      this.sun.intensity = 0.65;
+      this.sun.color.setHex(0xfb923c);
+      this.ambient.intensity = 0.36;
+      this.ambient.color.setHex(0x7e22ce);
+      this.hemi.intensity = 0.45;
+      this.hemi.color.setHex(0xa855f7);
+      this.hemi.groundColor.setHex(0x1f0c18);
+
+      this.playerLantern.position.set(focusX, 1.8, focusZ);
+      this.playerLantern.intensity = 2.2;
+      this.playerLantern.color.setHex(0xf97316);
+
+      this.neonCyan.color.setHex(0xa855f7);
+      this.neonCyan.position.set(focusX - 4.5, 3.4, focusZ + 3.0);
+      this.neonCyan.intensity = 2.3;
+      this.neonMagenta.color.setHex(0xf97316);
+      this.neonMagenta.position.set(focusX + 4.5, 2.8, focusZ - 3.0);
+      this.neonMagenta.intensity = 2.1;
+
+      this.targetSkyColor.setHex(0x130a1e);
+      this.skyColor.lerp(this.targetSkyColor, Math.min(1, dtSec * 4.5));
+      this.fog.color.copy(this.skyColor);
+      this.fog.near = 16;
+      this.fog.far = 48;
+      return;
+    }
+
+    // Classic 64-Bit Daylight/Night Lighting (warm golden dawn/dusk + lush teal-emerald bounce!)
+    this.ambient.color.setHex(isDawn ? 0xffe4c4 : isDusk ? 0xffcaa6 : 0xffffff);
+    this.hemi.color.setHex(isDawn ? 0xffdfba : isDusk ? 0xffb380 : 0xccecff);
+    this.hemi.groundColor.setHex(0x3b613c);
+    this.playerLantern.color.setHex(0xffd27d);
+    this.neonCyan.intensity = 0;
+    this.neonMagenta.intensity = 0;
+
     // Blend light intensities
-    this.sun.intensity = THREE.MathUtils.lerp(1.25, 0.36, nightFactor);
-    this.sun.color.setHex(isDusk ? 0xff9f59 : nightFactor > 0.6 ? 0x8bb4ff : 0xfff6dc);
-    this.ambient.intensity = THREE.MathUtils.lerp(0.56, 0.22, nightFactor);
-    this.hemi.intensity = THREE.MathUtils.lerp(0.55, 0.2, nightFactor);
+    this.sun.intensity = THREE.MathUtils.lerp(1.32, 0.38, nightFactor);
+    this.sun.color.setHex(isDusk ? 0xff9f59 : isDawn ? 0xffd28a : nightFactor > 0.6 ? 0x8bb4ff : 0xfff5d6);
+    this.ambient.intensity = THREE.MathUtils.lerp(0.62, 0.25, nightFactor);
+    this.hemi.intensity = THREE.MathUtils.lerp(0.6, 0.24, nightFactor);
 
     // Player lantern activates softly at dusk/night or in dungeon
     this.playerLantern.position.set(focusX, 1.8, focusZ);
-    this.playerLantern.intensity = nightFactor * 2.1;
+    this.playerLantern.intensity = nightFactor * 2.2;
 
     // Smooth Sky & Fog transition per biome + time of day
     const dayFogHex = BIOME_FOG_COLORS[this.currentBiome] ?? 0x7cb8d8;
@@ -91,6 +178,8 @@ export class LightingController {
     this.targetSkyColor.setHex(dayFogHex).lerp(nightFogColor, nightFactor * 0.88);
     if (isDusk) {
       this.targetSkyColor.lerp(new THREE.Color(0xc26138), 0.35);
+    } else if (isDawn) {
+      this.targetSkyColor.lerp(new THREE.Color(0xe8a468), 0.24);
     }
 
     this.skyColor.lerp(this.targetSkyColor, Math.min(1, dtSec * 3.5));

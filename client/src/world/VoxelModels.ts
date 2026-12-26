@@ -1,17 +1,21 @@
 import * as THREE from 'three';
+import type { AssetLoader } from '../core/AssetLoader.ts';
 import type { TextureFactory } from '../core/TextureFactory.ts';
 
 /**
  * 64-Bit Low-Poly 3D Model Factory (N64 / Valheim / Tunic retro-modern aesthetic).
  * Uses sculpted low-poly primitives (Cylinders, Cones, Dodecahedrons, Octahedrons,
- * Torus coils) with flatShading + 64x64 crisp pixel textures.
+ * Torus coils) with flatShading + 64x64 crisp pixel textures, and seamlessly loads
+ * user-provided `.glb` / `.gltf` models registered in `/assets/manifest.json`.
  */
 export class VoxelModels {
-  private readonly textures: TextureFactory;
+  public readonly textures: TextureFactory;
+  public readonly assets: AssetLoader;
   private readonly colorMatCache = new Map<string, THREE.MeshLambertMaterial>();
 
-  constructor(textures: TextureFactory) {
+  constructor(textures: TextureFactory, assets: AssetLoader) {
     this.textures = textures;
+    this.assets = assets;
   }
 
   mat(color: number, emissive = 0x000000, opacity = 1): THREE.MeshLambertMaterial {
@@ -58,7 +62,26 @@ export class VoxelModels {
   }
 
   // === 14 64-BIT LOW-POLY RESOURCE NODES ===
+  createResourceVisual(type: string): { group: THREE.Group; mixer?: THREE.AnimationMixer } {
+    const custom = this.assets.instantiateModel([`resource_${type}`, type]);
+    if (custom) {
+      if (custom.mixer && custom.clips.size > 0) {
+        const idleClip = custom.clips.get('idle') || custom.clips.values().next().value;
+        if (idleClip) {
+          custom.mixer.clipAction(idleClip).play();
+          // Desync start phase so neighboring trees/bushes sway organically!
+          custom.mixer.update(Math.random() * idleClip.duration);
+        }
+      }
+      return { group: custom.root, mixer: custom.mixer };
+    }
+    return { group: this.createResourceMesh(type) };
+  }
+
   createResourceMesh(type: string): THREE.Group {
+    const custom = this.assets.instantiateModel([`resource_${type}`, type]);
+    if (custom) return custom.root;
+
     const g = new THREE.Group();
     const bark = this.textures.getVoxelMaterial('wood_bark');
     const oakLeaves = this.textures.getVoxelMaterial('leaves_oak');
@@ -162,7 +185,24 @@ export class VoxelModels {
   }
 
   // === 10 64-BIT LOW-POLY BASE BUILDINGS & 6 CASTLE TOWERS ===
-  createBuildingMesh(type: string): { root: THREE.Group; animPart?: THREE.Object3D; turretHead?: THREE.Object3D } {
+  createBuildingMesh(type: string): { root: THREE.Group; animPart?: THREE.Object3D; turretHead?: THREE.Object3D; mixer?: THREE.AnimationMixer } {
+    const custom = this.assets.instantiateModel([`building_${type}`, type]);
+    if (custom) {
+      if (custom.mixer && custom.clips.size > 0) {
+        const idleClip = custom.clips.get('idle') || custom.clips.values().next().value;
+        if (idleClip) {
+          custom.mixer.clipAction(idleClip).play();
+          custom.mixer.update(Math.random() * idleClip.duration);
+        }
+      }
+      return {
+        root: custom.root,
+        animPart: custom.animPart,
+        turretHead: custom.turretHead,
+        mixer: custom.mixer
+      };
+    }
+
     const root = new THREE.Group();
     const plank = this.textures.getVoxelMaterial('wood_plank');
     const stone = this.textures.getVoxelMaterial('stone_block');

@@ -3,8 +3,16 @@ import type { GameSettings, RoomState } from '../core/types.ts';
 import type { NetworkClient } from '../network/NetworkClient.ts';
 import type { AudioEngine } from '../systems/AudioEngine.ts';
 import type { GameWorld3D } from '../scenes/GameWorld3D.ts';
+import type { VisualThemeMode } from '../world/LightingController.ts';
 import type { HUD3D } from './HUD3D.ts';
 import type { Panels3D } from './Panels3D.ts';
+
+const CLASS_META: Record<string, { label: string; perks: string[]; accent: string }> = {
+  ranger:  { label: 'RANGER',   perks: ['⚡ +Speed', '🏹 +Bow'],       accent: '#4ade80' },
+  knight:  { label: 'KNIGHT',   perks: ['❤ +Max HP', '⚔ +Melee'],      accent: '#60a5fa' },
+  mage:    { label: 'ARCANIST', perks: ['✨ +Stamina', '📘 +XP'],      accent: '#c084fc' },
+  builder: { label: 'ENGINEER', perks: ['⛏ +Gather', '🏰 +Base HP'],  accent: '#fb923c' }
+};
 
 /**
  * Coordinates Main Menu, Auth (Guest/Login/Register), Create/Join Room,
@@ -13,6 +21,9 @@ import type { Panels3D } from './Panels3D.ts';
 export class MenuController3D {
   public activeScreen = 'screen-main-menu';
   public selectedSkin = 'emerald';
+  private pendingConfirm: (() => void) | null = null;
+  private menuFxTick = 0;
+  private menuParticles: Array<{ x: number; y: number; vx: number; vy: number; sz: number; ph: number }> = [];
 
   constructor(
     private readonly network: NetworkClient,
@@ -30,6 +41,44 @@ export class MenuController3D {
     this._bindInGameButtons();
     this._bindSettings();
     this._bindHotkeys();
+    this._bindConfirmModal();
+    this._bindMenuVisualPolish();
+  }
+
+  private _bindConfirmModal(): void {
+    document.getElementById('btn-confirm-no')?.addEventListener('click', () => {
+      this.pendingConfirm = null;
+      document.getElementById('panel-confirm')?.classList.add('hidden');
+    });
+    document.getElementById('btn-confirm-yes')?.addEventListener('click', () => {
+      const fn = this.pendingConfirm;
+      this.pendingConfirm = null;
+      document.getElementById('panel-confirm')?.classList.add('hidden');
+      fn?.();
+    });
+  }
+
+  confirmAction(title: string, message: string, onConfirm: () => void): void {
+    document.getElementById('confirm-title')!.textContent = title;
+    document.getElementById('confirm-message')!.textContent = message;
+    this.pendingConfirm = onConfirm;
+    document.getElementById('panel-confirm')!.classList.remove('hidden');
+  }
+
+  private async _runBtnState(btn: HTMLElement | null, task: () => Promise<boolean>): Promise<void> {
+    if (!btn) { await task(); return; }
+    btn.classList.remove('is-error', 'is-success');
+    btn.classList.add('is-loading');
+    try {
+      const ok = await task();
+      btn.classList.remove('is-loading');
+      btn.classList.add(ok ? 'is-success' : 'is-error');
+      window.setTimeout(() => btn.classList.remove('is-success', 'is-error'), 1100);
+    } catch {
+      btn.classList.remove('is-loading');
+      btn.classList.add('is-error');
+      window.setTimeout(() => btn.classList.remove('is-error'), 1100);
+    }
   }
 
   toast(message: string, type = 'info'): void {
@@ -59,10 +108,12 @@ export class MenuController3D {
     el.classList.remove('hidden');
     if (id === 'panel-inventory') this.panels.renderInventory();
     if (id === 'panel-crafting') this.panels.renderCrafting();
+    if (id === 'panel-shop') this.panels.renderShop();
     if (id === 'panel-building') this.panels.renderBuildingPalette();
     if (id === 'panel-quests') this.panels.renderQuests();
     if (id === 'panel-map') this.panels.renderWorldMap();
     if (id === 'panel-character') this.panels.renderCharacterStats();
+    if (id === 'panel-dialog') this.panels.openGuideDialog('intro');
   }
 
   toggleModal(id: string): void {
@@ -95,11 +146,13 @@ export class MenuController3D {
       (document.getElementById('input-hero-name') as HTMLInputElement).value = profile.name || user.username;
       (document.getElementById('select-hero-class') as HTMLSelectElement).value = profile.characterClass || 'ranger';
       this._selectSkin(profile.skinColor || 'emerald');
+      this._syncHeroPreview();
     } else {
       pill.textContent = 'Not Signed In';
       pill.classList.remove('online');
       saveBtn.classList.add('hidden');
       outBtn.classList.add('hidden');
+      this._syncHeroPreview();
     }
   }
 
@@ -138,6 +191,166 @@ export class MenuController3D {
   private _selectSkin(id: string): void {
     this.selectedSkin = id;
     document.querySelectorAll<HTMLElement>('.skin-swatch').forEach((s) => s.classList.toggle('selected', s.dataset.skin === id));
+    this._syncHeroPreview();
+  }
+
+  private _bindMenuVisualPolish(): void {
+    // 1. Live 3-Theme Switcher on Main Menu (updates UI + 3D Island Lighting + Floating VFX!)
+    document.querySelectorAll<HTMLElement>('[data-menu-theme]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const mode = (btn.dataset.menuTheme || 'classic') as VisualThemeMode;
+        this.audio.unlock();
+        this.getWorld()?.setVisualTheme(mode);
+      });
+    });
+
+    // 2. Live Hero Class / Skin Preview sync (updates 64x64 pixel canvas + 3D Hero standing on Island!)
+    document.getElementById('select-hero-class')?.addEventListener('change', () => {
+      this.audio.playSfx('ui_click');
+      this._syncHeroPreview();
+    });
+    this._syncHeroPreview();
+
+    // 3. Lightweight Pixel Firefly / Ember Canvas Overlay while on Main Menu
+    const fxCanvas = document.getElementById('menu-fx-canvas') as HTMLCanvasElement | null;
+    if (!fxCanvas) return;
+    const ctx = fxCanvas.getContext('2d');
+    if (!ctx) return;
+
+    const resize = () => {
+      fxCanvas.width = Math.max(320, Math.floor(window.innerWidth / 2));
+      fxCanvas.height = Math.max(200, Math.floor(window.innerHeight / 2));
+    };
+    resize();
+    window.addEventListener('resize', resize);
+
+    this.menuParticles = Array.from({ length: 44 }, () => ({
+      x: Math.random() * fxCanvas.width,
+      y: Math.random() * fxCanvas.height,
+      vx: (Math.random() - 0.5) * 0.25,
+      vy: -0.22 - Math.random() * 0.45,
+      sz: Math.random() > 0.65 ? 3 : 2,
+      ph: Math.random() * Math.PI * 2
+    }));
+
+    const animateMenuVfx = () => {
+      requestAnimationFrame(animateMenuVfx);
+      if (this.activeScreen !== 'screen-main-menu') return;
+      this.menuFxTick++;
+
+      const W = fxCanvas.width;
+      const H = fxCanvas.height;
+      ctx.clearRect(0, 0, W, H);
+      const isNeon = document.body.classList.contains('theme-neon');
+      const isObsidian = document.body.classList.contains('theme-obsidian');
+
+      for (let i = 0; i < this.menuParticles.length; i++) {
+        const p = this.menuParticles[i];
+        p.x += p.vx + Math.sin(this.menuFxTick * 0.025 + p.ph) * 0.28;
+        p.y += p.vy;
+        if (p.y < -6) { p.y = H + 4; p.x = Math.random() * W; }
+        if (p.x < -6) p.x = W + 4;
+        if (p.x > W + 6) p.x = -4;
+
+        const alpha = (0.35 + Math.sin(this.menuFxTick * 0.06 + p.ph) * 0.35).toFixed(2);
+        const col = isNeon
+          ? (i % 2 === 0 ? `rgba(34,211,238,${alpha})` : `rgba(232,121,249,${alpha})`)
+          : isObsidian
+            ? (i % 2 === 0 ? `rgba(192,132,252,${alpha})` : `rgba(251,146,60,${alpha})`)
+            : (i % 3 === 0 ? `rgba(251,146,60,${alpha})` : `rgba(253,224,71,${alpha})`);
+        ctx.fillStyle = col;
+        ctx.fillRect(Math.round(p.x), Math.round(p.y), p.sz, p.sz);
+      }
+
+      // Gently animate breathing on the 64x64 Hero Preview Portrait every 12 frames
+      if (this.menuFxTick % 12 === 0) {
+        this._drawHeroPortrait(Math.floor(this.menuFxTick / 12) % 2);
+      }
+    };
+    requestAnimationFrame(animateMenuVfx);
+  }
+
+  private _syncHeroPreview(): void {
+    const cls = (document.getElementById('select-hero-class') as HTMLSelectElement | null)?.value || 'ranger';
+    const meta = CLASS_META[cls] || CLASS_META.ranger;
+    const perksEl = document.getElementById('hero-class-perks');
+    if (perksEl) {
+      perksEl.innerHTML = meta.perks.map((p) => `<span>${p}</span>`).join('');
+    }
+    const stageTag = document.getElementById('hero-stage-tag');
+    if (stageTag) {
+      stageTag.textContent = `${meta.label} • LIVE 3D HERO ISLAND`;
+    }
+    this.getWorld()?.setMenuPreviewHero(cls);
+    this._drawHeroPortrait(0);
+  }
+
+  private _drawHeroPortrait(breath: number): void {
+    const cv = document.getElementById('menu-hero-preview') as HTMLCanvasElement | null;
+    if (!cv) return;
+    const c = cv.getContext('2d');
+    if (!c) return;
+    const cls = (document.getElementById('select-hero-class') as HTMLSelectElement | null)?.value || 'ranger';
+    const tunic = SKIN_HEX[this.selectedSkin] || '#48c774';
+    c.imageSmoothingEnabled = false;
+    c.clearRect(0, 0, 64, 64);
+
+    const px = (x: number, y: number, w: number, h: number, col: string) => {
+      c.fillStyle = col;
+      c.fillRect(Math.round(x), Math.round(y), Math.round(w), Math.round(h));
+    };
+
+    const b = breath ? 1 : 0;
+    // Soft ground shadow
+    px(18, 54, 28, 5, 'rgba(0,0,0,0.45)');
+    // Boots & legs
+    px(22, 44, 7, 11, '#292524');
+    px(35, 44, 7, 11, '#292524');
+    px(21, 51, 9, 4, '#57361d');
+    px(34, 51, 9, 4, '#57361d');
+    // Tunic & armor torso
+    px(19, 27 + b, 26, 18, tunic);
+    px(19, 27 + b, 26, 3, 'rgba(255,255,255,0.28)');
+    px(19, 39 + b, 26, 3, '#452714'); // leather belt
+    px(29, 39 + b, 6, 3, '#facc15');  // gold buckle
+    // Arms
+    px(14, 29 + b, 5, 13, tunic);
+    px(45, 29 + b, 5, 13, tunic);
+    px(14, 40 + b, 5, 4, '#f4c7a1');
+    px(45, 40 + b, 5, 4, '#f4c7a1');
+    // Head & eyes
+    px(21, 12 + b, 22, 16, '#f4c7a1');
+    px(25, 19 + b, 4, 4, '#0f172a');
+    px(35, 19 + b, 4, 4, '#0f172a');
+    px(26, 20 + b, 1, 1, '#ffffff');
+    px(36, 20 + b, 1, 1, '#ffffff');
+
+    // Class-distinctive headgear & weapon!
+    if (cls === 'ranger') {
+      px(18, 8 + b, 28, 7, '#166534');
+      px(22, 5 + b, 20, 4, '#22c55e');
+      px(40, 4 + b, 4, 6, '#ef4444'); // feather
+      px(49, 18 + b, 3, 28, '#92400e'); // bow arc
+      px(52, 22 + b, 2, 20, '#d6d3d1'); // bowstring
+    } else if (cls === 'knight') {
+      px(19, 7 + b, 26, 9, '#94a3b8');
+      px(21, 9 + b, 22, 3, '#e2e8f0');
+      px(29, 3 + b, 6, 6, '#ef4444'); // plume
+      px(48, 12 + b, 5, 24, '#e2e8f0'); // broadsword
+      px(45, 34 + b, 11, 3, '#facc15');
+    } else if (cls === 'mage') {
+      px(16, 10 + b, 32, 4, '#581c87');
+      px(21, 4 + b, 22, 7, '#7e22ce');
+      px(26, 1 + b, 12, 4, '#a855f7');
+      px(48, 14 + b, 3, 34, '#78350f'); // staff
+      px(46, 9 + b, 7, 7, '#38bdf8');   // arcane crystal
+      px(48, 11 + b, 3, 3, '#ffffff');
+    } else {
+      px(18, 8 + b, 28, 7, '#d97706'); // builder helmet
+      px(21, 5 + b, 22, 4, '#fbbf24');
+      px(48, 18 + b, 3, 26, '#78350f'); // hammer handle
+      px(44, 14 + b, 11, 7, '#cbd5e1'); // hammer head
+    }
   }
 
   private _bindAuth(): void {
@@ -199,9 +412,11 @@ export class MenuController3D {
     });
 
     document.getElementById('btn-signout')!.addEventListener('click', () => {
-      this.network.clearSession();
-      this.syncAuthStatus();
-      this.toast('Signed out.', 'info');
+      this.confirmAction('SIGN OUT?', 'Keluar dari profil survivor saat ini?', () => {
+        this.network.clearSession();
+        this.syncAuthStatus();
+        this.toast('Signed out.', 'info');
+      });
     });
   }
 
@@ -412,24 +627,50 @@ export class MenuController3D {
       });
     });
 
-    const saveNow = async () => {
-      const res = await this.network.send('game:save');
-      if (res.ok) this.toast(res.message || 'World & inventory saved!', 'success');
-      else this.toast(res.error || 'Save failed.', 'error');
+    const saveNow = async (btn: HTMLElement | null) => {
+      await this._runBtnState(btn, async () => {
+        const res = await this.network.send('game:save');
+        if (res.ok) {
+          this.toast(res.message || 'World & inventory saved!', 'success');
+          return true;
+        }
+        this.toast(res.error || 'Save failed.', 'error');
+        return false;
+      });
     };
-    document.getElementById('btn-hud-save')!.addEventListener('click', saveNow);
-    document.getElementById('btn-pause-save')!.addEventListener('click', saveNow);
+    const hudSaveBtn = document.getElementById('btn-hud-save')!;
+    const pauseSaveBtn = document.getElementById('btn-pause-save')!;
+    hudSaveBtn.addEventListener('click', () => saveNow(hudSaveBtn));
+    pauseSaveBtn.addEventListener('click', () => saveNow(pauseSaveBtn));
+
+    document.getElementById('btn-perf-one')!.addEventListener('click', () => this.getWorld()?.runVfxStudioTest('single'));
+    document.getElementById('btn-perf-stress')!.addEventListener('click', () => this.getWorld()?.runVfxStudioTest('multi'));
+
+    document.getElementById('btn-hud-shop')!.addEventListener('click', () => {
+      this.audio.playSfx('ui_click');
+      this.toggleModal('panel-shop');
+    });
+    document.getElementById('btn-hud-guide')!.addEventListener('click', () => {
+      this.audio.playSfx('ui_click');
+      this.toggleModal('panel-dialog');
+    });
+    document.getElementById('btn-result-continue')!.addEventListener('click', () => {
+      this.audio.playSfx('ui_click');
+      this.closeAllModals();
+    });
     document.getElementById('btn-hud-pause')!.addEventListener('click', () => this.toggleModal('panel-pause'));
     document.getElementById('btn-pause-resume')!.addEventListener('click', () => this.closeAllModals());
     document.getElementById('btn-pause-settings')!.addEventListener('click', () => this.openModal('panel-settings'));
-    document.getElementById('btn-pause-leave')!.addEventListener('click', async () => {
-      await this.network.send('game:save');
-      await this.network.send('room:leave');
-      this.network.currentRoom = null;
-      this.audio.stopBgm();
-      this.getWorld()?.resetWorld();
-      document.getElementById('chat-messages')!.innerHTML = '';
-      this.showScreen('screen-main-menu');
+    document.getElementById('btn-pause-leave')!.addEventListener('click', () => {
+      this.confirmAction('LEAVE TO MAIN MENU?', 'Progres dunia & inventaris akan disimpan otomatis sebelum keluar.', async () => {
+        await this.network.send('game:save');
+        await this.network.send('room:leave');
+        this.network.currentRoom = null;
+        this.audio.stopBgm();
+        this.getWorld()?.resetWorld();
+        document.getElementById('chat-messages')!.innerHTML = '';
+        this.showScreen('screen-main-menu');
+      });
     });
   }
 
@@ -442,17 +683,37 @@ export class MenuController3D {
       this.settings.shadowsEnabled = (document.getElementById('set-shadows') as HTMLInputElement).checked;
       this.settings.showMinimap = (document.getElementById('set-minimap') as HTMLInputElement).checked;
       this.settings.showDamageNumbers = (document.getElementById('set-dmg-nums') as HTMLInputElement).checked;
+      this.settings.uiScale = Number((document.getElementById('set-ui-scale') as HTMLSelectElement).value) || 1.0;
+      this.settings.vfxIntensity = ((document.getElementById('set-vfx-intensity') as HTMLSelectElement).value || 'medium') as 'low' | 'medium' | 'high';
+      this.settings.reducedMotion = (document.getElementById('set-reduced-motion') as HTMLInputElement).checked;
+      this.settings.showPerfOverlay = (document.getElementById('set-perf-overlay') as HTMLInputElement).checked;
 
       this.audio.updateSettings(this.settings);
-      const world = this.getWorld();
-      if (world) {
-        world.renderer.setShadowsEnabled(this.settings.shadowsEnabled);
-        world.vfx.showDamageNumbers = this.settings.showDamageNumbers;
-      }
+      this.getWorld()?.applyVisualSettings(this.settings);
     };
-    ['set-master-vol', 'set-bgm-vol', 'set-sfx-vol', 'set-mute', 'set-shadows', 'set-minimap', 'set-dmg-nums'].forEach((id) => {
+    [
+      'set-master-vol', 'set-bgm-vol', 'set-sfx-vol', 'set-mute',
+      'set-ui-scale', 'set-vfx-intensity', 'set-reduced-motion', 'set-perf-overlay',
+      'set-shadows', 'set-minimap', 'set-dmg-nums'
+    ].forEach((id) => {
       document.getElementById(id)!.addEventListener('input', apply);
       document.getElementById(id)!.addEventListener('change', apply);
+    });
+
+    // Radio button groups in Settings: Theme & Camera Mode
+    document.querySelectorAll<HTMLInputElement>('input[name="set-theme"]').forEach((radio) => {
+      radio.addEventListener('change', () => {
+        if (radio.checked) this.getWorld()?.setVisualTheme(radio.value as VisualThemeMode);
+      });
+    });
+    document.querySelectorAll<HTMLInputElement>('input[name="set-camera"]').forEach((radio) => {
+      radio.addEventListener('change', () => {
+        const w = this.getWorld();
+        if (radio.checked && w) {
+          const targetMode = radio.value === 'orbit' ? 'orbit' : 'topdown';
+          if (w.camera.mode !== targetMode) w.toggleCameraMode();
+        }
+      });
     });
   }
 
@@ -482,18 +743,29 @@ export class MenuController3D {
         return;
       }
 
+      if (e.key === 'F3') {
+        e.preventDefault();
+        this.settings.showPerfOverlay = !this.settings.showPerfOverlay;
+        (document.getElementById('set-perf-overlay') as HTMLInputElement).checked = this.settings.showPerfOverlay;
+        this.getWorld()?.applyVisualSettings(this.settings);
+        return;
+      }
+
       const k = e.key.toLowerCase();
       if (k === 'i') this.toggleModal('panel-inventory');
       else if (k === 'c') this.toggleModal('panel-crafting');
+      else if (k === 't') this.toggleModal('panel-shop');
       else if (k === 'b') this.toggleModal('panel-building');
       else if (k === 'q') this.toggleModal('panel-quests');
       else if (k === 'm') this.toggleModal('panel-map');
       else if (k === 'p') this.toggleModal('panel-character');
+      else if (k === 'g') this.toggleModal('panel-dialog');
       else if (k === 'f') this.quickConsume(['cooked_meat', 'berries', 'raw_meat', 'water_flask'], 'No food/water in backpack!');
       else if (k === 'h') this.quickConsume(['healing_potion', 'cooked_meat', 'berries'], 'No healing potion or food!');
       else if (e.key >= '1' && e.key <= '8') {
         const idx = Number(e.key) - 1;
         this.hud.selectedHotbarIndex = idx;
+        this.hud.triggerHotbarCooldown(idx);
         this.panels.useSlot(idx);
       }
     });

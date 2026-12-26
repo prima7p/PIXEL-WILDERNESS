@@ -10,6 +10,12 @@
     "typecheck": "tsc --noEmit",
     "build": "tsc --noEmit && vite build",
     "start": "node server/server.js",
+    "generate:models": "node scripts/generate-voxel-glb.mjs",
+    "generate:pixel-art": "node scripts/generate-pixel-art-64bit.mjs --sync-manifest",
+    "generate:sprites": "node scripts/generate-spritesheets-64bit.mjs --sync-manifest",
+    "generate:tilesets": "node scripts/generate-tilesets-64bit.mjs --sync-manifest",
+    "generate:ui": "node scripts/generate-ui-64bit.mjs --sync-manifest",
+    "generate:128bit": "node scripts/generate-128bit-env.mjs --sync-manifest",
     "test": "node --test tests/game.test.js"
   },
   "keywords": [

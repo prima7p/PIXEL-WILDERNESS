@@ -11,25 +11,36 @@ export class VoxelBuilding {
   public readonly uid: string;
   public data: BuildingState;
   public readonly root = new THREE.Group();
+  private readonly visualRoot: THREE.Group;
   private readonly models: VoxelModels;
   private readonly animPart?: THREE.Object3D;
+  private readonly animBaseY: number;
   private readonly turretHead?: THREE.Object3D;
+  private readonly mixer?: THREE.AnimationMixer;
   private readonly light?: THREE.PointLight;
   private readonly hpBar: THREE.Sprite;
   private readonly readyMarker: THREE.Mesh;
   private lastHpPct = -1;
+  private lastHp: number;
   private phase = Math.random() * Math.PI * 2;
   private recoil = 0;
+  private targetTurretYaw: number | null = null;
+  private spawnProgress = 0;
+  private hitShake = 0;
 
   constructor(models: VoxelModels, data: BuildingState) {
     this.models = models;
     this.uid = data.uid;
     this.data = data;
+    this.lastHp = data.hp;
 
     const built = models.createBuildingMesh(data.type);
+    this.visualRoot = built.root;
     this.animPart = built.animPart;
+    this.animBaseY = built.animPart ? built.animPart.position.y : 0.42;
     this.turretHead = built.turretHead;
-    this.root.add(built.root);
+    this.mixer = built.mixer;
+    this.root.add(this.visualRoot);
     this.root.position.set(toWorldX(data.x), 0, toWorldZ(data.y));
     this.root.rotation.y = -((data.rotation || 0) * Math.PI) / 180;
     this.root.userData.buildingUid = data.uid;
@@ -62,6 +73,10 @@ export class VoxelBuilding {
   }
 
   updateData(data: BuildingState): void {
+    if (data.hp < this.lastHp) {
+      this.hitShake = 1.0;
+    }
+    this.lastHp = data.hp;
     this.data = data;
     this.root.rotation.y = -((data.rotation || 0) * Math.PI) / 180;
 
@@ -82,17 +97,38 @@ export class VoxelBuilding {
     if (this.turretHead) {
       const tx = toWorldX(targetServerX) - this.root.position.x;
       const tz = toWorldZ(targetServerY) - this.root.position.z;
-      this.turretHead.rotation.y = Math.atan2(tx, tz) - this.root.rotation.y;
+      this.targetTurretYaw = Math.atan2(tx, tz) - this.root.rotation.y;
     }
   }
 
   update(dtSec: number): void {
     this.phase += dtSec * 4.5;
 
-    if (this.animPart) {
+    // Elastic spring pop-in animation when placed/spawned
+    if (this.spawnProgress < 1) {
+      this.spawnProgress = Math.min(1, this.spawnProgress + dtSec * 3.8);
+      const t = this.spawnProgress;
+      const overshoot = 1 + Math.sin(t * Math.PI) * 0.16 * (1 - t * 0.4);
+      const s = t < 1 ? Math.max(0.05, t * overshoot) : 1;
+      this.visualRoot.scale.set(s, s, s);
+    } else if (this.hitShake > 0) {
+      // Damped impact wobble when monsters hit this building
+      this.hitShake = Math.max(0, this.hitShake - dtSec * 4.5);
+      const w = Math.sin(this.hitShake * Math.PI * 5) * this.hitShake;
+      this.visualRoot.rotation.z = w * 0.14;
+      this.visualRoot.scale.set(1 + Math.abs(w) * 0.08, 1 - Math.abs(w) * 0.08, 1 + Math.abs(w) * 0.08);
+    } else if (this.visualRoot.rotation.z !== 0) {
+      this.visualRoot.rotation.z = 0;
+      this.visualRoot.scale.set(1, 1, 1);
+    }
+
+    // Play embedded glTF 2.0 smooth animations (flames, crystals, turret scan, crops, chest lid)
+    if (this.mixer) {
+      this.mixer.update(dtSec);
+    } else if (this.animPart) {
       if (this.data.type === 'magic_tower' || this.data.type === 'ice_tower') {
         this.animPart.rotation.y += dtSec * 2.2;
-        this.animPart.position.y = 0.42 + Math.sin(this.phase) * 0.1;
+        this.animPart.position.y = this.animBaseY + Math.sin(this.phase) * 0.1;
       } else if (this.data.type === 'campfire' || this.data.type === 'torch' || this.data.type === 'fire_tower') {
         const s = 0.92 + Math.sin(this.phase * 3.1) * 0.14;
         this.animPart.scale.set(1, s, 1);
@@ -102,15 +138,26 @@ export class VoxelBuilding {
       }
     }
 
+    // Smoothly track enemy target angle on rotating tower turrets
+    if (this.turretHead && this.targetTurretYaw !== null) {
+      const diff = Math.atan2(
+        Math.sin(this.targetTurretYaw - this.turretHead.rotation.y),
+        Math.cos(this.targetTurretYaw - this.turretHead.rotation.y)
+      );
+      this.turretHead.rotation.y += diff * Math.min(1, dtSec * 15);
+    }
+
     if (this.light && (this.data.type === 'campfire' || this.data.type === 'torch' || this.data.type === 'fire_tower')) {
       const base = this.data.type === 'campfire' ? 2.2 : 1.65;
       this.light.intensity = base + Math.sin(this.phase * 3.5) * 0.35;
     }
 
     if (this.recoil > 0 && this.turretHead) {
-      this.recoil = Math.max(0, this.recoil - dtSec * 6);
-      const bump = 1 + Math.sin(this.recoil * Math.PI) * 0.18;
-      this.turretHead.scale.set(bump, 1 / bump, bump);
+      this.recoil = Math.max(0, this.recoil - dtSec * 5.5);
+      const kick = Math.sin(this.recoil * Math.PI);
+      this.turretHead.scale.set(1 + kick * 0.16, 1 - kick * 0.12, 1 - kick * 0.22);
+    } else if (this.turretHead && this.turretHead.scale.x !== 1) {
+      this.turretHead.scale.set(1, 1, 1);
     }
   }
 }

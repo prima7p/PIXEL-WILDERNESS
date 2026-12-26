@@ -1,4 +1,4 @@
-import { BIOME_COLORS, SERVER_TILE_PX, WORLD_PIXEL_SIZE } from '../core/constants.ts';
+import { BIOME_COLORS, SERVER_TILE_PX, SKIN_HEX, WORLD_PIXEL_SIZE } from '../core/constants.ts';
 import type {
   GameSettings,
   InventoryData,
@@ -103,7 +103,22 @@ export class HUD3D {
   private readonly minimapCanvas = document.getElementById('minimap-canvas') as HTMLCanvasElement;
   private readonly minimapCtx = this.minimapCanvas.getContext('2d')!;
   private readonly minimapBox = document.getElementById('minimap-box')!;
+  private readonly lowHpVignette = document.getElementById('low-hp-vignette')!;
+  private readonly atmoOverlay = document.getElementById('atmosphere-overlay')!;
+  private readonly godraysOverlay = document.getElementById('godrays-overlay')!;
+  private readonly hpGhostEl = document.getElementById('bar-hp-ghost')!;
+  private readonly bossGhostEl = document.getElementById('boss-bar-ghost')!;
+  private readonly dayProgressEl = document.getElementById('hud-day-progress')!;
+  private readonly heroAvatarCanvas = document.getElementById('hud-hero-avatar') as HTMLCanvasElement;
+  private readonly activeLabelEl = document.getElementById('hotbar-active-label')!;
+  private readonly objectiveCompassEl = document.getElementById('hud-objective-compass')!;
+  private readonly interactPromptEl = document.getElementById('hud-interact-prompt')!;
   private announcementTimer: number | null = null;
+  private lastHpPct = 100;
+  private lastBossPct = 100;
+  private lastAvatarSig = '';
+  private radarPulse = 0;
+  private readonly hotbarCdUntil = new Array<number>(8).fill(0);
 
   constructor(
     private readonly getIcons: () => Record<string, string>,
@@ -128,6 +143,11 @@ export class HUD3D {
 
   setVisible(visible: boolean): void {
     this.hudRoot.classList.toggle('hidden', !visible);
+    this.atmoOverlay.classList.toggle('hidden', !visible);
+    if (!visible) {
+      this.lowHpVignette.classList.add('hidden');
+      this.godraysOverlay.classList.add('hidden');
+    }
   }
 
   showAnnouncement(text: string, type = 'info'): void {
@@ -153,6 +173,7 @@ export class HUD3D {
     const el = document.getElementById('hud-quest-tracker');
     if (!el) return;
     const claimable = quests.find((q) => q.completed && !q.claimed);
+    el.classList.toggle('claimable', Boolean(claimable));
     if (claimable) {
       el.textContent = `🎁 Claim Reward: ${claimable.title}!`;
       el.style.borderColor = '#4ade80';
@@ -182,8 +203,21 @@ export class HUD3D {
     document.getElementById('hud-player-name')!.textContent = self.name;
     document.getElementById('hud-level-badge')!.textContent = `LV ${self.level}`;
     document.getElementById('hud-biome-badge')!.textContent = biomeNames[self.biome]?.name || 'Green Forest';
+    this._renderHeroAvatar(self.characterClass || 'ranger', self.skinColor || 'emerald');
 
     this._setBar('hp', self.hp, self.maxHp, `${self.hp}/${self.maxHp}`);
+    const hpPct = Math.max(0, Math.min(100, (self.hp / Math.max(1, self.maxHp)) * 100));
+    if (hpPct > this.lastHpPct) {
+      this.hpGhostEl.style.transition = 'none';
+      this.hpGhostEl.style.width = `${hpPct}%`;
+      void this.hpGhostEl.offsetWidth;
+      this.hpGhostEl.style.transition = '';
+    } else {
+      this.hpGhostEl.style.width = `${hpPct}%`;
+    }
+    this.lastHpPct = hpPct;
+    this.lowHpVignette.classList.toggle('hidden', !(hpPct > 0 && hpPct <= 30));
+
     this._setBar('stamina', self.stamina, self.maxStamina, `${self.stamina}`);
     this._setBar('hunger', self.hunger, self.maxHunger, `${self.hunger}`);
     this._setBar('thirst', self.thirst, self.maxThirst, `${self.thirst}`);
@@ -202,6 +236,19 @@ export class HUD3D {
       document.getElementById('hud-day-phase')!.textContent = `${s.isNight ? '🌙' : '☀'} Day ${s.dayNumber} • ${s.timeLabel} (${s.phase})`;
       document.getElementById('hud-weather')!.textContent = s.weather.toUpperCase();
       document.getElementById('hud-night-alert')!.classList.toggle('hidden', !s.isNight);
+      this.dayProgressEl.style.width = `${Math.max(2, Math.min(100, Math.round((s.timeOfDay ?? 0.3) * 100)))}%`;
+
+      const phaseLower = (s.phase || '').toLowerCase();
+      const atmoClass =
+        self.biome === 'ancient_dungeon' ? 'atmo-dungeon' :
+        self.biome === 'dark_swamp' ? 'atmo-swamp' :
+        self.biome === 'snow_mountain' ? 'atmo-snow' :
+        s.isNight ? 'atmo-night' :
+        phaseLower.includes('dusk') ? 'atmo-dusk' :
+        phaseLower.includes('dawn') ? 'atmo-dawn' : 'atmo-day';
+      this.atmoOverlay.className = `atmosphere-overlay ${atmoClass}`;
+      const showSunbeams = !s.isNight && self.biome !== 'ancient_dungeon' && self.biome !== 'dark_swamp' && s.weather === 'clear';
+      this.godraysOverlay.classList.toggle('hidden', !showSunbeams);
     }
 
     document.getElementById('hud-player-count')!.textContent = `👥 ${snap.players.length} Online`;
@@ -221,15 +268,94 @@ export class HUD3D {
       bossWrap.classList.remove('hidden');
       document.getElementById('boss-bar-name')!.textContent = `☠ BOSS: ${activeBoss.name}`;
       document.getElementById('boss-bar-hp')!.textContent = `${activeBoss.hp} / ${activeBoss.maxHp}`;
-      const pct = Math.max(0, Math.min(100, (activeBoss.hp / activeBoss.maxHp) * 100));
+      const pct = Math.max(0, Math.min(100, (activeBoss.hp / Math.max(1, activeBoss.maxHp)) * 100));
       document.getElementById('boss-bar-fill')!.style.width = `${pct}%`;
+      if (pct > this.lastBossPct) {
+        this.bossGhostEl.style.transition = 'none';
+        this.bossGhostEl.style.width = `${pct}%`;
+        void this.bossGhostEl.offsetWidth;
+        this.bossGhostEl.style.transition = '';
+      } else {
+        this.bossGhostEl.style.width = `${pct}%`;
+      }
+      this.lastBossPct = pct;
     } else {
       bossWrap.classList.add('hidden');
+      this.lastBossPct = 100;
     }
 
     this.minimapBox.classList.toggle('hidden', !settings.showMinimap);
     if (settings.showMinimap) {
       this._renderMinimap(self, snap.players || [], snap.monsters || []);
+    }
+    this._updateObjectiveCompass(self, snap.bosses || []);
+    this._updateInteractPrompt(self);
+  }
+
+  private _updateObjectiveCompass(self: PlayerState, bosses: Array<{ name: string; x: number; y: number }>): void {
+    const visited = new Set(self.stats?.visitedBiomes || ['green_forest']);
+    let target: { label: string; x: number; y: number } | null = null;
+    let bestD = Infinity;
+
+    for (const s of this.overviewMap?.bossShrines || []) {
+      if (!visited.has(s.biome)) {
+        const d = Math.hypot(s.x - self.x, s.y - self.y);
+        if (d < bestD) { bestD = d; target = { label: s.name, x: s.x, y: s.y }; }
+      }
+    }
+    if (!target) {
+      for (const b of bosses) {
+        const d = Math.hypot(b.x - self.x, b.y - self.y);
+        if (d < bestD) { bestD = d; target = { label: `Boss: ${b.name}`, x: b.x, y: b.y }; }
+      }
+    }
+    if (!target || bestD < 96) {
+      this.objectiveCompassEl.classList.add('hidden');
+      return;
+    }
+    const dx = target.x - self.x;
+    const dy = target.y - self.y;
+    const deg = (Math.atan2(dy, dx) * 180) / Math.PI;
+    const dirs = ['→ E', '↘ SE', '↓ S', '↙ SW', '← W', '↖ NW', '↑ N', '↗ NE'];
+    const idx = Math.round(((deg + 360) % 360) / 45) % 8;
+    const distTiles = Math.round(bestD / SERVER_TILE_PX);
+    this.objectiveCompassEl.textContent = `◆ ${dirs[idx]} ${distTiles}m • ${target.label}`;
+    this.objectiveCompassEl.classList.remove('hidden');
+  }
+
+  private _updateInteractPrompt(self: PlayerState): void {
+    const world = this.getWorld();
+    if (!world) {
+      this.interactPromptEl.classList.add('hidden');
+      return;
+    }
+    const sx = self.x / SERVER_TILE_PX;
+    const sz = self.y / SERVER_TILE_PX;
+    let hint: string | null = null;
+
+    for (const b of world.buildings.values()) {
+      if (b.data.type === 'farm_plot' && b.data.state?.ready) {
+        if (Math.hypot(b.root.position.x - sx, b.root.position.z - sz) <= 2.9) {
+          hint = 'Harvest Farm Plot';
+          break;
+        }
+      }
+    }
+    if (!hint) {
+      let bestD = 2.6;
+      for (const r of world.resources.values()) {
+        const d = Math.hypot(r.group.position.x - sx, r.group.position.z - sz);
+        if (d < bestD) {
+          bestD = d;
+          hint = `Gather ${r.data.name}`;
+        }
+      }
+    }
+    if (hint) {
+      this.interactPromptEl.innerHTML = `<kbd>E</kbd> ${hint}`;
+      this.interactPromptEl.classList.remove('hidden');
+    } else {
+      this.interactPromptEl.classList.add('hidden');
     }
   }
 
@@ -245,24 +371,90 @@ export class HUD3D {
       .join('');
 
     const row = document.getElementById('hotbar-slots')!;
+    const now = performance.now();
     row.innerHTML = '';
     for (let i = 0; i < 8; i++) {
       const slot = inventory?.slots?.[i];
+      const def = slot ? itemDefs[slot.itemId] : null;
+      const rarityClass = def?.rarity ? ` rarity-${def.rarity.toLowerCase()}` : '';
       const div = document.createElement('div');
-      div.className = `slot-box${i === this.selectedHotbarIndex ? ' selected' : ''}`;
+      div.className = `slot-box${rarityClass}${i === this.selectedHotbarIndex ? ' selected' : ''}`;
       div.innerHTML = `<span class="slot-key">${i + 1}</span>`;
       if (slot) {
-        const def = itemDefs[slot.itemId];
         div.title = def ? `${def.name} (${def.rarity})\n${def.description}` : slot.itemId;
         if (icons[slot.itemId]) div.innerHTML += `<img src="${icons[slot.itemId]}" alt="${slot.itemId}"/>`;
         if (slot.quantity > 1) div.innerHTML += `<span class="slot-qty">${slot.quantity}</span>`;
       }
+      const remMs = this.hotbarCdUntil[i] - now;
+      if (remMs > 20) {
+        const sweep = document.createElement('span');
+        sweep.className = 'slot-cd-sweep';
+        sweep.style.animationDuration = `${Math.round(remMs)}ms`;
+        div.appendChild(sweep);
+      }
       div.addEventListener('click', () => {
         this.selectedHotbarIndex = i;
+        this.triggerHotbarCooldown(i);
         this.onHotbarActivate(i);
       });
       row.appendChild(div);
     }
+
+    const activeSlot = inventory?.slots?.[this.selectedHotbarIndex];
+    if (activeSlot) {
+      const activeDef = itemDefs[activeSlot.itemId];
+      const label = activeDef ? activeDef.name : activeSlot.itemId.replace(/_/g, ' ');
+      this.activeLabelEl.textContent = `${label}${activeSlot.quantity > 1 ? ` ×${activeSlot.quantity}` : ''}`;
+      this.activeLabelEl.classList.remove('hidden');
+    } else {
+      this.activeLabelEl.classList.add('hidden');
+    }
+  }
+
+  private _renderHeroAvatar(cls: string, skin: string): void {
+    const sig = `${cls}:${skin}`;
+    if (sig === this.lastAvatarSig) return;
+    this.lastAvatarSig = sig;
+    const c = this.heroAvatarCanvas.getContext('2d');
+    if (!c) return;
+    c.imageSmoothingEnabled = false;
+    c.clearRect(0, 0, 44, 44);
+    const tunic = SKIN_HEX[skin] || '#48c774';
+    const px = (x: number, y: number, w: number, h: number, col: string) => {
+      c.fillStyle = col;
+      c.fillRect(x, y, w, h);
+    };
+    // Crisp 64-bit upper-body RPG portrait
+    px(10, 27, 24, 15, tunic);
+    px(10, 27, 24, 3, 'rgba(255,255,255,0.28)');
+    px(13, 11, 18, 16, '#f4c7a1');
+    px(16, 18, 3, 3, '#0f172a');
+    px(25, 18, 3, 3, '#0f172a');
+    px(17, 19, 1, 1, '#ffffff');
+    px(26, 19, 1, 1, '#ffffff');
+    if (cls === 'ranger') {
+      px(10, 7, 24, 6, '#166534'); px(14, 4, 16, 4, '#22c55e'); px(30, 3, 4, 6, '#ef4444');
+    } else if (cls === 'knight') {
+      px(11, 6, 22, 8, '#94a3b8'); px(13, 8, 18, 3, '#e2e8f0'); px(19, 2, 6, 5, '#ef4444');
+    } else if (cls === 'mage') {
+      px(8, 9, 28, 4, '#581c87'); px(13, 4, 18, 6, '#7e22ce'); px(18, 1, 8, 4, '#c084fc');
+    } else {
+      px(10, 7, 24, 6, '#d97706'); px(13, 4, 18, 4, '#fbbf24');
+    }
+  }
+
+  triggerHotbarCooldown(slotIdx: number, durationMs = 420): void {
+    if (slotIdx < 0 || slotIdx >= 8) return;
+    this.hotbarCdUntil[slotIdx] = performance.now() + durationMs;
+    const row = document.getElementById('hotbar-slots');
+    const slotEl = row?.children?.[slotIdx] as HTMLElement | undefined;
+    if (!slotEl) return;
+    slotEl.querySelectorAll('.slot-cd-sweep').forEach((n) => n.remove());
+    const sweep = document.createElement('span');
+    sweep.className = 'slot-cd-sweep';
+    sweep.style.animationDuration = `${durationMs}ms`;
+    slotEl.appendChild(sweep);
+    window.setTimeout(() => sweep.remove(), durationMs + 40);
   }
 
   private _setBar(id: string, val: number, max: number, label: string): void {
@@ -355,11 +547,17 @@ export class HUD3D {
       ctx.fill();
     }
 
-    // 6. Active Monsters & Bosses
+    // 6. Active Monsters & Bosses (with pulsing Boss beacon)
+    this.radarPulse = (this.radarPulse + 0.05) % 1;
     for (const m of monsters) {
       const pt = toCanvas(m.x, m.y);
       if (pt.x < -4 || pt.y < -4 || pt.x > W + 4 || pt.y > H + 4) continue;
       if (m.isBoss) {
+        ctx.strokeStyle = `rgba(239, 68, 68, ${(1 - this.radarPulse) * 0.8})`;
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.arc(pt.x, pt.y, 4 + this.radarPulse * 7, 0, Math.PI * 2);
+        ctx.stroke();
         ctx.fillStyle = '#090c14';
         ctx.fillRect(pt.x - 4, pt.y - 4, 8, 8);
         ctx.fillStyle = '#ef4444';
@@ -370,10 +568,17 @@ export class HUD3D {
       }
     }
 
-    // 7. Players (allies = crisp white/cyan dot; self = bold golden directional pointer!)
+    // 7. Players (allies = crisp white/cyan dot; self = bold golden directional pointer + Radar sonar pulse!)
     for (const p of players) {
       const pt = toCanvas(p.x, p.y);
       if (p.id === self.id) {
+        if (isRadar) {
+          ctx.strokeStyle = `rgba(74, 222, 128, ${(1 - this.radarPulse) * 0.45})`;
+          ctx.lineWidth = 1.25;
+          ctx.beginPath();
+          ctx.arc(pt.x, pt.y, 6 + this.radarPulse * 28, 0, Math.PI * 2);
+          ctx.stroke();
+        }
         ctx.save();
         ctx.translate(pt.x, pt.y);
         const rot =

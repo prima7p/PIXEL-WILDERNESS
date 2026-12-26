@@ -1,13 +1,14 @@
 import * as THREE from 'three';
 import { SKIN_HEX, toWorldX, toWorldZ } from '../core/constants.ts';
+import type { InstantiatedModel } from '../core/AssetLoader.ts';
 import type { PlayerState } from '../core/types.ts';
 import type { VoxelModels } from '../world/VoxelModels.ts';
 
 /**
  * 64-Bit Low-Poly 3D Hero Character (N64 / Valheim / Tunic aesthetic).
- * Articulated tapered limbs, sculpted headgear per class, flowing cape,
- * curved low-poly bow / tapered broadswords / plate armor overlays,
- * all 8 animations, billboard Name Tag, and HP Bar.
+ * Supports custom `.glb` / `.gltf` models (with optional glTF AnimationClips)
+ * from `/assets/manifest.json` (`player_<class>` or `player`) with automatic
+ * fallback to the built-in articulated low-poly hero.
  */
 export class VoxelPlayer {
   public readonly id: number;
@@ -16,18 +17,23 @@ export class VoxelPlayer {
   private readonly bodyGroup = new THREE.Group();
   private readonly models: VoxelModels;
 
-  private head!: THREE.Group;
-  private leftArm!: THREE.Group;
-  private rightArm!: THREE.Group;
-  private leftLeg!: THREE.Mesh;
-  private rightLeg!: THREE.Mesh;
-  private cape!: THREE.Mesh;
+  private customModel: InstantiatedModel | null = null;
+  private activeAction: THREE.AnimationAction | null = null;
+  private activeClipName: string | null = null;
+
+  private head?: THREE.Group;
+  private leftArm?: THREE.Group;
+  private rightArm?: THREE.Group;
+  private leftLeg?: THREE.Mesh;
+  private rightLeg?: THREE.Mesh;
+  private cape?: THREE.Mesh;
   private headgear = new THREE.Group();
   private armorGroup = new THREE.Group();
   private weaponGroup = new THREE.Group();
 
   private unitPlate: THREE.Sprite;
   private lastPlateSig = '';
+  private footAura?: THREE.Mesh;
 
   public targetPos = new THREE.Vector3();
   private targetYaw = 0;
@@ -62,11 +68,47 @@ export class VoxelPlayer {
     this.root.add(this.unitPlate);
     this.lastPlateSig = `${this.lastLabel}:${Math.round(hpRatio * 100)}`;
 
+    // Subtle glowing foot halo under the local Hero so you always stand out cleanly on terrain!
+    if (isLocal) {
+      const auraGeo = new THREE.RingGeometry(0.42, 0.56, 24);
+      const auraMat = new THREE.MeshBasicMaterial({
+        color: 0xfde047,
+        transparent: true,
+        opacity: 0.42,
+        side: THREE.DoubleSide,
+        depthWrite: false
+      });
+      this.footAura = new THREE.Mesh(auraGeo, auraMat);
+      this.footAura.rotation.x = -Math.PI / 2;
+      this.footAura.position.y = 0.04;
+      this.root.add(this.footAura);
+    }
+
     this.sync(data, true);
   }
 
   private _buildBody(): void {
     this.bodyGroup.clear();
+    this.customModel = null;
+    this.activeAction = null;
+    this.activeClipName = null;
+    this.head = undefined;
+    this.leftArm = undefined;
+    this.rightArm = undefined;
+    this.leftLeg = undefined;
+    this.rightLeg = undefined;
+    this.cape = undefined;
+
+    // Check for custom `.glb` / `.gltf` player model first (`player_<class>` or `player`)
+    const custom = this.models.assets.instantiateModel([`player_${this.characterClass}`, 'player']);
+    if (custom) {
+      this.customModel = custom;
+      this.bodyGroup.add(custom.root);
+      this.lastWeapon = null;
+      this.lastArmor = null;
+      return;
+    }
+
     const m = this.models;
     const baseColor = new THREE.Color(SKIN_HEX[this.skinColor] || '#48c774');
     const darkColor = baseColor.clone().multiplyScalar(0.62);
@@ -161,6 +203,7 @@ export class VoxelPlayer {
   }
 
   private _syncEquipment(weapon: string | null | undefined, armor: string | null | undefined): void {
+    if (this.customModel) return;
     const m = this.models;
     const w = weapon || null;
     if (w !== this.lastWeapon) {
@@ -240,6 +283,59 @@ export class VoxelPlayer {
     this.currentAnim = data.anim || 'idle';
   }
 
+  private _playCustomClip(animState: string): boolean {
+    if (!this.customModel?.mixer || this.customModel.clips.size === 0) return false;
+    const mapped = this.customModel.animMap[animState]?.toLowerCase();
+    const fallbackAliases: Record<string, string[]> = {
+      idle: ['idle', 'stand', 'breathing'],
+      walk: ['walk', 'walking', 'move'],
+      run: ['run', 'running', 'sprint', 'walk'],
+      attack: ['attack', 'slash', 'swing', 'hit'],
+      gather: ['gather', 'chop', 'mine', 'attack'],
+      build: ['build', 'gather', 'attack'],
+      hurt: ['hurt', 'hit', 'damage'],
+      death: ['death', 'die', 'dead']
+    };
+    const candidates = [mapped, animState.toLowerCase(), ...(fallbackAliases[animState] || [])].filter(
+      (v): v is string => Boolean(v)
+    );
+
+    let chosen: THREE.AnimationClip | undefined;
+    for (const c of candidates) {
+      const exact = this.customModel.clips.get(c);
+      if (exact) {
+        chosen = exact;
+        break;
+      }
+      for (const [clipKey, clip] of this.customModel.clips.entries()) {
+        if (clipKey.includes(c)) {
+          chosen = clip;
+          break;
+        }
+      }
+      if (chosen) break;
+    }
+
+    if (!chosen) return false;
+    if (this.activeClipName === chosen.name) return true;
+
+    const nextAction = this.customModel.mixer.clipAction(chosen);
+    nextAction.reset();
+    if (animState === 'death') {
+      nextAction.setLoop(THREE.LoopOnce, 1);
+      nextAction.clampWhenFinished = true;
+    } else {
+      nextAction.setLoop(THREE.LoopRepeat, Infinity);
+    }
+    nextAction.fadeIn(0.12).play();
+    if (this.activeAction && this.activeAction !== nextAction) {
+      this.activeAction.fadeOut(0.12);
+    }
+    this.activeAction = nextAction;
+    this.activeClipName = chosen.name;
+    return true;
+  }
+
   update(dtSec: number): void {
     this.root.position.lerp(this.targetPos, Math.min(1, dtSec * 14));
     const diff = Math.atan2(Math.sin(this.targetYaw - this.bodyGroup.rotation.y), Math.cos(this.targetYaw - this.bodyGroup.rotation.y));
@@ -248,8 +344,42 @@ export class VoxelPlayer {
     const speed = this.currentAnim === 'run' ? 14 : this.currentAnim === 'walk' ? 9 : 4;
     this.animPhase += dtSec * speed;
 
+    if (this.footAura) {
+      const pulse = 1 + Math.sin(this.animPhase * 0.6) * 0.08;
+      this.footAura.scale.set(pulse, pulse, 1);
+    }
+
     this.bodyGroup.rotation.x = 0;
     this.bodyGroup.position.y = 0;
+
+    // Custom `.glb` model path: drive glTF AnimationMixer + subtle turn banking
+    if (this.customModel) {
+      const bankTarget = this.currentAnim === 'run' || this.currentAnim === 'walk'
+        ? Math.max(-0.18, Math.min(0.18, -diff * 0.45))
+        : 0;
+      this.bodyGroup.rotation.z += (bankTarget - this.bodyGroup.rotation.z) * Math.min(1, dtSec * 10);
+
+      if (this.customModel.mixer) {
+        this._playCustomClip(this.currentAnim);
+        this.customModel.mixer.update(dtSec);
+        return;
+      }
+      if (this.currentAnim === 'death') {
+        this.bodyGroup.rotation.x = -Math.PI / 2;
+        this.bodyGroup.position.y = 0.22;
+      } else if (this.currentAnim === 'walk' || this.currentAnim === 'run') {
+        this.bodyGroup.position.y = Math.abs(Math.sin(this.animPhase)) * 0.1;
+        this.bodyGroup.rotation.x = this.currentAnim === 'run' ? 0.14 : 0.05;
+      } else if (this.currentAnim === 'hurt') {
+        this.bodyGroup.rotation.x = -0.22;
+      } else {
+        this.bodyGroup.position.y = Math.sin(this.animPhase * 0.7) * 0.03;
+      }
+      return;
+    }
+
+    if (!this.leftLeg || !this.rightLeg || !this.leftArm || !this.rightArm || !this.cape) return;
+
     this.leftLeg.rotation.x = 0;
     this.rightLeg.rotation.x = 0;
     this.leftArm.rotation.x = 0;

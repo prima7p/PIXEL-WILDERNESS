@@ -107,12 +107,28 @@ class PixelWilderness3DApp {
       onToast: (msg, type) => this.menu.toast(msg, type)
     });
 
-    await this.network.loadCatalog();
+    // Update animated Splash Loader progress while catalog & 127 custom assets load!
+    const splashEl = document.getElementById('splash-loader');
+    const splashBar = document.getElementById('splash-bar-fill');
+    const splashStatus = document.getElementById('splash-status');
+    const setSplash = (pct: number, text: string) => {
+      if (splashBar) splashBar.style.width = `${pct}%`;
+      if (splashStatus) splashStatus.textContent = text;
+    };
+    setSplash(32, 'Memuat katalog dunia & 127 aset 3D / 128-Bit...');
+
+    await Promise.all([
+      this.network.loadCatalog(),
+      this.world.loadCustomAssets()
+    ]);
+    setSplash(78, 'Memulihkan profil survivor & koneksi multiplayer...');
     if (await this.network.restoreSession()) {
       try { await this.network.connectSocket(); } catch {}
     }
     this.menu.syncAuthStatus();
     this._bindNetworkToUI();
+    setSplash(100, 'Siap berpetualang!');
+    window.setTimeout(() => splashEl?.classList.add('fade-out'), 240);
   }
 
   private _bindNetworkToUI(): void {
@@ -160,6 +176,7 @@ class PixelWilderness3DApp {
       this.hud.updateInventoryHUD(ev.inventory, this.state.resources, net.catalog?.items || {});
       if (!document.getElementById('panel-inventory')!.classList.contains('hidden')) this.panels.renderInventory();
       if (!document.getElementById('panel-crafting')!.classList.contains('hidden')) this.panels.renderCrafting();
+      if (!document.getElementById('panel-shop')!.classList.contains('hidden')) this.panels.renderShop();
     });
 
     net.on('building:updated', (b: BuildingState) => {
@@ -190,10 +207,20 @@ class PixelWilderness3DApp {
     net.on('player:died', (ev: { playerId: number; cause: string }) => {
       if (ev.playerId === this.state.selfPlayerId) {
         this.hud.showAnnouncement(`You were defeated by ${ev.cause}! Respawning...`, 'danger');
+        this.panels.showMatchResult('defeat', `Defeated by ${ev.cause}`);
       }
     });
-    net.on('player:respawned', (ev: { playerId: number }) => {
-      if (ev.playerId === this.state.selfPlayerId) this.menu.toast('Respawned safely at your base!', 'info');
+    net.on('player:respawned', (ev: { playerId: number; x?: number; y?: number }) => {
+      if (ev.playerId === this.state.selfPlayerId) {
+        this.menu.toast('Respawned safely at your base!', 'info');
+        const selfPos = this.world?.players.get(ev.playerId)?.root.position;
+        if (selfPos) this.world?.vfx.spawnTeleportBeam(selfPos.x, selfPos.z);
+      }
+    });
+    net.on('monster:died', (ev: { isBoss?: boolean; name?: string }) => {
+      if (ev.isBoss) {
+        this.panels.showMatchResult('victory', `${ev.name || 'Colossal Boss'} Slain!`);
+      }
     });
     net.on('chat:message', (msg: { sender?: string; text: string; system?: boolean }) => this.panels.addChatMessage(msg));
     net.on('socket:disconnected', () => {

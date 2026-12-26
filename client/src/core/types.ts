@@ -277,4 +277,8 @@ export interface GameSettings {
   showMinimap: boolean;
   showDamageNumbers: boolean;
   shadowsEnabled: boolean;
+  uiScale: number;
+  vfxIntensity: 'low' | 'medium' | 'high';
+  reducedMotion: boolean;
+  showPerfOverlay: boolean;
 }

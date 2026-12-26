@@ -135,6 +135,65 @@ function registerSocketHandlers(io, roomManager, repo) {
       if (typeof cb === 'function') cb(res);
     });
 
+    // === WILDERNESS MERCHANT SHOP (SERVER-AUTHORITATIVE BUY / SELL) ===
+    const SHOP_PRICES = {
+      buy: {
+        healing_potion: 2,
+        cooked_meat: 1,
+        water_flask: 1,
+        iron_ore: 2,
+        crystal: 4,
+        iron_sword: 6,
+        iron_armor: 8,
+        boss_summon_orb: 10
+      },
+      sell: {
+        wood: { per: 5, gold: 1 },
+        stone: { per: 5, gold: 1 },
+        slime_gel: { per: 2, gold: 1 },
+        iron_ore: { per: 2, gold: 1 },
+        crystal: { per: 1, gold: 2 }
+      }
+    };
+
+    socket.on('shop:trade', (payload, cb) => {
+      const ctx = activeContext();
+      if (!ctx) return typeof cb === 'function' && cb({ ok: false, error: 'Not in world.' });
+      const mode = payload?.mode === 'sell' ? 'sell' : 'buy';
+      const itemId = String(payload?.itemId || '');
+      const qty = Math.max(1, Math.min(20, Math.floor(Number(payload?.qty) || 1)));
+      const inv = ctx.world.inventorySystem;
+
+      if (mode === 'buy') {
+        const unitCost = SHOP_PRICES.buy[itemId];
+        if (!unitCost) return typeof cb === 'function' && cb({ ok: false, error: 'Item not available in shop.' });
+        const totalCost = unitCost * qty;
+        if (!inv.hasItems(ctx.player, { gold_ore: totalCost })) {
+          return typeof cb === 'function' && cb({ ok: false, error: `Need ${totalCost} Gold Ore.` });
+        }
+        inv.consumeItems(ctx.player, { gold_ore: totalCost });
+        const added = inv.addItem(ctx.player, itemId, qty);
+        if (added <= 0) {
+          inv.addItem(ctx.player, 'gold_ore', totalCost);
+          return typeof cb === 'function' && cb({ ok: false, error: 'Backpack is full!' });
+        }
+        ctx.world.emitPlayerInventory(ctx.player);
+        return typeof cb === 'function' && cb({ ok: true, message: `Bought ${added}× ${itemId.replace(/_/g, ' ')} for ${totalCost} Gold!` });
+      }
+
+      const sellSpec = SHOP_PRICES.sell[itemId];
+      if (!sellSpec) return typeof cb === 'function' && cb({ ok: false, error: 'Merchant does not buy this item.' });
+      const needQty = sellSpec.per * qty;
+      const gainGold = sellSpec.gold * qty;
+      if (!inv.hasItems(ctx.player, { [itemId]: needQty })) {
+        return typeof cb === 'function' && cb({ ok: false, error: `Need ${needQty}× ${itemId.replace(/_/g, ' ')}.` });
+      }
+      inv.consumeItems(ctx.player, { [itemId]: needQty });
+      inv.addItem(ctx.player, 'gold_ore', gainGold);
+      ctx.world.emitPlayerInventory(ctx.player);
+      return typeof cb === 'function' && cb({ ok: true, message: `Sold ${needQty}× ${itemId.replace(/_/g, ' ')} for +${gainGold} Gold!` });
+    });
+
     // === BUILDING & TOWER DEFENSE ===
     socket.on('building:place', (payload, cb) => {
       const ctx = activeContext();
