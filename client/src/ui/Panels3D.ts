@@ -1,4 +1,4 @@
-import { BIOME_COLORS, RARITY_COLORS, SKIN_HEX, WORLD_PIXEL_SIZE, WORLD_TILES } from '../core/constants.ts';
+import { BIOME_COLORS, RARITY_COLORS, SKIN_HEX, WORLD_PIXEL_SIZE, WORLD_TILES, getHeroCostume, getHeroCostumeSheetImage } from '../core/constants.ts';
 import type {
   BuildingState,
   EquipmentState,
@@ -300,7 +300,7 @@ export class Panels3D {
         this.mapCenterX = half;
         this.mapCenterY = half;
       }
-      this.renderWorldMap();
+      this.scheduleWorldMapRender();
     }, { passive: false });
 
     const handlePinClick = (e: MouseEvent) => {
@@ -353,7 +353,7 @@ export class Panels3D {
         const scale = span / Math.max(1, Math.min(rect.width, rect.height));
         this.mapCenterX = Math.max(0, Math.min(worldPx, this.mapDragOrigCX - (e.clientX - this.mapDragStartX) * scale));
         this.mapCenterY = Math.max(0, Math.min(worldPx, this.mapDragOrigCY - (e.clientY - this.mapDragStartY) * scale));
-        this.renderWorldMap();
+        this.scheduleWorldMapRender();
       } else if (e.target === canvas) {
         const hit = this._screenToWorld(canvas, e.clientX, e.clientY);
         const tx = Math.max(0, Math.min(worldTiles - 1, Math.floor(hit.wx / 32)));
@@ -1048,6 +1048,25 @@ export class Panels3D {
     if (!c) return;
     c.imageSmoothingEnabled = false;
     c.clearRect(0, 0, cv.width, cv.height);
+
+    const costume = getHeroCostume(skin);
+    if (costume) {
+      if (this.perfPreset !== 'low') {
+        const grad = c.createRadialGradient(cv.width / 2, cv.height * 0.54, 6, cv.width / 2, cv.height * 0.54, 54);
+        grad.addColorStop(0, `${costume.accent}3a`);
+        grad.addColorStop(1, 'rgba(13,19,32,0)');
+        c.fillStyle = grad;
+        c.fillRect(0, 0, cv.width, cv.height);
+      }
+      c.fillStyle = 'rgba(0,0,0,0.48)';
+      c.fillRect(24, 112, 64, 6);
+
+      const sheet = getHeroCostumeSheetImage(costume.id, () => this._renderHeroPaperDoll(cls, skin, equipment));
+      if (sheet && sheet.complete && sheet.naturalWidth >= 96) {
+        c.drawImage(sheet, 0, 0, 96, 96, 4, 14, 104, 104);
+        return;
+      }
+    }
 
     const tunic = SKIN_HEX[skin] || '#48c774';
     const px = (x: number, y: number, w: number, h: number, col: string) => {
@@ -1862,6 +1881,25 @@ export class Panels3D {
     }
   }
 
+  private mapRenderRafId: number | null = null;
+  private lastMapSnapshotRenderAt = 0;
+
+  public scheduleWorldMapRender(): void {
+    if (this.mapRenderRafId !== null) return;
+    this.mapRenderRafId = requestAnimationFrame(() => {
+      this.mapRenderRafId = null;
+      this.renderWorldMap();
+    });
+  }
+
+  public renderWorldMapThrottled(): void {
+    const now = performance.now();
+    const minInterval = this.perfPreset === 'low' ? 360 : 140;
+    if (now - this.lastMapSnapshotRenderAt < minInterval) return;
+    this.lastMapSnapshotRenderAt = now;
+    this.scheduleWorldMapRender();
+  }
+
   // === FULL-SCREEN INTERACTIVE 128-BIT WORLD ATLAS ([M]) ===
   renderWorldMap(): void {
     const overview = this.hud.overviewMap;
@@ -2011,6 +2049,7 @@ export class Panels3D {
     ctx.restore();
 
     const drawBanner = (text: string, x: number, y: number, color = '#ffffff', fontSize = 13) => {
+      if (x < ox - 120 || x > ox + drawSize + 120 || y < oy - 36 || y > oy + drawSize + 36) return;
       ctx.font = `bold ${fontSize}px "Courier New", monospace`;
       ctx.textAlign = 'center';
       ctx.lineWidth = 4;
@@ -2094,53 +2133,66 @@ export class Panels3D {
     const discoveredSet = new Set(selfForMap?.stats?.discoveredWaystones || ['shelter_center']);
 
     if (this.mapShowFog) {
+      const fogSz = 256;
       if (!this.fogCanvas) this.fogCanvas = document.createElement('canvas');
-      if (this.fogCanvas.width !== W || this.fogCanvas.height !== H) {
-        this.fogCanvas.width = W;
-        this.fogCanvas.height = H;
+      if (this.fogCanvas.width !== fogSz || this.fogCanvas.height !== fogSz) {
+        this.fogCanvas.width = fogSz;
+        this.fogCanvas.height = fogSz;
       }
       const fctx = this.fogCanvas.getContext('2d')!;
       fctx.globalCompositeOperation = 'source-over';
-      fctx.clearRect(0, 0, W, H);
+      fctx.clearRect(0, 0, fogSz, fogSz);
       fctx.fillStyle =
         style === 'parchment' ? 'rgba(84, 62, 36, 0.62)' :
         style === 'tactical' ? 'rgba(3, 9, 20, 0.72)' : 'rgba(8, 14, 28, 0.64)';
-      fctx.fillRect(ox, oy, drawSize, drawSize);
+      fctx.fillRect(0, 0, fogSz, fogSz);
 
-      // Multi-layer drifting stylized mist/cloud banks over unexplored regions
-      const cloudColA =
-        style === 'parchment' ? 'rgba(214, 190, 148, 0.24)' :
-        style === 'tactical' ? 'rgba(34, 211, 238, 0.08)' : 'rgba(148, 184, 224, 0.16)';
-      const cloudColB =
-        style === 'parchment' ? 'rgba(166, 134, 92, 0.18)' :
-        style === 'tactical' ? 'rgba(14, 116, 144, 0.10)' : 'rgba(71, 98, 140, 0.18)';
-      const driftPx = (now * 0.011) % (drawSize + 140);
-      for (let i = 0; i < 24; i++) {
-        const seedX = ((i * 197 + 43) % 1000) / 1000;
-        const seedY = ((i * 353 + 91) % 1000) / 1000;
-        const r = drawSize * (0.07 + ((i * 29) % 5) * 0.018);
-        const cx = ox - 70 + ((seedX * (drawSize + 140) + driftPx * (0.55 + (i % 3) * 0.22)) % (drawSize + 140));
-        const cy = oy + seedY * drawSize + Math.sin(now * 0.0005 + i) * 5;
-        const cg = fctx.createRadialGradient(cx, cy, r * 0.18, cx, cy, r);
-        cg.addColorStop(0, i % 2 === 0 ? cloudColA : cloudColB);
-        cg.addColorStop(1, 'rgba(0,0,0,0)');
-        fctx.fillStyle = cg;
-        fctx.beginPath();
-        fctx.ellipse(cx, cy, r * 1.35, r * 0.72, 0, 0, Math.PI * 2);
-        fctx.fill();
+      // Multi-layer drifting stylized mist/cloud banks (skipped on LOW preset for instant 60 FPS map panning!)
+      const isLowMap = this.perfPreset === 'low';
+      if (!isLowMap) {
+        const cloudColA =
+          style === 'parchment' ? 'rgba(214, 190, 148, 0.24)' :
+          style === 'tactical' ? 'rgba(34, 211, 238, 0.08)' : 'rgba(148, 184, 224, 0.16)';
+        const cloudColB =
+          style === 'parchment' ? 'rgba(166, 134, 92, 0.18)' :
+          style === 'tactical' ? 'rgba(14, 116, 144, 0.10)' : 'rgba(71, 98, 140, 0.18)';
+        const driftPx = (now * 0.005) % (fogSz + 64);
+        for (let i = 0; i < 16; i++) {
+          const seedX = ((i * 197 + 43) % 1000) / 1000;
+          const seedY = ((i * 353 + 91) % 1000) / 1000;
+          const r = fogSz * (0.08 + ((i * 29) % 5) * 0.018);
+          const cx = -32 + ((seedX * (fogSz + 64) + driftPx * (0.55 + (i % 3) * 0.22)) % (fogSz + 64));
+          const cy = seedY * fogSz + Math.sin(now * 0.0005 + i) * 3;
+          const cg = fctx.createRadialGradient(cx, cy, r * 0.18, cx, cy, r);
+          cg.addColorStop(0, i % 2 === 0 ? cloudColA : cloudColB);
+          cg.addColorStop(1, 'rgba(0,0,0,0)');
+          fctx.fillStyle = cg;
+          fctx.beginPath();
+          fctx.ellipse(cx, cy, r * 1.35, r * 0.72, 0, 0, Math.PI * 2);
+          fctx.fill();
+        }
       }
 
       fctx.globalCompositeOperation = 'destination-out';
       const revealCircle = (wx: number, wy: number, radTiles: number) => {
-        const sp = toScreen(wx, wy);
-        const rPx = Math.max(10, ((radTiles * 32) / span) * drawSize);
-        const grad = fctx.createRadialGradient(sp.x, sp.y, rPx * 0.58, sp.x, sp.y, rPx);
-        grad.addColorStop(0, 'rgba(0,0,0,1)');
-        grad.addColorStop(1, 'rgba(0,0,0,0)');
-        fctx.fillStyle = grad;
-        fctx.beginPath();
-        fctx.arc(sp.x, sp.y, rPx, 0, Math.PI * 2);
-        fctx.fill();
+        const fx = ((wx - viewMinX) / span) * fogSz;
+        const fy = ((wy - viewMinY) / span) * fogSz;
+        const rPx = Math.max(4, ((radTiles * 32) / span) * fogSz);
+        if (fx + rPx < 0 || fx - rPx > fogSz || fy + rPx < 0 || fy - rPx > fogSz) return;
+        if (isLowMap) {
+          fctx.fillStyle = '#000';
+          fctx.beginPath();
+          fctx.arc(fx, fy, rPx, 0, Math.PI * 2);
+          fctx.fill();
+        } else {
+          const grad = fctx.createRadialGradient(fx, fy, rPx * 0.58, fx, fy, rPx);
+          grad.addColorStop(0, 'rgba(0,0,0,1)');
+          grad.addColorStop(1, 'rgba(0,0,0,0)');
+          fctx.fillStyle = grad;
+          fctx.beginPath();
+          fctx.arc(fx, fy, rPx, 0, Math.PI * 2);
+          fctx.fill();
+        }
       };
       const fogScale = this._worldTiles() / 1024;
       if (overview?.spawn) revealCircle(overview.spawn.x, overview.spawn.y, 96 * fogScale);
@@ -2149,7 +2201,7 @@ export class Panels3D {
       }
       for (const pt of this.exploredSpots) revealCircle(pt.x, pt.y, 50 * fogScale);
       if (selfForMap) revealCircle(selfForMap.x, selfForMap.y, 64 * fogScale);
-      ctx.drawImage(this.fogCanvas, 0, 0);
+      ctx.drawImage(this.fogCanvas, 0, 0, fogSz, fogSz, ox, oy, drawSize, drawSize);
     }
 
     // 5. Crisp 9-Region Emblem Crests & Header Badges (Vila das Letras Illustrated Atlas Style!)
@@ -2818,7 +2870,7 @@ export class Panels3D {
             this.audio.playSfx('levelup');
             const world = this.getWorld();
             if (world && typeof res.x === 'number' && typeof res.y === 'number') {
-              world.camera.snapTo(res.x / 32, res.y / 32);
+              world.snapSelfTo(res.x / 32, res.y / 32);
               world.vfx.spawnTeleportBeam(res.x / 32, res.y / 32);
             }
             this.toast(res.message, 'success');

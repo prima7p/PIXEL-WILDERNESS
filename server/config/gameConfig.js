@@ -120,6 +120,11 @@ const CHARACTER_CLASSES = {
 };
 
 const SKIN_COLORS = [
+  { id: 'zoro', name: 'Santoryu 3-Pedang', hex: '#d946ef' },
+  { id: 'commando', name: 'Commando Tactical', hex: '#facc15' },
+  { id: 'akatsuki', name: 'Jubah Awan Merah', hex: '#ef4444' },
+  { id: 'naruto', name: 'Ninja Rasengan', hex: '#f97316' },
+  { id: 'dark_knight', name: 'Dark Knight', hex: '#94a3b8' },
   { id: 'emerald', name: 'Emerald', hex: '#48c774' },
   { id: 'crimson', name: 'Crimson', hex: '#e05252' },
   { id: 'cobalt', name: 'Cobalt', hex: '#4b8bf5' },

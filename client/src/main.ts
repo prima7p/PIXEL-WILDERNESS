@@ -106,6 +106,8 @@ class PixelWilderness3DApp {
       onBuildChanged: (name) => this.hud.setBuildHint(name),
       onToast: (msg, type) => this.menu.toast(msg, type)
     });
+    const initCls = (document.getElementById('select-hero-class') as HTMLSelectElement | null)?.value || 'ranger';
+    this.world.setMenuPreviewHero(initCls, this.menu.selectedSkin);
 
     // Auto-detect low-spec hardware (<= 8 GB RAM or Integrated Intel UHD/HD/SwiftShader GPU)
     // so 8 GB laptops immediately boot into silky-smooth LOW mode without stuttering!
@@ -219,7 +221,7 @@ class PixelWilderness3DApp {
       );
       const selfSnap = snap.players.find((p) => p.id === this.state.selfPlayerId);
       if (selfSnap) this.panels.recordExploration(selfSnap.x, selfSnap.y);
-      if (!document.getElementById('panel-map')!.classList.contains('hidden')) this.panels.renderWorldMap();
+      if (!document.getElementById('panel-map')!.classList.contains('hidden')) this.panels.renderWorldMapThrottled();
       if (!document.getElementById('panel-character')!.classList.contains('hidden')) this.panels.renderCharacterStats();
     });
 
@@ -268,11 +270,16 @@ class PixelWilderness3DApp {
     });
     net.on('player:respawned', (ev: { playerId: number; x?: number; y?: number }) => {
       if (ev.playerId === this.state.selfPlayerId) {
+        // Auto-dismiss Defeat modal when respawn completes so WASD & 3D rendering NEVER stay frozen!
+        const resModal = document.getElementById('panel-result');
+        if (resModal && !resModal.classList.contains('hidden')) {
+          this.menu.closeAllModals();
+        }
         this.menu.toast('Respawned safely at your base!', 'info');
         if (this.world && typeof ev.x === 'number' && typeof ev.y === 'number') {
           const wx = ev.x / 32;
           const wz = ev.y / 32;
-          this.world.camera.snapTo(wx, wz);
+          this.world.snapSelfTo(wx, wz);
           this.world.vfx.spawnTeleportBeam(wx, wz);
         } else {
           const selfPos = this.world?.players.get(ev.playerId)?.root.position;

@@ -177,32 +177,32 @@ export class LightingController {
       return;
     }
 
-    // Classic 64-Bit Daylight/Night Lighting (warm golden dawn/dusk + lush teal-emerald bounce!)
-    this.ambient.color.setHex(isDawn ? 0xffe4c4 : isDusk ? 0xffcaa6 : 0xffffff);
-    this.hemi.color.setHex(isDawn ? 0xffdfba : isDusk ? 0xffb380 : 0xccecff);
-    this.hemi.groundColor.setHex(0x3b613c);
+    // Stylized 3D Fantasy Clean Daylight/Night Lighting (vibrant sunlit highlights + cool sky bounce!)
+    this.ambient.color.setHex(isDawn ? 0xfff1d6 : isDusk ? 0xffcaa6 : nightFactor > 0.6 ? 0x6b82b8 : 0xffffff);
+    this.hemi.color.setHex(isDawn ? 0xffe8c2 : isDusk ? 0xffb380 : nightFactor > 0.6 ? 0x4f6db3 : 0xd6f3ff);
+    this.hemi.groundColor.setHex(nightFactor > 0.6 ? 0x1a2638 : 0x487a46);
     this.playerLantern.color.setHex(0xffd27d);
     this.neonCyan.intensity = 0;
     this.neonMagenta.intensity = 0;
 
-    // Blend light intensities
-    this.sun.intensity = THREE.MathUtils.lerp(1.32, 0.38, nightFactor);
-    this.sun.color.setHex(isDusk ? 0xff9f59 : isDawn ? 0xffd28a : nightFactor > 0.6 ? 0x8bb4ff : 0xfff5d6);
-    this.ambient.intensity = THREE.MathUtils.lerp(0.62, 0.25, nightFactor);
-    this.hemi.intensity = THREE.MathUtils.lerp(0.6, 0.24, nightFactor);
+    // Blend light intensities (crisp warm golden sun by day, luminous silver-blue moonlight by night)
+    this.sun.intensity = THREE.MathUtils.lerp(1.46, 0.56, nightFactor);
+    this.sun.color.setHex(isDusk ? 0xff9e54 : isDawn ? 0xffe3a8 : nightFactor > 0.6 ? 0x93c5fd : 0xfff9e6);
+    this.ambient.intensity = THREE.MathUtils.lerp(0.68, 0.34, nightFactor);
+    this.hemi.intensity = THREE.MathUtils.lerp(0.72, 0.32, nightFactor);
 
     // Player lantern activates softly at dusk/night or in dungeon
-    this.playerLantern.position.set(focusX, 1.8, focusZ);
-    this.playerLantern.intensity = nightFactor * 2.2;
+    this.playerLantern.position.set(focusX, 1.85, focusZ);
+    this.playerLantern.intensity = nightFactor * 2.75;
 
     // Smooth Sky & Fog transition per biome + time of day
-    const dayFogHex = BIOME_FOG_COLORS[this.currentBiome] ?? 0x7cb8d8;
-    const nightFogColor = new THREE.Color(isDungeon ? 0x120d1d : 0x0b1228);
-    this.targetSkyColor.setHex(dayFogHex).lerp(nightFogColor, nightFactor * 0.88);
+    const dayFogHex = BIOME_FOG_COLORS[this.currentBiome] ?? 0x8fd3f4;
+    const nightFogColor = new THREE.Color(isDungeon ? 0x161026 : 0x101c3a);
+    this.targetSkyColor.setHex(dayFogHex).lerp(nightFogColor, nightFactor * 0.84);
     if (isDusk) {
-      this.targetSkyColor.lerp(new THREE.Color(0xc26138), 0.35);
+      this.targetSkyColor.lerp(new THREE.Color(0xd47144), 0.32);
     } else if (isDawn) {
-      this.targetSkyColor.lerp(new THREE.Color(0xe8a468), 0.24);
+      this.targetSkyColor.lerp(new THREE.Color(0xf2be85), 0.22);
     }
 
     this.skyColor.lerp(this.targetSkyColor, Math.min(1, dtSec * 3.5));

@@ -41,6 +41,7 @@ export class VoxelBuilding {
     this.turretHead = built.turretHead;
     this.mixer = built.mixer;
     this.root.add(this.visualRoot);
+    this.root.add(models.createBlobShadow(data.isTower ? 1.65 : 1.32, data.isTower ? 1.65 : 1.32, 0.028));
     this.root.position.set(toWorldX(data.x), 0, toWorldZ(data.y));
     this.root.rotation.y = -((data.rotation || 0) * Math.PI) / 180;
     this.root.userData.buildingUid = data.uid;

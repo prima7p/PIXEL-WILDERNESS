@@ -1,4 +1,4 @@
-import { BIOME_COLORS, SERVER_TILE_PX, SKIN_HEX, WORLD_PIXEL_SIZE, WORLD_TILES } from '../core/constants.ts';
+import { BIOME_COLORS, CHUNK_TILES, SERVER_TILE_PX, SKIN_HEX, WORLD_PIXEL_SIZE, WORLD_TILES, getHeroCostume, getHeroCostumeSheetImage } from '../core/constants.ts';
 import type {
   GameSettings,
   InventoryData,
@@ -367,6 +367,16 @@ export class HUD3D {
   private lastBossPct = 100;
   private lastAvatarSig = '';
   private radarPulse = 0;
+  private lastSelfMapX: number | null = null;
+  private lastSelfMapY: number | null = null;
+  private lastArrowAngle = 0;
+  private readonly radarTileSize = 69;
+  private readonly radarTileCanvas = document.createElement('canvas');
+  private readonly radarTileCtx: CanvasRenderingContext2D;
+  private readonly radarTileImg: ImageData;
+  private readonly radarPixels32: Uint32Array;
+  private lastRadarTileSig = '';
+  private readonly radarPalettes32: Record<MapStyleMode, [Uint32Array, Uint32Array]>;
   private readonly hotbarCdUntil = new Array<number>(8).fill(0);
   private hotbarDomReady = false;
   private readonly hotbarNodes: Array<{ div: HTMLDivElement; img: HTMLImageElement; qty: HTMLSpanElement; itemId: string | null }> = [];
@@ -380,6 +390,35 @@ export class HUD3D {
     private readonly onOpenQuests: () => void,
     private readonly onOpenMap: () => void
   ) {
+    this.radarTileCanvas.width = this.radarTileSize;
+    this.radarTileCanvas.height = this.radarTileSize;
+    this.radarTileCtx = this.radarTileCanvas.getContext('2d')!;
+    this.radarTileImg = this.radarTileCtx.createImageData(this.radarTileSize, this.radarTileSize);
+    this.radarPixels32 = new Uint32Array(this.radarTileImg.data.buffer);
+    const hexToAbgr = (hex: string, delta = 0): number => {
+      const v = parseInt(hex.slice(1), 16);
+      const r = Math.max(0, Math.min(255, ((v >> 16) & 255) + delta));
+      const g = Math.max(0, Math.min(255, ((v >> 8) & 255) + delta));
+      const b = Math.max(0, Math.min(255, (v & 255) + delta));
+      return (255 << 24) | (b << 16) | (g << 8) | r;
+    };
+    const buildPal32 = (src: Record<number, string>): [Uint32Array, Uint32Array] => {
+      const a = new Uint32Array(20);
+      const b = new Uint32Array(20);
+      for (let i = 0; i < 20; i++) {
+        const hex = src[i] || src[0];
+        const shade = i === 12 ? 15 : i === 2 || i === 4 ? 8 : 6;
+        a[i] = hexToAbgr(hex, shade);
+        b[i] = hexToAbgr(hex, -shade);
+      }
+      return [a, b];
+    };
+    this.radarPalettes32 = {
+      atlas: buildPal32(MAP_TILE_COLORS),
+      parchment: buildPal32(PARCHMENT_TILE_COLORS),
+      tactical: buildPal32(TACTICAL_TILE_COLORS)
+    };
+
     document.getElementById('hud-quest-tracker')?.addEventListener('click', () => this.onOpenQuests());
     document.getElementById('btn-minimap-expand')?.addEventListener('click', () => this.onOpenMap());
     const modeBtn = document.getElementById('btn-minimap-mode');
@@ -565,6 +604,9 @@ export class HUD3D {
     this.overviewMap = overview;
     this.terrainCanvases = {};
     this.terrainCanvas = this.getTerrainCanvas(this.mapStyle);
+    this.lastRadarTileSig = '';
+    this.lastSelfMapX = null;
+    this.lastSelfMapY = null;
   }
 
   getTerrainCanvas(mode: MapStyleMode = this.mapStyle): HTMLCanvasElement | null {
@@ -1017,6 +1059,24 @@ export class HUD3D {
     c.imageSmoothingEnabled = false;
     c.setTransform(1, 0, 0, 1, 0, 0);
     c.clearRect(0, 0, W, H);
+
+    const costume = getHeroCostume(skin);
+    if (costume) {
+      c.fillStyle = '#0f172a';
+      c.fillRect(0, 0, W, H);
+      c.fillStyle = `${costume.accent}33`;
+      c.fillRect(2, 2, W - 4, H - 4);
+      const sheet = getHeroCostumeSheetImage(costume.id, () => {
+        this.lastAvatarSig = '';
+        this._renderHeroAvatar(cls, skin);
+      });
+      if (sheet && sheet.complete && sheet.naturalWidth >= 96) {
+        const [sx, sy, sw, sh] = costume.bustCrop;
+        c.drawImage(sheet, sx, sy, sw, sh, 2, 2, W - 4, H - 4);
+        return;
+      }
+    }
+
     c.save();
     c.scale(W / 44, H / 44);
 
@@ -1144,7 +1204,7 @@ export class HUD3D {
       y: ((serverY / SERVER_TILE_PX - camMinY) / viewTiles) * H
     });
 
-    // 1. Crisp downsampled terrain bitmap mapped accurately across 640x640 tiles!
+    // 1. Crisp terrain bitmap (overview fallback) + EXACT 1:1 LIVE TILEMAP OVERLAY in RADAR mode!
     if (this.terrainCanvas) {
       const tScale = this.terrainCanvas.width / mapTiles;
       ctx.drawImage(
@@ -1160,6 +1220,49 @@ export class HUD3D {
       );
     }
 
+    const world = this.getWorld();
+    if (world && isRadar) {
+      const tileMinX = Math.floor(camMinX);
+      const tileMinY = Math.floor(camMinY);
+      const sz = this.radarTileSize;
+      const sig = `${tileMinX},${tileMinY},${this.mapStyle},${world.chunks.getTilesVersion()}`;
+      if (sig !== this.lastRadarTileSig) {
+        this.lastRadarTileSig = sig;
+        const [palA, palB] = this.radarPalettes32[this.mapStyle] || this.radarPalettes32.atlas;
+        const px32 = this.radarPixels32;
+        const chunks = world.chunks;
+        for (let ry = 0; ry < sz; ry++) {
+          const gy = tileMinY + ry;
+          const cz = Math.floor(gy / CHUNK_TILES);
+          const lz = ((gy % CHUNK_TILES) + CHUNK_TILES) % CHUNK_TILES;
+          const rowOff = ry * sz;
+          let prevCx = -99999;
+          let chunkArr: number[] | undefined;
+          for (let rx = 0; rx < sz; rx++) {
+            const gx = tileMinX + rx;
+            const cx = Math.floor(gx / CHUNK_TILES);
+            if (cx !== prevCx) {
+              prevCx = cx;
+              chunkArr = chunks.getChunkTiles(cx, cz);
+            }
+            if (!chunkArr) {
+              px32[rowOff + rx] = 0; // transparent -> seamlessly falls back to overview terrainCanvas
+              continue;
+            }
+            const lx = ((gx % CHUNK_TILES) + CHUNK_TILES) % CHUNK_TILES;
+            const t = chunkArr[lz * CHUNK_TILES + lx] ?? 0;
+            const tid = t >= 0 && t < 20 ? t : 0;
+            px32[rowOff + rx] = ((gx + gy) & 1) === 0 ? palA[tid] : palB[tid];
+          }
+        }
+        this.radarTileCtx.putImageData(this.radarTileImg, 0, 0);
+      }
+      const pxPerTile = W / viewTiles;
+      const offX = (tileMinX - camMinX) * pxPerTile;
+      const offY = (tileMinY - camMinY) * pxPerTile;
+      ctx.drawImage(this.radarTileCanvas, offX, offY, sz * pxPerTile, sz * pxPerTile);
+    }
+
     // 2. Subtle style-adaptive cartographic grid lines
     ctx.strokeStyle =
       this.mapStyle === 'parchment' ? 'rgba(92,62,32,0.18)' :
@@ -1173,17 +1276,16 @@ export class HUD3D {
       ctx.stroke();
     }
 
-    // 3. Loaded Resource nodes (subtle dark-green tree & ore dots in Radar mode!)
-    const world = this.getWorld();
+    // 3. Loaded Resource nodes (clean compact 2x2 tree & ore dots so stone roads stay unmistakable!)
     if (world && isRadar) {
       for (const r of world.resources.values()) {
         const pt = toCanvas(r.data.x, r.data.y);
-        if (pt.x < -3 || pt.y < -3 || pt.x > W + 3 || pt.y > H + 3) continue;
+        if (pt.x < -2 || pt.y < -2 || pt.x > W + 2 || pt.y > H + 2) continue;
         ctx.fillStyle =
-          r.data.type.includes('tree') ? '#194d20' :
-          r.data.type === 'crystal_node' ? '#60a5fa' :
-          r.data.type === 'gold_vein' || r.data.type === 'dungeon_chest' ? '#facc15' : '#cbd5e1';
-        ctx.fillRect(Math.floor(pt.x) - 1, Math.floor(pt.y) - 1, 3, 3);
+          r.data.type.includes('tree') ? '#14532d' :
+          r.data.type === 'crystal_node' ? '#38bdf8' :
+          r.data.type === 'gold_vein' || r.data.type === 'dungeon_chest' ? '#facc15' : 'rgba(203,213,225,0.75)';
+        ctx.fillRect(Math.floor(pt.x), Math.floor(pt.y), 2, 2);
       }
     }
 
@@ -1330,13 +1432,23 @@ export class HUD3D {
           ctx.arc(pt.x, pt.y, 6 + this.radarPulse * 28, 0, Math.PI * 2);
           ctx.stroke();
         }
+        if (this.lastSelfMapX !== null && this.lastSelfMapY !== null) {
+          const mvx = p.x - this.lastSelfMapX;
+          const mvy = p.y - this.lastSelfMapY;
+          if (mvx * mvx + mvy * mvy > 0.25) {
+            this.lastArrowAngle = Math.atan2(mvy, mvx) + Math.PI / 2;
+          }
+        } else {
+          this.lastArrowAngle =
+            p.facing === 'up' ? 0 :
+            p.facing === 'right' ? Math.PI / 2 :
+            p.facing === 'down' ? Math.PI : -Math.PI / 2;
+        }
+        this.lastSelfMapX = p.x;
+        this.lastSelfMapY = p.y;
         ctx.save();
         ctx.translate(pt.x, pt.y);
-        const rot =
-          p.facing === 'up' ? 0 :
-          p.facing === 'right' ? Math.PI / 2 :
-          p.facing === 'down' ? Math.PI : -Math.PI / 2;
-        ctx.rotate(rot);
+        ctx.rotate(this.lastArrowAngle);
         ctx.fillStyle = '#090c14';
         ctx.beginPath();
         ctx.moveTo(0, -7); ctx.lineTo(5.5, 5.5); ctx.lineTo(0, 3); ctx.lineTo(-5.5, 5.5); ctx.closePath();
