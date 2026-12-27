@@ -177,9 +177,11 @@ class PixelWilderness3DApp {
       this.state.equipment = ev.equipment || {};
       this.state.resources = ev.resources || {};
       this.hud.updateInventoryHUD(ev.inventory, this.state.resources, net.catalog?.items || {});
+      this.panels.recordDiscoveredInventory(ev.inventory);
       if (!document.getElementById('panel-inventory')!.classList.contains('hidden')) this.panels.renderInventory();
       if (!document.getElementById('panel-crafting')!.classList.contains('hidden')) this.panels.renderCrafting();
       if (!document.getElementById('panel-shop')!.classList.contains('hidden')) this.panels.renderShop();
+      if (!document.getElementById('panel-compendium')!.classList.contains('hidden')) this.panels.renderCompendium();
     });
 
     net.on('building:updated', (b: BuildingState) => {

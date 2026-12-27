@@ -292,17 +292,18 @@
             </div>
             <div class="hud-hero-sub">
               <span id="hud-biome-badge" class="biome-badge">Green Forest</span>
-              <span id="hud-temp" class="temp-tag">🌡 21°C</span>
+              <span class="temp-tag-wrap"><img id="ico-vital-temp" class="vital-px-ico-sm" alt="Temp" /><span id="hud-temp" class="temp-tag">21°C</span></span>
             </div>
           </div>
         </div>
-        <div class="stat-bar-row stat-hp-row"><span class="bar-lbl bar-ico" title="Health">❤</span><div class="bar-track bar-track-lg"><div id="bar-hp-ghost" class="bar-ghost"></div><div id="bar-hp" class="bar-fill hp"></div><span id="txt-hp" class="bar-val">100/100</span></div></div>
-        <div class="stat-bar-row"><span class="bar-lbl bar-ico" title="Stamina">⚡</span><div class="bar-track"><div id="bar-stamina" class="bar-fill stamina"></div><span id="txt-stamina" class="bar-val">100</span></div></div>
+        <div class="stat-bar-row stat-hp-row"><img id="ico-vital-hp" class="vital-px-ico" title="Health (HP)" alt="HP" /><div class="bar-track bar-track-lg"><div id="bar-hp-ghost" class="bar-ghost"></div><div id="bar-hp" class="bar-fill hp"></div><span id="txt-hp" class="bar-val">100/100</span></div></div>
+        <div class="stat-bar-row"><img id="ico-vital-stamina" class="vital-px-ico" title="Stamina" alt="ST" /><div class="bar-track"><div id="bar-stamina" class="bar-fill stamina"></div><span id="txt-stamina" class="bar-val">100</span></div></div>
         <div class="stat-dual-row">
-          <div class="stat-bar-row"><span class="bar-lbl bar-ico" title="Food">🍖</span><div class="bar-track"><div id="bar-hunger" class="bar-fill hunger"></div><span id="txt-hunger" class="bar-val">100</span></div></div>
-          <div class="stat-bar-row"><span class="bar-lbl bar-ico" title="Water">💧</span><div class="bar-track"><div id="bar-thirst" class="bar-fill thirst"></div><span id="txt-thirst" class="bar-val">100</span></div></div>
+          <div class="stat-bar-row"><img id="ico-vital-hunger" class="vital-px-ico" title="Food / Hunger" alt="FD" /><div class="bar-track"><div id="bar-hunger" class="bar-fill hunger"></div><span id="txt-hunger" class="bar-val">100</span></div></div>
+          <div class="stat-bar-row"><img id="ico-vital-thirst" class="vital-px-ico" title="Water / Thirst" alt="WT" /><div class="bar-track"><div id="bar-thirst" class="bar-fill thirst"></div><span id="txt-thirst" class="bar-val">100</span></div></div>
         </div>
-        <div class="stat-bar-row"><span class="bar-lbl bar-ico" title="Experience">★</span><div class="bar-track bar-track-sm"><div id="bar-xp" class="bar-fill xp"></div><span id="txt-xp" class="bar-val">0/100</span></div></div>
+        <div class="stat-bar-row"><img id="ico-vital-xp" class="vital-px-ico" title="Experience" alt="XP" /><div class="bar-track bar-track-sm"><div id="bar-xp" class="bar-fill xp"></div><span id="txt-xp" class="bar-val">0/100</span></div></div>
+        <div id="hud-status-tray" class="hud-status-tray"></div>
         <div class="hud-micro-row">
           <span id="hud-poison" class="poison-pill hidden">☠ POISONED</span>
           <span id="hud-night-alert" class="night-pill hidden">🌙 NIGHT RAID</span>
@@ -395,6 +396,7 @@
           <button class="px-btn px-btn-dock" id="btn-hud-shop" title="Merchant Shop [T]">🛒 <b>T</b> Shop</button>
           <button class="px-btn px-btn-dock" data-panel="building" title="Build &amp; Towers [B]">🏰 <b>B</b> Build</button>
           <button class="px-btn px-btn-dock" data-panel="quests" title="Quests [Q]">📜 <b>Q</b> Quest</button>
+          <button class="px-btn px-btn-dock" id="btn-hud-compendium" title="RPG Item Compendium / Codex [K]">📖 <b>K</b> Codex</button>
           <button class="px-btn px-btn-dock" data-panel="map" title="World Map [M]">🗺 <b>M</b> Map</button>
           <button class="px-btn px-btn-dock" data-panel="character" title="Character &amp; Skill Tree [P]">🛡 <b>P</b> Skills</button>
           <button class="px-btn px-btn-dock" id="btn-hud-mount" title="Summon / Dismount Expedition Steed 10 m/s [H]">🐎 <b>H</b> Mount</button>
@@ -409,20 +411,35 @@
     </div>
 
     <!-- === IN-GAME MODALS === -->
-    <div id="panel-inventory" class="game-modal pixel-panel hidden">
-      <div class="panel-header-row"><h2>INVENTORY &amp; EQUIPMENT</h2><button class="px-btn px-btn-xs" data-close-modal>✖</button></div>
-      <div class="inv-layout">
-        <div>
-          <h3>EQUIPPED</h3>
-          <div id="equip-slots" class="equip-slots"></div>
-          <div id="item-tooltip" class="item-tooltip">Hover or click an item to inspect, equip, consume, or drag-and-drop slots.</div>
+    <div id="panel-inventory" class="game-modal pixel-panel inv-studio-modal hidden">
+      <div class="panel-header-row">
+        <h2>🎒 INVENTORY &amp; EQUIPMENT — 128-BIT GEAR STUDIO</h2>
+        <div class="inline-btns" style="align-items:center">
+          <span id="inv-cap-pill" class="code-pill-sm">0 / 24 SLOTS</span>
+          <button type="button" id="btn-inv-sort" class="px-btn px-btn-accent px-btn-xs" title="Sort Backpack (Slots 9–24) by Rarity &amp; Category">⇅ SORT BAG</button>
+          <button class="px-btn px-btn-xs" data-close-modal>✖</button>
         </div>
-        <div>
-          <div class="panel-header-row" style="margin-bottom:6px">
-            <h3 style="margin:0">BACKPACK (24 SLOTS — DRAG &amp; DROP)</h3>
+      </div>
+      <div class="inv-studio-layout">
+        <div class="inv-doll-col">
+          <div class="inv-doll-stage">
+            <div id="inv-doll-frame" class="inv-doll-frame">
+              <canvas id="inv-hero-doll" width="112" height="128" class="inv-hero-doll"></canvas>
+              <div id="inv-doll-caption" class="inv-doll-caption">RANGER</div>
+            </div>
+            <div id="equip-slots" class="equip-slots-doll"></div>
+          </div>
+          <div id="inv-hero-stats" class="inv-hero-stats"></div>
+          <div id="item-tooltip" class="item-tooltip">Klik item untuk inspeksi &amp; banding stat, Double-Click untuk langsung pakai/equip, atau Drag langsung ke Slot Equipment!</div>
+          <div id="inv-item-actions" class="inv-item-actions"></div>
+        </div>
+        <div class="inv-bag-col">
+          <div class="inv-filter-head">
+            <div id="inv-cat-tabs" class="inv-cat-tabs"></div>
             <div id="inv-rarity-filters" class="rarity-filter-row"></div>
           </div>
           <div id="inventory-grid" class="inv-grid"></div>
+          <div class="inv-legend-hint">Slot 1–8 = Quick Hotbar • Drag ke Equipment: <span style="color:#22d3ee">✓ Valid</span> / <span style="color:#f87171">✖ Invalid</span></div>
         </div>
       </div>
     </div>
@@ -517,6 +534,10 @@
             <div class="legend-item"><span class="swatch" style="background:#ef4444"></span> Portal / Wave</div>
             <div class="legend-item"><span class="swatch" style="background:#f59e0b"></span> Boss</div>
             <div class="legend-item"><span class="swatch" style="background:#f43f5e"></span> Custom Pin</div>
+            <div class="legend-item"><span class="swatch" style="background:#f472b6"></span> Feygrove</div>
+            <div class="legend-item"><span class="swatch" style="background:#a855f7"></span> Mushroom</div>
+            <div class="legend-item"><span class="swatch" style="background:#38bdf8"></span> Crystal</div>
+            <div class="legend-item"><span class="swatch" style="background:#ea580c"></span> Firelands</div>
           </div>
           <div id="map-boss-list" class="hidden"></div>
         </div>
@@ -526,6 +547,26 @@
     <div id="panel-character" class="game-modal pixel-panel hidden">
       <div class="panel-header-row"><h2>CHARACTER OVERVIEW &amp; SKILL TREE</h2><button class="px-btn px-btn-xs" data-close-modal>✖</button></div>
       <div id="character-stats-body"></div>
+    </div>
+
+    <!-- === NUMBERED PARCHMENT RPG COMPENDIUM / CODEX ([K]) === -->
+    <div id="panel-compendium" class="game-modal pixel-panel compendium-modal hidden">
+      <div class="panel-header-row">
+        <h2>📖 WILDERNESS COMPENDIUM — ORES, HERBALS, RELICS &amp; GEAR</h2>
+        <div class="inline-btns" style="align-items:center">
+          <span id="codex-progress-pill" class="code-pill-sm">0 / 60 Collected</span>
+          <button class="px-btn px-btn-xs" data-close-modal>✖</button>
+        </div>
+      </div>
+      <div class="tab-row">
+        <button type="button" class="px-tab active" data-codex-cat="all">Semua</button>
+        <button type="button" class="px-tab" data-codex-cat="ores">⛏ Ore &amp; Permata</button>
+        <button type="button" class="px-tab" data-codex-cat="herbals">🌿 Herba, Masakan &amp; Elixir</button>
+        <button type="button" class="px-tab" data-codex-cat="gear">⚔ Senjata &amp; Armor</button>
+        <button type="button" class="px-tab" data-codex-cat="builds">🏰 Bangunan &amp; Tower</button>
+      </div>
+      <div id="compendium-detail" class="codex-detail-box">Klik kartu item bernomor di bawah untuk melihat lore, statistik, dan resep crafting.</div>
+      <div id="compendium-grid" class="compendium-grid"></div>
     </div>
 
     <!-- === NPC GUIDE DIALOG (PORTRAIT + CHOICES) === -->

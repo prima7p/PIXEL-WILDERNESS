@@ -1,4 +1,4 @@
-import { BIOME_COLORS, RARITY_COLORS, WORLD_PIXEL_SIZE, WORLD_TILES } from '../core/constants.ts';
+import { BIOME_COLORS, RARITY_COLORS, SKIN_HEX, WORLD_PIXEL_SIZE, WORLD_TILES } from '../core/constants.ts';
 import type {
   BuildingState,
   EquipmentState,
@@ -19,9 +19,14 @@ import type { HUD3D, MapStyleMode } from './HUD3D.ts';
 export class Panels3D {
   private dragFromIndex: number | null = null;
   private invRarityFilter = 'all';
+  private invCatFilter = 'all';
+  private selectedInvSlot: number | null = null;
   private activeCraftCat = 'all';
   private activeShopTab: 'buy' | 'sell' = 'buy';
   private activeQuestTab = 'quests';
+  private activeCodexCat = 'all';
+  private selectedCodexItem: string | null = null;
+  private discoveredItems = new Set<string>();
   public inspectingUid: string | null = null;
 
   // Full-Screen Interactive World Roadmap state (zoom, pan, stage ping)
@@ -75,6 +80,27 @@ export class Panels3D {
         this.activeShopTab = btn.dataset.shopTab === 'sell' ? 'sell' : 'buy';
         document.querySelectorAll('[data-shop-tab]').forEach((b) => b.classList.toggle('active', b === btn));
         this.renderShop();
+      });
+    });
+
+    // Compendium / Codex category tabs
+    document.querySelectorAll<HTMLElement>('[data-codex-cat]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.activeCodexCat = btn.dataset.codexCat || 'all';
+        document.querySelectorAll('[data-codex-cat]').forEach((b) => b.classList.toggle('active', b === btn));
+        this.renderCompendium();
+      });
+    });
+
+    // Backpack 1-Click Server Sort (preserves Hotbar 1-8!)
+    document.getElementById('btn-inv-sort')?.addEventListener('click', () => {
+      this.network.send('inventory:sort', {}).then((res) => {
+        if (res.ok) {
+          this.audio.playSfx('ui_click');
+          this.toast(res.message || 'Backpack sorted!', 'success');
+        } else {
+          this.toast(res.error || 'Sort failed.', 'error');
+        }
       });
     });
 
@@ -310,42 +336,136 @@ export class Panels3D {
     while (log.children.length > 60) log.removeChild(log.firstChild!);
   }
 
-  // === INVENTORY & EQUIPMENT ===
+  // === INVENTORY & EQUIPMENT — 128-BIT GEAR STUDIO ===
   renderInventory(): void {
-    const { inventory, equipment } = this.getState();
+    const { inventory, equipment, selfPlayerId } = this.getState();
     const items = this.network.catalog?.items || {};
     const icons = this.getIcons();
+    const slots = inventory?.slots || new Array(24).fill(null);
+    const self = this.hud.latestSnapshot?.players.find((p) => p.id === selfPlayerId);
 
-    const eqWrap = document.getElementById('equip-slots')!;
-    eqWrap.innerHTML = '';
-    for (const slotName of ['weapon', 'armor', 'tool'] as const) {
-      const itemId = equipment[slotName];
-      const def = itemId ? items[itemId] : null;
-      const row = document.createElement('div');
-      row.className = 'equip-row';
+    // 1. Live 128-Bit Hero Paper-Doll Canvas + Total Combat Stats
+    this._renderHeroPaperDoll(self?.characterClass || 'ranger', self?.skinColor || 'emerald', equipment);
+    const dollCap = document.getElementById('inv-doll-caption');
+    if (dollCap) dollCap.textContent = `${(self?.characterClass || 'ranger').toUpperCase()} • LV.${self?.level || 1}`;
 
-      const box = document.createElement('div');
-      box.className = 'slot-box';
-      box.innerHTML = itemId && icons[itemId]
-        ? `<img src="${icons[itemId]}" alt="${itemId}"/>`
-        : `<span class="slot-key">${slotName[0].toUpperCase()}</span>`;
-      box.addEventListener('click', () => {
-        if (itemId) {
-          this.network.send('inventory:unequip', { equipSlot: slotName }).then((res) => {
-            if (res.ok) this.toast(res.message, 'info');
-            else this.toast(res.error, 'error');
-          });
-        }
-      });
-      box.addEventListener('mouseenter', () => { if (def) this._showTooltip(def); });
-
-      const lbl = document.createElement('div');
-      lbl.innerHTML = `<strong style="text-transform:uppercase">${slotName}</strong><br/><span style="color:${def ? RARITY_COLORS[def.rarity] : '#64748b'}">${def ? def.name : 'Empty'}</span>`;
-      row.append(box, lbl);
-      eqWrap.appendChild(row);
+    const statsEl = document.getElementById('inv-hero-stats');
+    if (statsEl) {
+      const wep = equipment.weapon ? items[equipment.weapon] : null;
+      const atk = wep?.damage || 10;
+      const def = self?.defense || (equipment.armor ? items[equipment.armor]?.defense || 0 : 0);
+      const maxHp = self?.maxHp || 100;
+      const spd = self?.mounted ? (self.mountTier === 2 ? '12m' : '10m') : '5.0m';
+      statsEl.innerHTML = `
+        <div><span>⚔ ATK</span><strong>${atk}</strong></div>
+        <div><span>🛡 DEF</span><strong>${def}</strong></div>
+        <div><span>❤ HP</span><strong>${maxHp}</strong></div>
+        <div><span>⚡ SPD</span><strong>${spd}</strong></div>
+      `;
     }
 
-    // Rarity filter pills above Backpack Grid
+    // 2. Backpack Capacity Pill (highlights FULL warning!)
+    const usedSlots = slots.filter(Boolean).length;
+    const capPill = document.getElementById('inv-cap-pill');
+    if (capPill) {
+      capPill.textContent = usedSlots >= slots.length ? `${usedSlots} / ${slots.length} • FULL!` : `${usedSlots} / ${slots.length} SLOTS`;
+      capPill.classList.toggle('bag-full', usedSlots >= slots.length);
+    }
+
+    // 3. Interactive Equipment Paper-Doll Slots (Support Direct Drag-Drop with Valid ✓ / Invalid ✖ VFX!)
+    const eqWrap = document.getElementById('equip-slots')!;
+    eqWrap.innerHTML = '';
+    const slotMeta: Array<{ key: 'weapon' | 'armor' | 'tool'; label: string; glyph: string }> = [
+      { key: 'weapon', label: 'WEAPON', glyph: '⚔' },
+      { key: 'armor', label: 'ARMOR', glyph: '🛡' },
+      { key: 'tool', label: 'TOOL', glyph: '⛏' }
+    ];
+
+    for (const meta of slotMeta) {
+      const itemId = equipment[meta.key];
+      const def = itemId ? items[itemId] : null;
+      const card = document.createElement('div');
+      card.className = 'equip-slot-card';
+
+      const box = document.createElement('div');
+      const isRare = def && ['rare', 'epic', 'legendary'].includes(def.rarity.toLowerCase());
+      box.className = `slot-box${def?.rarity ? ` rarity-${def.rarity.toLowerCase()}` : ''}${isRare ? ' rare-glint' : ''}`;
+      if (def) box.style.borderColor = RARITY_COLORS[def.rarity] || '#475569';
+      box.innerHTML = itemId && icons[itemId]
+        ? `<img src="${icons[itemId]}" alt="${itemId}"/><span class="slot-dur"><i style="width:96%"></i></span>`
+        : `<span class="slot-key" style="position:static;font-size:15px;opacity:0.55">${meta.glyph}</span>`;
+
+      const lbl = document.createElement('div');
+      lbl.className = 'equip-slot-meta';
+      lbl.innerHTML = `<div class="equip-slot-tag">${meta.glyph} ${meta.label}</div><div class="equip-slot-name" style="color:${def ? RARITY_COLORS[def.rarity] : '#64748b'}">${def ? def.name : 'Kosong'}</div>`;
+      card.append(box, lbl);
+
+      card.addEventListener('mouseenter', () => { if (def) this._showTooltip(def, null, meta.key); });
+      card.addEventListener('click', () => {
+        if (def) this._showTooltip(def, null, meta.key);
+      });
+
+      // Drag-and-Drop directly onto Equipment Slot -> shape + symbol + color validation!
+      card.addEventListener('dragover', (e) => {
+        e.preventDefault();
+        if (this.dragFromIndex === null) return;
+        const src = slots[this.dragFromIndex];
+        const srcDef = src ? items[src.itemId] : null;
+        const valid = Boolean(srcDef && srcDef.equipSlot === meta.key);
+        card.classList.toggle('drop-valid', valid);
+        card.classList.toggle('drop-invalid', !valid);
+        box.classList.toggle('drop-valid', valid);
+        box.classList.toggle('drop-invalid', !valid);
+      });
+      card.addEventListener('dragleave', () => {
+        card.classList.remove('drop-valid', 'drop-invalid');
+        box.classList.remove('drop-valid', 'drop-invalid');
+      });
+      card.addEventListener('drop', (e) => {
+        e.preventDefault();
+        card.classList.remove('drop-valid', 'drop-invalid');
+        box.classList.remove('drop-valid', 'drop-invalid');
+        if (this.dragFromIndex === null) return;
+        const srcIdx = this.dragFromIndex;
+        this.dragFromIndex = null;
+        const src = slots[srcIdx];
+        const srcDef = src ? items[src.itemId] : null;
+        if (srcDef && srcDef.equipSlot === meta.key) {
+          this._burstSlotVfx(box);
+          this._flashPaperDoll();
+          this.useSlot(srcIdx);
+        } else {
+          card.classList.remove('shake-invalid');
+          void card.offsetWidth;
+          card.classList.add('shake-invalid');
+          box.classList.add('drop-invalid', 'shake-invalid');
+          window.setTimeout(() => box.classList.remove('drop-invalid', 'shake-invalid'), 420);
+          this.audio.playSfx('hit');
+          this.toast(`✖ ${srcDef?.name || 'Item'} tidak cocok untuk slot ${meta.label}!`, 'error');
+        }
+      });
+
+      eqWrap.appendChild(card);
+    }
+
+    // 4. Category Tabs & Rarity Filter Pills
+    const catRow = document.getElementById('inv-cat-tabs');
+    if (catRow) {
+      catRow.innerHTML = '';
+      for (const [cid, clbl] of [['all', 'All'], ['gear', '⚔ Gear'], ['ore', '⛏ Ore'], ['herb', '🌿 Herb/Food'], ['build', '🏰 Build']]) {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.className = `rarity-pill${this.invCatFilter === cid ? ' active' : ''}`;
+        b.textContent = clbl;
+        b.addEventListener('click', () => {
+          this.invCatFilter = cid;
+          this.audio.playSfx('ui_click');
+          this.renderInventory();
+        });
+        catRow.appendChild(b);
+      }
+    }
+
     const filterRow = document.getElementById('inv-rarity-filters');
     if (filterRow) {
       filterRow.innerHTML = '';
@@ -353,8 +473,8 @@ export class Panels3D {
         const b = document.createElement('button');
         b.type = 'button';
         b.className = `rarity-pill${this.invRarityFilter === r ? ' active' : ''}`;
-        b.textContent = r === 'all' ? 'ALL' : r.slice(0, 3).toUpperCase();
-        b.title = `Filter: ${r.toUpperCase()}`;
+        b.textContent = r === 'all' ? '★ALL' : r.slice(0, 3).toUpperCase();
+        b.title = `Filter Rarity: ${r.toUpperCase()}`;
         b.addEventListener('click', () => {
           this.invRarityFilter = r;
           this.audio.playSfx('ui_click');
@@ -364,37 +484,71 @@ export class Panels3D {
       }
     }
 
+    const matchesCategory = (def: ItemDef | null): boolean => {
+      if (this.invCatFilter === 'all' || !def) return true;
+      if (this.invCatFilter === 'gear') return ['weapon', 'armor', 'tool', 'special'].includes(def.category);
+      if (this.invCatFilter === 'ore') return def.category === 'resource' && !['fiber', 'moonpetal', 'glowcap', 'spiritroot', 'emberbloom'].includes(def.id);
+      if (this.invCatFilter === 'herb') return ['food', 'potion'].includes(def.category) || ['fiber', 'moonpetal', 'glowcap', 'spiritroot', 'emberbloom'].includes(def.id);
+      return ['building', 'tower'].includes(def.category);
+    };
+
+    // 5. 24-Slot Backpack Grid with Quick Slot 1-8 tags, Durability, Rare Shimmer, & Drag-Drop States
     const grid = document.getElementById('inventory-grid')!;
     grid.innerHTML = '';
-    const slots = inventory?.slots || new Array(24).fill(null);
 
     for (let i = 0; i < slots.length; i++) {
       const slot = slots[i];
       const def = slot ? items[slot.itemId] : null;
       const cell = document.createElement('div');
-      const matchesFilter = this.invRarityFilter === 'all' || (def && def.rarity.toLowerCase() === this.invRarityFilter);
-      cell.className = `slot-box${def?.rarity ? ` rarity-${def.rarity.toLowerCase()}` : ''}${!matchesFilter && slot ? ' dimmed' : ''}`;
+      const matchesRarity = this.invRarityFilter === 'all' || (def && def.rarity.toLowerCase() === this.invRarityFilter);
+      const matchesCat = matchesCategory(def);
+      const isRare = Boolean(def && ['rare', 'epic', 'legendary'].includes(def.rarity.toLowerCase()));
+      cell.className = `slot-box${def?.rarity ? ` rarity-${def.rarity.toLowerCase()}` : ''}${isRare ? ' rare-glint' : ''}${this.selectedInvSlot === i ? ' selected' : ''}${(!matchesRarity || !matchesCat) && slot ? ' dimmed' : ''}`;
       cell.draggable = Boolean(slot);
       if (i < 8) cell.innerHTML = `<span class="slot-key">${i + 1}</span>`;
 
       if (slot && def) {
         if (icons[slot.itemId]) cell.innerHTML += `<img src="${icons[slot.itemId]}" alt="${slot.itemId}"/>`;
         if (slot.quantity > 1) cell.innerHTML += `<span class="slot-qty">${slot.quantity}</span>`;
+        if (def.equipSlot) {
+          cell.innerHTML += `<span class="slot-dur" title="Durability 100%"><i style="width:100%"></i></span>`;
+        }
         cell.style.borderColor = RARITY_COLORS[def.rarity] || '#3b4a66';
-        cell.addEventListener('mouseenter', () => this._showTooltip(def));
+        cell.addEventListener('mouseenter', () => this._showTooltip(def, i, null));
         cell.addEventListener('click', () => {
+          this.selectedInvSlot = i;
+          grid.querySelectorAll('.slot-box').forEach((el) => el.classList.remove('selected'));
+          cell.classList.add('selected');
+          this._showTooltip(def, i, null);
+          this.audio.playSfx('ui_click');
+        });
+        cell.addEventListener('dblclick', () => {
           this._burstSlotVfx(cell);
+          if (def.equipSlot) this._flashPaperDoll();
           this.useSlot(i);
         });
       }
 
       cell.addEventListener('dragstart', () => {
         this.dragFromIndex = i;
+        cell.classList.add('is-dragging');
         this._burstSlotVfx(cell);
       });
-      cell.addEventListener('dragover', (e) => e.preventDefault());
+      cell.addEventListener('dragend', () => {
+        cell.classList.remove('is-dragging');
+        grid.querySelectorAll('.slot-box').forEach((el) => el.classList.remove('drop-valid', 'drop-invalid'));
+        eqWrap.querySelectorAll('.equip-slot-card,.slot-box').forEach((el) => el.classList.remove('drop-valid', 'drop-invalid'));
+      });
+      cell.addEventListener('dragover', (e) => {
+        e.preventDefault();
+        if (this.dragFromIndex !== null && this.dragFromIndex !== i) {
+          cell.classList.add('drop-valid');
+        }
+      });
+      cell.addEventListener('dragleave', () => cell.classList.remove('drop-valid'));
       cell.addEventListener('drop', (e) => {
         e.preventDefault();
+        cell.classList.remove('drop-valid');
         if (this.dragFromIndex !== null && this.dragFromIndex !== i) {
           this._burstSlotVfx(cell);
           this.network.send('inventory:move', { fromIndex: this.dragFromIndex, toIndex: i });
@@ -403,6 +557,118 @@ export class Panels3D {
         this.dragFromIndex = null;
       });
       grid.appendChild(cell);
+    }
+
+    // Refresh active detail panel if a selected slot still holds an item
+    if (this.selectedInvSlot !== null && slots[this.selectedInvSlot]) {
+      const selDef = items[slots[this.selectedInvSlot]!.itemId];
+      if (selDef) this._showTooltip(selDef, this.selectedInvSlot, null);
+    }
+  }
+
+  private _flashPaperDoll(): void {
+    const frame = document.getElementById('inv-doll-frame');
+    if (!frame) return;
+    frame.classList.remove('equip-flash');
+    void frame.offsetWidth;
+    frame.classList.add('equip-flash');
+  }
+
+  private _renderHeroPaperDoll(cls: string, skin: string, equipment: EquipmentState): void {
+    const cv = document.getElementById('inv-hero-doll') as HTMLCanvasElement | null;
+    if (!cv) return;
+    const c = cv.getContext('2d');
+    if (!c) return;
+    c.imageSmoothingEnabled = false;
+    c.clearRect(0, 0, cv.width, cv.height);
+
+    const tunic = SKIN_HEX[skin] || '#48c774';
+    const px = (x: number, y: number, w: number, h: number, col: string) => {
+      c.fillStyle = col;
+      c.fillRect(x, y, w, h);
+    };
+
+    const armorId = equipment.armor || null;
+    const wepId = equipment.weapon || null;
+    const bodyCol =
+      armorId === 'obsidian_armor' ? '#312e42' :
+      armorId === 'iron_armor' ? '#94a3b8' :
+      armorId === 'leather_armor' ? '#92400e' : tunic;
+    const trimCol =
+      armorId === 'obsidian_armor' ? '#f43f5e' :
+      armorId === 'iron_armor' ? '#f8fafc' :
+      armorId === 'leather_armor' ? '#facc15' : 'rgba(255,255,255,0.32)';
+
+    // Ground platform glow & shadow
+    px(24, 112, 64, 10, 'rgba(34,211,238,0.16)');
+    px(30, 114, 52, 6, 'rgba(0,0,0,0.55)');
+
+    // Selective dark ink silhouette
+    px(34, 48, 44, 38, '#0b1120');
+    px(38, 18, 36, 32, '#0b1120');
+    px(38, 84, 16, 28, '#0b1120');
+    px(58, 84, 16, 28, '#0b1120');
+
+    // Legs & Boots
+    px(40, 86, 12, 24, armorId === 'obsidian_armor' ? '#241f36' : '#292524');
+    px(60, 86, 12, 24, armorId === 'obsidian_armor' ? '#241f36' : '#292524');
+    px(39, 102, 14, 8, armorId ? trimCol : '#57361d');
+    px(59, 102, 14, 8, armorId ? trimCol : '#57361d');
+
+    // Arms
+    px(24, 52, 10, 26, '#0b1120'); px(26, 54, 8, 20, bodyCol); px(26, 72, 8, 6, '#f4c7a1');
+    px(78, 52, 10, 26, '#0b1120'); px(78, 54, 8, 20, bodyCol); px(78, 72, 8, 6, '#f4c7a1');
+
+    // Torso & Equipped Armor Plates
+    px(36, 50, 40, 34, bodyCol);
+    px(36, 50, 40, 5, trimCol);
+    if (armorId) {
+      px(24, 50, 14, 11, bodyCol); px(24, 50, 14, 3, trimCol); // left pauldron
+      px(74, 50, 14, 11, bodyCol); px(74, 50, 14, 3, trimCol); // right pauldron
+      px(50, 58, 12, 10, trimCol); px(53, 60, 6, 6, armorId === 'obsidian_armor' ? '#fde047' : '#38bdf8');
+    }
+    px(36, 74, 40, 5, '#452714');
+    px(51, 74, 10, 5, '#facc15');
+
+    // Head & Class Headgear
+    px(40, 20, 32, 28, '#f4c7a1');
+    px(40, 20, 32, 4, '#fde0c2');
+    px(46, 30, 6, 6, '#0f172a'); px(60, 30, 6, 6, '#0f172a');
+    px(47, 31, 2, 2, cls === 'mage' ? '#c084fc' : '#38bdf8');
+    px(61, 31, 2, 2, cls === 'mage' ? '#c084fc' : '#38bdf8');
+    px(46, 30, 1, 1, '#ffffff'); px(60, 30, 1, 1, '#ffffff');
+
+    if (cls === 'knight' || armorId === 'iron_armor' || armorId === 'obsidian_armor') {
+      const helmCol = armorId === 'obsidian_armor' ? '#312e42' : '#64748b';
+      px(36, 12, 40, 14, '#0b1120');
+      px(38, 14, 36, 10, helmCol);
+      px(40, 15, 32, 3, trimCol);
+      px(51, 5, 10, 9, armorId === 'obsidian_armor' ? '#f43f5e' : '#ef4444');
+    } else if (cls === 'mage') {
+      px(30, 16, 52, 6, '#581c87'); px(40, 8, 32, 10, '#7e22ce'); px(48, 3, 16, 6, '#a855f7');
+    } else if (cls === 'builder') {
+      px(36, 13, 40, 11, '#d97706'); px(40, 10, 32, 5, '#fbbf24');
+    } else {
+      px(34, 14, 44, 9, '#166534'); px(42, 9, 28, 6, '#22c55e'); px(68, 6, 5, 10, '#ef4444');
+    }
+
+    // Live Equipped Weapon Visual in Right Hand!
+    if (wepId === 'bow') {
+      px(90, 26, 5, 50, '#92400e'); px(95, 32, 3, 38, '#e2e8f0'); px(86, 49, 14, 3, '#fde047');
+    } else if (wepId) {
+      const bladeCol =
+        wepId === 'dragon_blade' ? '#f97316' :
+        wepId === 'mythril_sword' ? '#38bdf8' :
+        wepId === 'iron_sword' ? '#e2e8f0' :
+        wepId === 'stone_sword' ? '#94a3b8' : '#b45309';
+      const bladeHi =
+        wepId === 'dragon_blade' ? '#fef08a' :
+        wepId === 'mythril_sword' ? '#f0f9ff' : '#ffffff';
+      px(88, 16, 11, 54, '#0b1120');
+      px(90, 18, 7, 50, bladeCol);
+      px(92, 19, 3, 46, bladeHi);
+      px(82, 66, 22, 6, '#facc15');
+      px(90, 72, 6, 11, '#78350f');
     }
   }
 
@@ -444,8 +710,9 @@ export class Panels3D {
     });
   }
 
-  private _showTooltip(def: ItemDef): void {
+  private _showTooltip(def: ItemDef, bagIndex: number | null = null, equippedSlot: 'weapon' | 'armor' | 'tool' | null = null): void {
     const tip = document.getElementById('item-tooltip')!;
+    const actionsEl = document.getElementById('inv-item-actions');
     const { equipment } = this.getState();
     const items = this.network.catalog?.items || {};
     const equippedId = def.equipSlot ? equipment[def.equipSlot] : null;
@@ -466,6 +733,7 @@ export class Panels3D {
     if (def.gatherPower || eq?.gatherPower) extras.push(cmp('Gather', def.gatherPower || 0, eq?.gatherPower || 0));
     if (def.hungerRestore) extras.push(`Hunger: +${def.hungerRestore}`);
     if (def.thirstRestore) extras.push(`Thirst: +${def.thirstRestore}`);
+    if (def.staminaRestore) extras.push(`Stamina: +${def.staminaRestore}`);
     if (def.hpRestore) extras.push(`Heal: +${def.hpRestore}`);
 
     const cmpNote = eq ? `<div style="font-size:10px;color:#7dd3fc;margin-top:2px">Banding vs Equipped: ${eq.name}</div>` : '';
@@ -476,6 +744,42 @@ export class Panels3D {
       ${extras.length ? `<div style="color:#fde047">${extras.join(' • ')}</div>` : ''}
       ${cmpNote}
     `;
+
+    if (actionsEl) {
+      actionsEl.innerHTML = '';
+      if (equippedSlot) {
+        const unBtn = document.createElement('button');
+        unBtn.type = 'button';
+        unBtn.className = 'px-btn px-btn-danger px-btn-xs full-width';
+        unBtn.textContent = `✖ UNEQUIP ${equippedSlot.toUpperCase()}`;
+        unBtn.addEventListener('click', () => {
+          this.network.send('inventory:unequip', { equipSlot: equippedSlot }).then((res) => {
+            if (res.ok) {
+              this._flashPaperDoll();
+              this.audio.playSfx('ui_click');
+              this.toast(res.message, 'info');
+            } else {
+              this.toast(res.error, 'error');
+            }
+          });
+        });
+        actionsEl.appendChild(unBtn);
+      } else if (bagIndex !== null && (def.equipSlot || def.category === 'food' || def.category === 'potion' || def.buildingType || def.id === 'boss_summon_orb')) {
+        const actBtn = document.createElement('button');
+        actBtn.type = 'button';
+        actBtn.className = 'px-btn px-btn-primary px-btn-xs full-width';
+        actBtn.textContent = def.equipSlot
+          ? `⚔ EQUIP ${def.equipSlot.toUpperCase()}`
+          : def.buildingType
+            ? '🏰 PLACE BUILDING'
+            : `✨ USE ${def.name.toUpperCase()}`;
+        actBtn.addEventListener('click', () => {
+          if (def.equipSlot) this._flashPaperDoll();
+          this.useSlot(bagIndex);
+        });
+        actionsEl.appendChild(actBtn);
+      }
+    }
   }
 
   // === CRAFTING ===
@@ -978,21 +1282,74 @@ export class Panels3D {
       ctx.fillRect(ox, oy, drawSize, drawSize);
     }
 
-    // 2. 3x3 = 9 Continental Region Cartographic Dividers (~341m x 341m each)
-    ctx.strokeStyle =
-      style === 'parchment' ? 'rgba(92, 62, 32, 0.36)' :
-      style === 'tactical' ? 'rgba(56, 189, 248, 0.24)' : 'rgba(255, 255, 255, 0.18)';
-    ctx.lineWidth = 1.25;
+    // 2. Organic Glowing Color-Coded Territory Borders around all 9 Regions (Illustrated Fantasy Atlas!)
     const S = worldPx;
-    for (let i = 1; i < 3; i++) {
-      const cutWorld = (S / 3) * i;
-      const spX = toScreen(cutWorld, 0).x;
-      const spY = toScreen(0, cutWorld).y;
+    const regionBorderColors: Record<string, string> = {
+      R1: '#7dd3fc', R2: '#bae6fd', R3: '#c084fc',
+      R4: '#fbbf24', R5: '#4ade80', R6: '#84cc16',
+      R7: '#f59e0b', R8: '#f472b6', R9: '#a855f7'
+    };
+    const cellW = S / 3;
+    for (const r of overview?.regions || []) {
+      const x1 = r.gx * cellW;
+      const y1 = r.gy * cellW;
+      const x2 = x1 + cellW;
+      const y2 = y1 + cellW;
+      const col = style === 'parchment' ? '#7c5228' : (regionBorderColors[r.id] || '#fde047');
+
+      ctx.save();
       ctx.beginPath();
-      ctx.moveTo(spX, oy); ctx.lineTo(spX, oy + drawSize);
-      ctx.moveTo(ox, spY); ctx.lineTo(ox + drawSize, spY);
+      const segs = 14;
+      const jitter = (u: number, v: number) => Math.sin(u * 0.0023 + v * 0.0017) * 210 + Math.cos(u * 0.0041 - v * 0.0031) * 120;
+      const traceEdge = (ax: number, ay: number, bx: number, by: number, first: boolean) => {
+        const isHoriz = Math.abs(by - ay) < 1;
+        for (let k = first ? 0 : 1; k <= segs; k++) {
+          const t = k / segs;
+          let px = ax + (bx - ax) * t;
+          let py = ay + (by - ay) * t;
+          const taper = Math.sin(t * Math.PI);
+          if (isHoriz && ay > 10 && ay < S - 10) py += jitter(px, ay) * taper;
+          if (!isHoriz && ax > 10 && ax < S - 10) px += jitter(ax, py) * taper;
+          const sp = toScreen(px, py);
+          if (first && k === 0) ctx.moveTo(sp.x, sp.y);
+          else ctx.lineTo(sp.x, sp.y);
+        }
+      };
+      traceEdge(x1, y1, x2, y1, true);
+      traceEdge(x2, y1, x2, y2, false);
+      traceEdge(x2, y2, x1, y2, false);
+      traceEdge(x1, y2, x1, y1, false);
+      ctx.closePath();
+
+      // Soft glowing territory aura + crisp inner territory rim
+      ctx.strokeStyle = col;
+      ctx.globalAlpha = style === 'parchment' ? 0.34 : 0.24;
+      ctx.lineWidth = 5;
+      ctx.stroke();
+      ctx.globalAlpha = style === 'parchment' ? 0.58 : 0.72;
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // 2a. Ornamental Golden Ocean Cloud Wisps along outer continent sea margins
+    const cloudDrift = Math.sin(now * 0.00045) * 6;
+    const oceanWisps: Array<[number, number]> = [
+      [0.06, 0.06], [0.92, 0.07], [0.06, 0.93], [0.92, 0.92], [0.5, 0.04], [0.04, 0.5]
+    ];
+    ctx.save();
+    ctx.strokeStyle = style === 'tactical' ? 'rgba(56,189,248,0.28)' : 'rgba(226,188,118,0.34)';
+    ctx.lineWidth = 1.4;
+    for (let i = 0; i < oceanWisps.length; i++) {
+      const sp = toScreen(oceanWisps[i][0] * S, oceanWisps[i][1] * S);
+      const wx = sp.x + (i % 2 === 0 ? cloudDrift : -cloudDrift);
+      ctx.beginPath();
+      ctx.moveTo(wx - 16, sp.y);
+      ctx.quadraticCurveTo(wx - 7, sp.y - 6, wx, sp.y);
+      ctx.quadraticCurveTo(wx + 8, sp.y - 5, wx + 16, sp.y);
       ctx.stroke();
     }
+    ctx.restore();
 
     const drawBanner = (text: string, x: number, y: number, color = '#ffffff', fontSize = 13) => {
       ctx.font = `bold ${fontSize}px "Courier New", monospace`;
@@ -1136,7 +1493,7 @@ export class Panels3D {
       ctx.drawImage(this.fogCanvas, 0, 0);
     }
 
-    // 5. Crisp 9-Region Header Badges (always bright & readable ABOVE Cloud Fog!)
+    // 5. Crisp 9-Region Emblem Crests & Header Badges (Vila das Letras Illustrated Atlas Style!)
     const regionColors: Record<string, string> = {
       snow_mountain: '#e0f2fe',
       ancient_dungeon: '#e9d5ff',
@@ -1144,14 +1501,55 @@ export class Panels3D {
       desert: '#fef08a',
       dark_swamp: '#bef264'
     };
+    const regionCrests: Record<string, { glyph: string; col: string }> = {
+      R1: { glyph: '❄', col: '#7dd3fc' },
+      R2: { glyph: '⛰', col: '#bae6fd' },
+      R3: { glyph: '🐉', col: '#e879f9' },
+      R4: { glyph: '🏛', col: '#fde047' },
+      R5: { glyph: '👑', col: '#4ade80' },
+      R6: { glyph: '☠', col: '#a3e635' },
+      R7: { glyph: '☀', col: '#fbbf24' },
+      R8: { glyph: '🌿', col: '#f9a8d4' },
+      R9: { glyph: '🌀', col: '#c084fc' }
+    };
     if (overview?.regions?.length) {
       for (const r of overview.regions) {
-        const cellTopY = (r.gy * (S / 3)) + 26 * 32;
+        const cellTopY = (r.gy * (S / 3)) + 28 * 32;
         const cellMidX = (r.gx + 0.5) * (S / 3);
         const sp = toScreen(cellMidX, cellTopY);
+        const crest = regionCrests[r.id] || { glyph: '◆', col: '#fde047' };
         const col = style === 'parchment' ? '#fef3c7' : (regionColors[r.biome] || '#ffffff');
+
+        // Region Emblem Medallion above banner
+        ctx.save();
+        ctx.fillStyle = style === 'parchment' ? 'rgba(54, 34, 16, 0.80)' : 'rgba(9, 15, 28, 0.78)';
+        ctx.beginPath(); ctx.arc(sp.x, sp.y - 20, 11, 0, Math.PI * 2); ctx.fill();
+        ctx.strokeStyle = crest.col;
+        ctx.lineWidth = 1.4;
+        ctx.beginPath(); ctx.arc(sp.x, sp.y - 20, 11, 0, Math.PI * 2); ctx.stroke();
+        ctx.font = '12px "Segoe UI Emoji", "Courier New", monospace';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillStyle = crest.col;
+        ctx.fillText(crest.glyph, sp.x, sp.y - 19.5);
+        ctx.restore();
+
         drawBanner(`${r.id} · ${r.name} (${r.lv})`, sp.x, sp.y, col, 11);
       }
+    }
+
+    // 5b. 4 Rare Fantasy Sub-Biome Glowing Zone Medallions (Feygrove, Mushroom Forest, Crystal Forest, Firelands!)
+    for (const sb of overview?.subBiomes || []) {
+      const sp = toScreen(sb.x, sb.y);
+      const rPx = sb.radius * pxPerTile;
+      ctx.save();
+      ctx.strokeStyle = sb.color;
+      ctx.globalAlpha = 0.52;
+      ctx.lineWidth = 1.4;
+      ctx.setLineDash([4, 4]);
+      ctx.beginPath(); ctx.arc(sp.x, sp.y, rPx, 0, Math.PI * 2); ctx.stroke();
+      ctx.restore();
+      drawBanner(`${sb.icon} ${sb.name.toUpperCase()}`, sp.x, sp.y + 4, sb.color, 10);
     }
 
     // 5c. 4 Bridge Chokepoints (85m) — 128-Bit Blue-Steel Shield Sprites
@@ -1315,6 +1713,9 @@ export class Panels3D {
 
     this._drawCompassRose(ctx, ox + drawSize - 42, oy + 42, style);
     this._drawScaleBar(ctx, ox + 16, oy + drawSize - 24, pxPerTile, style);
+    if (this.mapZoom <= 1.25 && drawSize >= 460 && overview?.regions?.length) {
+      this._drawRegionLegendOverlay(ctx, ox + drawSize - 146, oy + drawSize - 142, overview.regions, style);
+    }
 
     // 11. Render interactive Waystone Fast-Travel list & Stage 1 -> 5 Progression Roadmap Sidebar
     this._renderWaystonesSidebar();
@@ -1556,6 +1957,144 @@ export class Panels3D {
     ctx.fillStyle = style === 'tactical' ? '#7dd3fc' : '#fde047';
     ctx.fillText(`${this.mapZoom.toFixed(1)}×`, x + barW + 8, y + 6);
     ctx.restore();
+  }
+
+  private _drawRegionLegendOverlay(
+    ctx: CanvasRenderingContext2D,
+    x: number,
+    y: number,
+    regions: Array<{ id: string; name: string; lv: string }>,
+    style: MapStyleMode
+  ): void {
+    const glyphs: Record<string, [string, string]> = {
+      R1: ['❄', '#7dd3fc'], R2: ['⛰', '#bae6fd'], R3: ['🐉', '#e879f9'],
+      R4: ['🏛', '#fde047'], R5: ['👑', '#4ade80'], R6: ['☠', '#a3e635'],
+      R7: ['☀', '#fbbf24'], R8: ['🌿', '#f9a8d4'], R9: ['🌀', '#c084fc']
+    };
+    const w = 136;
+    const h = 132;
+    ctx.save();
+    ctx.fillStyle = style === 'parchment' ? 'rgba(48, 30, 14, 0.86)' : 'rgba(8, 13, 25, 0.84)';
+    ctx.fillRect(x, y, w, h);
+    ctx.strokeStyle = style === 'tactical' ? '#22d3ee' : '#d4a64a';
+    ctx.lineWidth = 1.2;
+    ctx.strokeRect(x, y, w, h);
+
+    ctx.font = 'bold 9px "Courier New", monospace';
+    ctx.fillStyle = '#fde047';
+    ctx.textAlign = 'left';
+    ctx.fillText('✦ 9 REGION CRESTS', x + 7, y + 12);
+
+    ctx.font = 'bold 8.5px "Courier New", monospace';
+    regions.forEach((r, idx) => {
+      const ry = y + 24 + idx * 11.5;
+      const [g, col] = glyphs[r.id] || ['◆', '#cbd5e1'];
+      ctx.fillStyle = col;
+      ctx.fillText(`${g} ${r.id}`, x + 7, ry);
+      ctx.fillStyle = '#e2e8f0';
+      const shortName = r.name.length > 14 ? `${r.name.slice(0, 13)}…` : r.name;
+      ctx.fillText(shortName, x + 36, ry);
+    });
+    ctx.restore();
+  }
+
+  // === NUMBERED PARCHMENT RPG COMPENDIUM / CODEX ([K]) ===
+  recordDiscoveredInventory(inventory: InventoryData | null): void {
+    for (const s of inventory?.slots || []) {
+      if (s && s.itemId) this.discoveredItems.add(s.itemId);
+    }
+  }
+
+  renderCompendium(): void {
+    const catalog = this.network.catalog;
+    const grid = document.getElementById('compendium-grid');
+    const detail = document.getElementById('compendium-detail');
+    const pill = document.getElementById('codex-progress-pill');
+    if (!catalog || !grid || !detail) return;
+
+    const slots = this.getState().inventory?.slots || [];
+    this.recordDiscoveredInventory(this.getState().inventory);
+    const eq = this.getState().equipment || {};
+    if (eq.weapon) this.discoveredItems.add(eq.weapon);
+    if (eq.armor) this.discoveredItems.add(eq.armor);
+    if (eq.tool) this.discoveredItems.add(eq.tool);
+
+    const ownedCount = (id: string) => slots.reduce((s, sl) => s + (sl && sl.itemId === id ? sl.quantity : 0), 0);
+    const icons = this.getIcons();
+    const allItems = Object.values(catalog.items);
+    if (pill) pill.textContent = `${this.discoveredItems.size} / ${allItems.length} Discovered`;
+
+    const matchesCat = (item: ItemDef): boolean => {
+      if (this.activeCodexCat === 'all') return true;
+      if (this.activeCodexCat === 'ores') {
+        return ['wood', 'stone', 'coal', 'copper_ore', 'silver_ore', 'iron_ore', 'gold_ore', 'mythril_ore', 'obsidian_shard', 'crystal', 'amethyst', 'ruby_gem', 'spirit_stone', 'rare_material', 'slime_gel'].includes(item.id);
+      }
+      if (this.activeCodexCat === 'herbals') {
+        return item.category === 'food' || item.category === 'potion' || ['fiber', 'moonpetal', 'glowcap', 'spiritroot', 'emberbloom'].includes(item.id);
+      }
+      if (this.activeCodexCat === 'gear') {
+        return item.category === 'weapon' || item.category === 'armor' || item.category === 'tool' || item.category === 'special';
+      }
+      return item.category === 'building' || item.category === 'tower';
+    };
+
+    const list = allItems.filter(matchesCat);
+    const showDetail = (item: ItemDef, idxNum: number) => {
+      this.selectedCodexItem = item.id;
+      const stats: string[] = [];
+      if (item.damage) stats.push(`⚔ DMG ${item.damage}`);
+      if (item.defense) stats.push(`🛡 DEF +${item.defense}`);
+      if (item.maxHpBonus) stats.push(`❤ HP +${item.maxHpBonus}`);
+      if (item.hpRestore) stats.push(`❤ +${item.hpRestore} HP`);
+      if (item.staminaRestore) stats.push(`⚡ +${item.staminaRestore} ST`);
+      if (item.hungerRestore) stats.push(`🍖 +${item.hungerRestore}`);
+      if (item.thirstRestore) stats.push(`💧 +${item.thirstRestore}`);
+      if (item.curePoison) stats.push('🧪 Cure Poison');
+
+      const recipe = catalog.recipes.find((r) => r.outputItem === item.id);
+      const recipeHtml = recipe
+        ? `<div style="color:#fde047;margin-top:3px">⚒ Craft: ${Object.entries(recipe.ingredients).map(([k, v]) => `${catalog.items[k]?.name || k} ×${v}`).join(' + ')}</div>`
+        : '';
+
+      detail.innerHTML = `
+        ${icons[item.id] ? `<img src="${icons[item.id]}" alt="${item.id}"/>` : ''}
+        <div style="flex:1;min-width:0">
+          <div>
+            <strong style="color:${RARITY_COLORS[item.rarity] || '#fde047'}">#${String(idxNum).padStart(2, '0')} ${item.name}</strong>
+            <span class="muted-text" style="margin-left:6px">[${item.category.toUpperCase()} • ${item.rarity.toUpperCase()}]</span>
+            ${ownedCount(item.id) > 0 ? `<span style="color:#4ade80;margin-left:6px;font-weight:700">✓ Tas: ${ownedCount(item.id)}</span>` : ''}
+          </div>
+          <div style="margin-top:2px">${item.description}</div>
+          ${stats.length ? `<div style="color:#7dd3fc;margin-top:2px">${stats.join(' • ')}</div>` : ''}
+          ${recipeHtml}
+        </div>
+      `;
+    };
+
+    grid.innerHTML = '';
+    list.forEach((item, idx) => {
+      const globalNum = allItems.indexOf(item) + 1;
+      const hasNow = ownedCount(item.id) > 0 || this.discoveredItems.has(item.id);
+      const card = document.createElement('div');
+      card.className = `codex-card${hasNow ? ' owned' : ''}${this.selectedCodexItem === item.id ? ' selected' : ''}`;
+      card.innerHTML = `
+        <span class="codex-num">#${String(globalNum).padStart(2, '0')}</span>
+        ${hasNow ? '<span class="codex-badge">✓</span>' : ''}
+        ${icons[item.id] ? `<img src="${icons[item.id]}" alt="${item.id}"/>` : ''}
+        <span class="codex-name">${item.name}</span>
+        <span class="codex-rarity" style="color:${RARITY_COLORS[item.rarity] || '#f8fafc'}">${item.rarity}</span>
+      `;
+      card.addEventListener('click', () => {
+        this.audio.playSfx('ui_click');
+        grid.querySelectorAll('.codex-card').forEach((c) => c.classList.remove('selected'));
+        card.classList.add('selected');
+        showDetail(item, globalNum);
+      });
+      grid.appendChild(card);
+      if (idx === 0 && !this.selectedCodexItem) {
+        showDetail(item, globalNum);
+      }
+    });
   }
 
   resetExploration(): void {

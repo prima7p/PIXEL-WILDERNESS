@@ -226,6 +226,10 @@ export class TextureFactory {
       tile_10: { base: '#2c2538', dark: '#1b1624', deeper: '#100c17', hi: '#463b59', hi2: '#6d5e8a', pattern: 'wall' },
       tile_11: { base: '#493a54', dark: '#2c2236', deeper: '#1b1421', hi: '#aca4ba', hi2: '#f2eef7', pattern: 'trap' },
       tile_12: { base: '#9e9788', dark: '#787164', deeper: '#595348', hi: '#bfb8a8', hi2: '#e0dad0', pattern: 'cobble' },
+      tile_13: { base: '#4b2d69', dark: '#341d4d', deeper: '#211033', hi: '#7c4da8', hi2: '#e879f9', pattern: 'swamp', emissive: 0x2b1047 },
+      tile_14: { base: '#cce9fc', dark: '#9ecff2', deeper: '#6ea8d9', hi: '#eef8ff', hi2: '#f43f5e', pattern: 'ice', emissive: 0x0c345c },
+      tile_15: { base: '#241b1e', dark: '#140f12', deeper: '#0a0709', hi: '#ea580c', hi2: '#fde047', pattern: 'ore', emissive: 0x6b1800 },
+      tile_16: { base: '#3d9c5a', dark: '#297542', deeper: '#1b522d', hi: '#6ee794', hi2: '#f9a8d4', pattern: 'grass' },
       wood_bark: { base: '#6e4425', dark: '#4c2d17', deeper: '#331d0e', hi: '#945f38', hi2: '#b57b4e', pattern: 'bark' },
       wood_plank: { base: '#9e6b3b', dark: '#6e4724', deeper: '#472c14', hi: '#c78c54', hi2: '#e3ae78', pattern: 'plank' },
       leaves_oak: { base: '#2e8035', dark: '#1e5c24', deeper: '#133d18', hi: '#52b856', hi2: '#8ae084', pattern: 'leaves' },
@@ -263,6 +267,11 @@ export class TextureFactory {
         // Tiny 64-bit buttercup & bluebell accents
         px(12, 18, 4, 4, '#facc15'); px(13, 19, 2, 2, '#ffffff');
         px(46, 44, 4, 4, '#60a5fa'); px(47, 45, 2, 2, '#fef9c3');
+      } else if (key === 'tile_16') {
+        // Enchanted Feygrove Sakura Petals & Starbloom accents
+        px(10, 14, 5, 4, '#f472b6'); px(11, 15, 2, 2, '#fdf2f8');
+        px(42, 22, 5, 4, '#f9a8d4'); px(43, 23, 2, 2, '#ffffff');
+        px(24, 46, 4, 4, '#fde047'); px(48, 48, 4, 4, '#c084fc');
       } else {
         // Forest toadstool & fallen moss
         px(24, 34, 4, 5, '#ede0c8'); px(21, 30, 10, 4, '#dc2626'); px(24, 31, 2, 2, '#ffffff');
@@ -397,20 +406,40 @@ export class TextureFactory {
       coal: ['#27272a', '#111114', '#71717a', 'rock'],
       rare_material: ['#9333ea', '#581c87', '#fde047', 'crystal'],
       slime_gel: ['#22c55e', '#15803d', '#bbf7d0', 'slime_jar'],
+      copper_ore: ['#c25e28', '#6b2f10', '#fed7aa', 'ore'],
+      silver_ore: ['#cbd5e1', '#64748b', '#ffffff', 'ore'],
+      mythril_ore: ['#38bdf8', '#1e3a8a', '#e0f2fe', 'ore'],
+      obsidian_shard: ['#312e42', '#110f1a', '#a855f7', 'crystal'],
+      amethyst: ['#a855f7', '#581c87', '#f3e8ff', 'gem'],
+      ruby_gem: ['#ef4444', '#7f1d1d', '#fecaca', 'gem'],
+      spirit_stone: ['#2dd4bf', '#115e59', '#fef08a', 'gem'],
+      moonpetal: ['#f472b6', '#9d174d', '#fdf2f8', 'flower'],
+      glowcap: ['#c084fc', '#581c87', '#a5f3fc', 'mushroom'],
+      spiritroot: ['#b45309', '#451a03', '#86efac', 'root'],
+      emberbloom: ['#f97316', '#9a3412', '#fef08a', 'flower'],
       berries: ['#dc2626', '#7f1d1d', '#fca5a5', 'orb'],
       cooked_meat: ['#b45309', '#78350f', '#fde047', 'meat'],
       raw_meat: ['#dc2626', '#7f1d1d', '#fecaca', 'meat'],
       water_flask: ['#0ea5e9', '#0369a1', '#e0f2fe', 'potion'],
+      herb_bread: ['#d97706', '#78350f', '#fef3c7', 'bread'],
+      ember_stew: ['#ea580c', '#451a03', '#fde047', 'stew'],
+      starlight_tea: ['#38bdf8', '#1e3a8a', '#f0f9ff', 'teacup'],
       healing_potion: ['#ef4444', '#991b1b', '#fecaca', 'potion'],
+      stamina_tonic: ['#22c55e', '#14532d', '#dcfce7', 'potion'],
+      antidote_elixir: ['#84cc16', '#365314', '#ecfccb', 'potion'],
+      rage_elixir: ['#f43f5e', '#881337', '#fde047', 'potion'],
+      spirit_bell_relic: ['#facc15', '#854d0e', '#fef9c3', 'bell'],
       wooden_sword: ['#a66d3f', '#5c3b21', '#e3b282', 'sword'],
       stone_sword: ['#94a3b8', '#475569', '#f1f5f9', 'sword'],
       iron_sword: ['#cbd5e1', '#475569', '#ffffff', 'sword'],
+      mythril_sword: ['#38bdf8', '#1d4ed8', '#f0f9ff', 'sword'],
       dragon_blade: ['#f97316', '#991b1b', '#fef08a', 'sword'],
       bow: ['#92400e', '#451a03', '#fde68a', 'bow'],
       pickaxe: ['#94a3b8', '#78350f', '#f8fafc', 'pick'],
       axe: ['#cbd5e1', '#78350f', '#ffffff', 'axe'],
       leather_armor: ['#a16207', '#713f12', '#facc15', 'armor'],
       iron_armor: ['#94a3b8', '#475569', '#f8fafc', 'armor'],
+      obsidian_armor: ['#312e42', '#110e1c', '#f43f5e', 'armor'],
       wooden_wall: ['#8a5832', '#5c3b21', '#c78c56', 'wall'],
       stone_wall: ['#7d8591', '#4b515c', '#c7cfde', 'wall'],
       gate: ['#9e6b3b', '#54351c', '#fde047', 'gate'],
@@ -449,6 +478,37 @@ export class TextureFactory {
         if (shape === 'ore') { px(10, 15, 5, 4, c2); px(11, 15, 3, 2, c3); px(18, 16, 5, 4, c2); px(19, 16, 3, 2, c3); }
       } else if (shape === 'crystal') {
         px(12, 3, 8, 25, c2); px(7, 11, 18, 15, c2); px(13, 5, 6, 22, c1); px(9, 13, 14, 11, c1); px(14, 5, 3, 14, c3); px(10, 13, 3, 6, c3);
+      } else if (shape === 'gem') {
+        // Faceted JRPG teardrop/hexagonal gemstone (Deep Mountain Ore style!)
+        px(11, 4, 10, 24, c2); px(7, 10, 18, 13, c2);
+        px(12, 6, 8, 20, c1); px(9, 11, 14, 11, c1);
+        px(11, 8, 5, 9, c3); px(12, 9, 2, 4, '#ffffff');
+      } else if (shape === 'flower') {
+        px(14, 16, 4, 12, '#15803d'); px(10, 20, 5, 3, '#22c55e'); px(17, 19, 5, 3, '#22c55e');
+        px(8, 6, 16, 12, c2); px(10, 4, 12, 14, c1); px(7, 8, 18, 8, c1);
+        px(11, 6, 6, 5, c3); px(14, 10, 4, 4, '#fde047');
+      } else if (shape === 'mushroom') {
+        px(12, 16, 8, 12, '#e2e8f0'); px(12, 16, 3, 12, '#ffffff'); px(17, 16, 3, 12, '#94a3b8');
+        px(5, 7, 22, 11, c2); px(7, 5, 18, 11, c1); px(9, 8, 3, 3, c3); px(18, 7, 3, 3, c3); px(13, 11, 3, 2, '#ffffff');
+      } else if (shape === 'root') {
+        px(13, 5, 6, 6, '#22c55e'); px(10, 4, 4, 4, c3); px(18, 4, 4, 4, c3);
+        px(11, 10, 10, 10, c2); px(12, 11, 8, 8, c1); px(13, 11, 3, 5, '#f59e0b');
+        px(8, 19, 4, 8, c2); px(14, 20, 4, 8, c1); px(20, 18, 4, 8, c2);
+      } else if (shape === 'bread') {
+        px(5, 12, 22, 14, c2); px(7, 10, 18, 14, c1); px(9, 10, 14, 5, c3);
+        px(11, 13, 3, 2, '#22c55e'); px(18, 14, 3, 2, '#22c55e'); px(14, 16, 4, 2, c2);
+      } else if (shape === 'stew') {
+        px(6, 14, 20, 13, '#334155'); px(8, 15, 16, 10, '#475569');
+        px(7, 12, 18, 6, c2); px(9, 13, 14, 4, c1); px(11, 13, 4, 2, c3); px(17, 14, 3, 2, '#22c55e');
+        px(11, 6, 2, 5, '#fef08a'); px(17, 5, 2, 6, '#fde047');
+      } else if (shape === 'teacup') {
+        px(6, 11, 17, 15, '#cbd5e1'); px(8, 12, 13, 12, '#f8fafc');
+        px(23, 14, 4, 8, '#cbd5e1'); px(23, 16, 2, 4, '#0c1220');
+        px(8, 12, 13, 5, c1); px(10, 13, 5, 2, c3); px(13, 6, 2, 4, '#bae6fd');
+      } else if (shape === 'bell') {
+        px(14, 4, 4, 4, c2); px(10, 7, 12, 14, c2); px(7, 18, 18, 6, c2);
+        px(11, 8, 10, 12, c1); px(9, 19, 14, 4, c1); px(11, 9, 4, 9, c3);
+        px(14, 24, 4, 4, '#fef08a');
       } else if (shape === 'fiber') {
         px(7, 20, 18, 5, c2); px(9, 21, 14, 2, '#facc15');
         px(9, 7, 4, 14, c1); px(10, 7, 2, 8, c3);

@@ -151,9 +151,14 @@ test('Pixel Wilderness Full End-to-End, Frontend Integrity & 4-Player Multiplaye
     assert.equal(ts._isHostileToTowers({ hp: 50, disposition: 'hostile' }), true, 'Towers must target hostile monsters');
 
     // Verify WorldGenerator ONLY emits resource node types recognized by ResourceSystem (prevents silent rock/tree drop bug!)
+    // Includes all 5 main biomes AND all 4 rare Fantasy Sub-Biomes (Feygrove, Mushroom Forest, Crystal Forest, Firelands)!
     const ResourceSystem = require('../server/systems/ResourceSystem');
+    const ITEMS = require('../server/config/items');
     const dummyRes = new ResourceSystem({});
-    const sampleChunks = [[32, 32], [32, 16], [16, 32], [48, 32], [52, 10]];
+    const sampleChunks = [
+      [32, 32], [32, 16], [16, 32], [48, 32], [52, 10],
+      [34, 52], [52, 40], [20, 11], [46, 10] // 4 Fantasy Sub-Biomes!
+    ];
     let generatedTotal = 0;
     for (const [cx, cy] of sampleChunks) {
       const ch = genA.generateChunk(cx, cy);
@@ -161,7 +166,11 @@ test('Pixel Wilderness Full End-to-End, Frontend Integrity & 4-Player Multiplaye
       dummyRes.registerChunkNodes(ch.resourceNodes);
     }
     assert.equal(dummyRes.nodes.size, generatedTotal, 'Every WorldGenerator resource node type must register in ResourceSystem without silent drops');
-    assert.ok(generatedTotal > 20, 'Sample biome chunks must populate rich gatherable resource nodes');
+    assert.ok(generatedTotal > 40, 'Sample biome & sub-biome chunks must populate rich gatherable resource nodes');
+    assert.equal(overviewA.subBiomes.length, 4, 'World must expose all 4 Fantasy Sub-Biomes');
+    for (const newItem of ['copper_ore', 'silver_ore', 'mythril_ore', 'obsidian_shard', 'amethyst', 'ruby_gem', 'moonpetal', 'glowcap', 'spiritroot', 'emberbloom', 'herb_bread', 'ember_stew', 'starlight_tea', 'stamina_tonic', 'antidote_elixir', 'rage_elixir', 'spirit_bell_relic', 'mythril_sword', 'obsidian_armor']) {
+      assert.ok(ITEMS[newItem], `Expanded Compendium item ${newItem} must be registered`);
+    }
   });
 
   let tokens = [];

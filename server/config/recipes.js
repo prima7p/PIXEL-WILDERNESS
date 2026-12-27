@@ -16,6 +16,10 @@ const RECIPES = [
     ingredients: { wood: 4, iron_ore: 8, coal: 2 }
   },
   {
+    id: 'craft_mythril_sword', outputItem: 'mythril_sword', outputQty: 1, category: 'weapon',
+    ingredients: { mythril_ore: 6, silver_ore: 4, amethyst: 2 }
+  },
+  {
     id: 'craft_dragon_blade', outputItem: 'dragon_blade', outputQty: 1, category: 'weapon',
     ingredients: { iron_ore: 10, gold_ore: 6, crystal: 6, rare_material: 2 }
   },
@@ -43,6 +47,10 @@ const RECIPES = [
     id: 'craft_iron_armor', outputItem: 'iron_armor', outputQty: 1, category: 'armor',
     ingredients: { iron_ore: 12, coal: 4, fiber: 4 }
   },
+  {
+    id: 'craft_obsidian_armor', outputItem: 'obsidian_armor', outputQty: 1, category: 'armor',
+    ingredients: { obsidian_shard: 8, mythril_ore: 4, ruby_gem: 2 }
+  },
 
   // Food & Potions
   {
@@ -50,8 +58,36 @@ const RECIPES = [
     ingredients: { raw_meat: 2, wood: 1 }
   },
   {
+    id: 'craft_herb_bread', outputItem: 'herb_bread', outputQty: 2, category: 'food',
+    ingredients: { fiber: 3, moonpetal: 2 }
+  },
+  {
+    id: 'craft_ember_stew', outputItem: 'ember_stew', outputQty: 2, category: 'food',
+    ingredients: { raw_meat: 2, emberbloom: 2, glowcap: 2 }
+  },
+  {
+    id: 'craft_starlight_tea', outputItem: 'starlight_tea', outputQty: 2, category: 'food',
+    ingredients: { water_flask: 1, moonpetal: 2, glowcap: 1 }
+  },
+  {
     id: 'craft_healing_potion', outputItem: 'healing_potion', outputQty: 2, category: 'potion',
     ingredients: { berries: 4, water_flask: 1, slime_gel: 2 }
+  },
+  {
+    id: 'craft_stamina_tonic', outputItem: 'stamina_tonic', outputQty: 2, category: 'potion',
+    ingredients: { water_flask: 1, spiritroot: 2, berries: 2 }
+  },
+  {
+    id: 'craft_antidote_elixir', outputItem: 'antidote_elixir', outputQty: 2, category: 'potion',
+    ingredients: { water_flask: 1, spiritroot: 2, glowcap: 2 }
+  },
+  {
+    id: 'craft_rage_elixir', outputItem: 'rage_elixir', outputQty: 1, category: 'potion',
+    ingredients: { emberbloom: 2, ruby_gem: 1, water_flask: 1 }
+  },
+  {
+    id: 'craft_spirit_bell_relic', outputItem: 'spirit_bell_relic', outputQty: 1, category: 'potion',
+    ingredients: { spirit_stone: 1, amethyst: 2, gold_ore: 3, moonpetal: 3 }
   },
 
   // Base Buildings

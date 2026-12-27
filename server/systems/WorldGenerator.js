@@ -167,6 +167,14 @@ class WorldGenerator {
       { bossType: 'ancient_dragon', biome: 'ancient_dungeon', tileX: 856, tileY: 176, name: 'Dragon Sanctum Complex (R3)' }
     ];
 
+    // 4 Rare Fantasy Sub-Biomes embedded in the outer 1 km² regions (inspired by Fantasy Biomes!)
+    this.subBiomes = [
+      { id: 'feygrove', name: 'Feygrove Sakura', icon: '🌸', color: '#f472b6', tileX: 548, tileY: 830, radius: 68 },
+      { id: 'mushroom_forest', name: 'Mushroom Forest', icon: '🍄', color: '#c084fc', tileX: 836, tileY: 650, radius: 66 },
+      { id: 'crystal_forest', name: 'Crystal Forest', icon: '💎', color: '#38bdf8', tileX: 325, tileY: 178, radius: 66 },
+      { id: 'firelands', name: 'Firelands Wastes', icon: '🔥', color: '#f97316', tileX: 734, tileY: 168, radius: 62 }
+    ];
+
     // 5 Enterable Ruined Buildings & Warehouses in R4 Abandoned City (252m West!)
     this.cityBuildings = [
       { x1: 230, y1: 482, x2: 246, y2: 496, doorSide: 'south', name: 'Warehouse North' },
@@ -297,6 +305,16 @@ class WorldGenerator {
     return 'green_forest';                            // R8 Ancient Forest & Watchtower (S)
   }
 
+  getSubBiomeAtTile(tx, ty) {
+    for (const sb of this.subBiomes) {
+      const d = Math.hypot(tx - sb.tileX, ty - sb.tileY);
+      if (d > sb.radius + 16) continue;
+      const warp = (fbm2D(tx * 0.035, ty * 0.035, this.seed + 823) - 0.5) * 26;
+      if (d + warp <= sb.radius) return sb.id;
+    }
+    return null;
+  }
+
   getBiomeAtPixel(px, py) {
     const tx = Math.max(0, Math.min(WORLD_TILES - 1, Math.floor(px / TILE_SIZE)));
     const ty = Math.max(0, Math.min(WORLD_TILES - 1, Math.floor(py / TILE_SIZE)));
@@ -382,8 +400,29 @@ class WorldGenerator {
     if (this._isRingMoatRiver(tx, ty)) return TILES.WATER;
 
     const biome = this.getBiomeAtTile(tx, ty);
+    const subBiome = this.getSubBiomeAtTile(tx, ty);
     const n1 = fbm2D(tx * 0.032, ty * 0.032, this.seed + 7);
     const n2 = fbm2D(tx * 0.075, ty * 0.075, this.seed + 91);
+
+    // 8b. 4 Rare Fantasy Sub-Biomes (preserves roads, bridges, portals, & Citadel Keep!)
+    const inKeepZone = tx >= 788 && tx <= 912 && ty >= 112 && ty <= 236;
+    if (subBiome && !inKeepZone) {
+      if (subBiome === 'feygrove') {
+        if (n1 < 0.16) return TILES.OASIS_WATER;
+        return n2 > 0.34 ? TILES.FEY_GRASS : TILES.GRASS;
+      }
+      if (subBiome === 'mushroom_forest') {
+        if (n1 < 0.22) return TILES.SWAMP_POISON;
+        return TILES.MUSHROOM_TURF;
+      }
+      if (subBiome === 'crystal_forest') {
+        if (n1 < 0.24) return TILES.ICE;
+        return TILES.CRYSTAL_SNOW;
+      }
+      if (subBiome === 'firelands') {
+        return TILES.VOLCANIC_ROCK;
+      }
+    }
 
     if (biome === 'green_forest') {
       if (distSpawn > 115 && n1 < 0.21) return TILES.WATER;
@@ -538,29 +577,71 @@ class WorldGenerator {
     const py = ty * TILE_SIZE + TILE_SIZE / 2;
 
     if (inCentralBase) {
-      if (r < 0.014) return { uid, type: 'tree', biome, x: px, y: py, tx, ty };
-      if (r < 0.022) return { uid, type: 'rock', biome, x: px, y: py, tx, ty };
+      if (r < 0.010) return { uid, type: 'tree', biome, x: px, y: py, tx, ty };
+      if (r < 0.015) return { uid, type: 'apple_tree', biome, x: px, y: py, tx, ty };
+      if (r < 0.022) return { uid, type: 'mossy_boulder', biome, x: px, y: py, tx, ty };
       if (r < 0.028) return { uid, type: 'berry_bush', biome, x: px, y: py, tx, ty };
-      if (r < 0.034) return { uid, type: 'fiber_bush', biome, x: px, y: py, tx, ty };
+      if (r < 0.034) return { uid, type: 'herb_patch', biome, x: px, y: py, tx, ty };
+      return null;
+    }
+
+    // Sub-Biome signature flora & deep mountain rare mineral spawns!
+    if (tile === TILES.FEY_GRASS) {
+      if (r < 0.068) return { uid, type: 'sakura_tree', biome, x: px, y: py, tx, ty };
+      if (r < 0.095) return { uid, type: 'apple_tree', biome, x: px, y: py, tx, ty };
+      if (r < 0.128) return { uid, type: 'herb_patch', biome, x: px, y: py, tx, ty };
+      if (r < 0.148) return { uid, type: 'mossy_boulder', biome, x: px, y: py, tx, ty };
+      if (r < 0.160) return { uid, type: 'hollow_log', biome, x: px, y: py, tx, ty };
+      return null;
+    }
+    if (tile === TILES.MUSHROOM_TURF) {
+      if (r < 0.076) return { uid, type: 'giant_mushroom', biome, x: px, y: py, tx, ty };
+      if (r < 0.104) return { uid, type: 'willow_tree', biome, x: px, y: py, tx, ty };
+      if (r < 0.126) return { uid, type: 'hollow_log', biome, x: px, y: py, tx, ty };
+      if (r < 0.145) return { uid, type: 'crystal_node', biome, x: px, y: py, tx, ty };
+      if (r < 0.162) return { uid, type: 'herb_patch', biome, x: px, y: py, tx, ty };
+      return null;
+    }
+    if (tile === TILES.CRYSTAL_SNOW) {
+      if (r < 0.056) return { uid, type: 'mythril_vein', biome, x: px, y: py, tx, ty };
+      if (r < 0.096) return { uid, type: 'crystal_node', biome, x: px, y: py, tx, ty };
+      if (r < 0.130) return { uid, type: 'pine_tree', biome, x: px, y: py, tx, ty };
+      if (r < 0.150) return { uid, type: 'iron_vein', biome, x: px, y: py, tx, ty };
+      return null;
+    }
+    if (tile === TILES.VOLCANIC_ROCK) {
+      if (r < 0.062) return { uid, type: 'obsidian_vein', biome, x: px, y: py, tx, ty };
+      if (r < 0.092) return { uid, type: 'gold_vein', biome, x: px, y: py, tx, ty };
+      if (r < 0.118) return { uid, type: 'coal_vein', biome, x: px, y: py, tx, ty };
+      if (r < 0.134) return { uid, type: 'herb_patch', biome, x: px, y: py, tx, ty };
+      if (r < 0.144) return { uid, type: 'dungeon_chest', biome, x: px, y: py, tx, ty };
       return null;
     }
 
     if (biome === 'green_forest') {
-      if (r < 0.072) return { uid, type: 'tree', biome, x: px, y: py, tx, ty };
-      if (r < 0.102) return { uid, type: 'rock', biome, x: px, y: py, tx, ty };
-      if (r < 0.122) return { uid, type: 'berry_bush', biome, x: px, y: py, tx, ty };
-      if (r < 0.136) return { uid, type: 'fiber_bush', biome, x: px, y: py, tx, ty };
-      if (r < 0.146) return { uid, type: 'coal_vein', biome, x: px, y: py, tx, ty };
-      if (r < 0.155) return { uid, type: 'iron_vein', biome, x: px, y: py, tx, ty };
+      if (r < 0.038) return { uid, type: 'tree', biome, x: px, y: py, tx, ty };
+      if (r < 0.054) return { uid, type: 'autumn_tree', biome, x: px, y: py, tx, ty };
+      if (r < 0.066) return { uid, type: 'apple_tree', biome, x: px, y: py, tx, ty };
+      if (r < 0.076) return { uid, type: 'sakura_tree', biome, x: px, y: py, tx, ty };
+      if (r < 0.084) return { uid, type: 'willow_tree', biome, x: px, y: py, tx, ty };
+      if (r < 0.104) return { uid, type: 'mossy_boulder', biome, x: px, y: py, tx, ty };
+      if (r < 0.116) return { uid, type: 'rock', biome, x: px, y: py, tx, ty };
+      if (r < 0.126) return { uid, type: 'hollow_log', biome, x: px, y: py, tx, ty };
+      if (r < 0.140) return { uid, type: 'berry_bush', biome, x: px, y: py, tx, ty };
+      if (r < 0.152) return { uid, type: 'herb_patch', biome, x: px, y: py, tx, ty };
+      if (r < 0.162) return { uid, type: 'fiber_bush', biome, x: px, y: py, tx, ty };
+      if (r < 0.170) return { uid, type: 'coal_vein', biome, x: px, y: py, tx, ty };
+      if (r < 0.178) return { uid, type: 'iron_vein', biome, x: px, y: py, tx, ty };
       return null;
     }
 
     if (biome === 'snow_mountain') {
       if (r < 0.048) return { uid, type: 'pine_tree', biome, x: px, y: py, tx, ty };
-      if (r < 0.095) return { uid, type: 'iron_vein', biome, x: px, y: py, tx, ty };
-      if (r < 0.128) return { uid, type: 'coal_vein', biome, x: px, y: py, tx, ty };
-      if (r < 0.148) return { uid, type: 'rock', biome, x: px, y: py, tx, ty };
-      if (r < 0.165) return { uid, type: 'crystal_node', biome, x: px, y: py, tx, ty };
+      if (r < 0.088) return { uid, type: 'iron_vein', biome, x: px, y: py, tx, ty };
+      if (r < 0.108) return { uid, type: 'mythril_vein', biome, x: px, y: py, tx, ty };
+      if (r < 0.132) return { uid, type: 'coal_vein', biome, x: px, y: py, tx, ty };
+      if (r < 0.150) return { uid, type: 'rock', biome, x: px, y: py, tx, ty };
+      if (r < 0.166) return { uid, type: 'crystal_node', biome, x: px, y: py, tx, ty };
       return null;
     }
 
@@ -569,23 +650,28 @@ class WorldGenerator {
       if (r < 0.074) return { uid, type: 'gold_vein', biome, x: px, y: py, tx, ty };
       if (r < 0.096) return { uid, type: 'desert_rock', biome, x: px, y: py, tx, ty };
       if (r < 0.114) return { uid, type: 'iron_vein', biome, x: px, y: py, tx, ty };
-      if (r < 0.122) return { uid, type: 'dungeon_chest', biome, x: px, y: py, tx, ty };
+      if (r < 0.124) return { uid, type: 'herb_patch', biome, x: px, y: py, tx, ty };
+      if (r < 0.132) return { uid, type: 'dungeon_chest', biome, x: px, y: py, tx, ty };
       return null;
     }
 
     if (biome === 'dark_swamp') {
-      if (r < 0.052) return { uid, type: 'dead_tree', biome, x: px, y: py, tx, ty };
-      if (r < 0.078) return { uid, type: 'coal_vein', biome, x: px, y: py, tx, ty };
-      if (r < 0.102) return { uid, type: 'crystal_node', biome, x: px, y: py, tx, ty };
-      if (r < 0.114) return { uid, type: 'fiber_bush', biome, x: px, y: py, tx, ty };
-      if (r < 0.124) return { uid, type: 'berry_bush', biome, x: px, y: py, tx, ty };
+      if (r < 0.036) return { uid, type: 'dead_tree', biome, x: px, y: py, tx, ty };
+      if (r < 0.056) return { uid, type: 'willow_tree', biome, x: px, y: py, tx, ty };
+      if (r < 0.072) return { uid, type: 'giant_mushroom', biome, x: px, y: py, tx, ty };
+      if (r < 0.084) return { uid, type: 'hollow_log', biome, x: px, y: py, tx, ty };
+      if (r < 0.104) return { uid, type: 'coal_vein', biome, x: px, y: py, tx, ty };
+      if (r < 0.122) return { uid, type: 'crystal_node', biome, x: px, y: py, tx, ty };
+      if (r < 0.134) return { uid, type: 'fiber_bush', biome, x: px, y: py, tx, ty };
+      if (r < 0.144) return { uid, type: 'berry_bush', biome, x: px, y: py, tx, ty };
       return null;
     }
 
     if (r < 0.018) return { uid, type: 'dungeon_chest', biome, x: px, y: py, tx, ty };
-    if (r < 0.036) return { uid, type: 'crystal_node', biome, x: px, y: py, tx, ty };
-    if (r < 0.052) return { uid, type: 'gold_vein', biome, x: px, y: py, tx, ty };
-    if (r < 0.064) return { uid, type: 'iron_vein', biome, x: px, y: py, tx, ty };
+    if (r < 0.034) return { uid, type: 'obsidian_vein', biome, x: px, y: py, tx, ty };
+    if (r < 0.048) return { uid, type: 'crystal_node', biome, x: px, y: py, tx, ty };
+    if (r < 0.062) return { uid, type: 'gold_vein', biome, x: px, y: py, tx, ty };
+    if (r < 0.074) return { uid, type: 'iron_vein', biome, x: px, y: py, tx, ty };
     return null;
   }
 
@@ -664,6 +750,15 @@ class WorldGenerator {
         name: s.name,
         x: s.tileX * TILE_SIZE,
         y: s.tileY * TILE_SIZE
+      })),
+      subBiomes: this.subBiomes.map((sb) => ({
+        id: sb.id,
+        name: sb.name,
+        icon: sb.icon,
+        color: sb.color,
+        radius: sb.radius,
+        x: sb.tileX * TILE_SIZE,
+        y: sb.tileY * TILE_SIZE
       }))
     };
   }

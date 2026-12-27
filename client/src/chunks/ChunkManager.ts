@@ -92,6 +92,23 @@ export class ChunkManager {
     roughness: 0.2,
     metalness: 0.15
   });
+  private readonly rubyCrystalMat = new THREE.MeshStandardMaterial({
+    color: 0xfb7185,
+    emissive: 0xbe123c,
+    emissiveIntensity: 0.85,
+    roughness: 0.25,
+    metalness: 0.15
+  });
+  private readonly lavaEmberMat = new THREE.MeshStandardMaterial({
+    color: 0xfb923c,
+    emissive: 0xea580c,
+    emissiveIntensity: 1.4,
+    roughness: 0.35
+  });
+  private readonly toadstoolCapMat = new THREE.MeshStandardMaterial({ color: 0xef4444, roughness: 0.72 });
+  private readonly toadstoolStemMat = new THREE.MeshStandardMaterial({ color: 0xf1f5f9, roughness: 0.85 });
+  private readonly capGeo = new THREE.ConeGeometry(0.16, 0.15, 6);
+  private readonly stemGeo = new THREE.CylinderGeometry(0.05, 0.06, 0.16, 5);
 
   constructor(scene: THREE.Scene, textures: TextureFactory) {
     this.scene = scene;
@@ -131,6 +148,9 @@ export class ChunkManager {
     const swampMushrooms: Array<{ x: number; z: number; s: number }> = [];
     const frostShards: Array<{ x: number; z: number; s: number }> = [];
     const dungeonBraziers: Array<{ x: number; z: number }> = [];
+    const redToadstools: Array<{ x: number; z: number; s: number }> = [];
+    const rubyShards: Array<{ x: number; z: number; s: number }> = [];
+    const volcanicVents: Array<{ x: number; z: number; s: number }> = [];
 
     const startX = chunk.chunkX * CHUNK_TILES;
     const startZ = chunk.chunkY * CHUNK_TILES;
@@ -194,16 +214,50 @@ export class ChunkManager {
             pebbles.push({ x: wx + 0.14, z: wz - 0.12, h, colorHex: 0x9ca3af });
           }
         }
-        // 3. Deep Forest Floor (`tile_1`): Lush 3D Ferns, Fallen Mossy Logs & Woodland Pebbles!
+        // 3. Deep Forest Floor (`tile_1`): Lush 3D Ferns, Fallen Mossy Logs, Red Toadstools & Pebbles!
         else if (tileId === 1) {
           if (h % 13 === 2 || h % 13 === 5) {
             ferns.push({ x: wx + ((h % 5) - 2) * 0.09, z: wz + (((h >> 2) % 5) - 2) * 0.09, h });
           } else if (h % 43 === 9) {
             logs.push({ x: wx, z: wz, h });
+          } else if (h % 29 === 11) {
+            redToadstools.push({ x: wx + 0.14, z: wz - 0.14, s: 0.85 + (h % 4) * 0.16 });
           } else if (h % 31 === 4) {
             pebbles.push({ x: wx - 0.15, z: wz + 0.15, h, colorHex: 0x6b7280 });
           } else if (h % 37 === 7) {
             flowers.push({ x: wx + 0.15, z: wz + 0.1, h });
+          }
+        }
+        // 3b. Sub-Biome: Mushroom Forest (`tile_13`) — Neon Violet Fungi & Glowing Spores!
+        else if (tileId === 13) {
+          if (h % 11 === 3 || h % 11 === 7) {
+            swampMushrooms.push({ x: wx + ((h % 5) - 2) * 0.09, z: wz + (((h >> 2) % 5) - 2) * 0.09, s: 0.95 + (h % 5) * 0.18 });
+          } else if (h % 23 === 5) {
+            redToadstools.push({ x: wx - 0.16, z: wz + 0.16, s: 1.05 + (h % 3) * 0.18 });
+          }
+        }
+        // 3c. Sub-Biome: Crystal Forest (`tile_14`) — Dual-Color Crimson & Glacial Crystal Clusters!
+        else if (tileId === 14) {
+          if (h % 14 === 4) {
+            frostShards.push({ x: wx - 0.16, z: wz + 0.12, s: 1.0 + (h % 5) * 0.18 });
+          } else if (h % 19 === 8) {
+            rubyShards.push({ x: wx + 0.16, z: wz - 0.12, s: 0.9 + (h % 5) * 0.16 });
+          }
+        }
+        // 3d. Sub-Biome: Firelands / Obsidian Wastes (`tile_15`) — Glowing Volcanic Vents & Obsidian Stones!
+        else if (tileId === 15) {
+          if (h % 18 === 6) {
+            volcanicVents.push({ x: wx, z: wz, s: 0.85 + (h % 4) * 0.18 });
+          } else if (h % 25 === 9) {
+            pebbles.push({ x: wx + 0.15, z: wz - 0.14, h, colorHex: 0x261d24 });
+          }
+        }
+        // 3e. Sub-Biome: Feygrove Sakura (`tile_16`) — Dense Fairy Wildflowers & Emerald Ferns!
+        else if (tileId === 16) {
+          if (h % 7 === 1 || h % 7 === 4) {
+            flowers.push({ x: wx + ((h % 5) - 2) * 0.1, z: wz + (((h >> 2) % 5) - 2) * 0.1, h });
+          } else if (h % 15 === 3) {
+            ferns.push({ x: wx - 0.12, z: wz + 0.12, h });
           }
         }
         // 4. Desert & Abandoned City (`tile_3`): Sandstone Boulders, Dry Scrub & Broken Ruin Pillars!
@@ -279,8 +333,8 @@ export class ChunkManager {
 
     const dummy = new THREE.Object3D();
     const tmpColor = new THREE.Color();
-    const organicRotateTiles = new Set([0, 1, 3, 5, 7]);
-    const tintedTerrainTiles = new Set([0, 1, 3, 5, 7, 9, 12]);
+    const organicRotateTiles = new Set([0, 1, 3, 5, 7, 13, 14, 15, 16]);
+    const tintedTerrainTiles = new Set([0, 1, 3, 5, 7, 9, 12, 13, 14, 15, 16]);
 
     // === BASE TERRAIN & WALL VOXEL INSTANCES ===
     for (const [tileId, positions] of buckets.entries()) {
@@ -643,6 +697,69 @@ export class ChunkManager {
       group.add(shards);
     }
 
+    // === CRYSTAL FOREST CRIMSON SHARDS ===
+    if (rubyShards.length > 0) {
+      const rShards = new THREE.InstancedMesh(this.crystalGeo, this.rubyCrystalMat, rubyShards.length);
+      for (let i = 0; i < rubyShards.length; i++) {
+        const f = rubyShards[i];
+        dummy.position.set(f.x, 0.24 * f.s, f.z);
+        dummy.rotation.set(-0.14, i * 1.1, -0.12);
+        dummy.scale.set(f.s * 0.78, f.s * 1.55, f.s * 0.78);
+        dummy.updateMatrix();
+        rShards.setMatrixAt(i, dummy.matrix);
+      }
+      rShards.instanceMatrix.needsUpdate = true;
+      rShards.computeBoundingSphere();
+      group.add(rShards);
+    }
+
+    // === FIRELANDS VOLCANIC MAGMA VENTS ===
+    if (volcanicVents.length > 0) {
+      const bases = new THREE.InstancedMesh(this.pebbleGeo, this.wallCapMat, volcanicVents.length);
+      const embers = new THREE.InstancedMesh(this.crystalGeo, this.lavaEmberMat, volcanicVents.length);
+      for (let i = 0; i < volcanicVents.length; i++) {
+        const v = volcanicVents[i];
+        dummy.position.set(v.x, 0.14 * v.s, v.z);
+        dummy.rotation.set(0, i * 0.8, 0);
+        dummy.scale.set(v.s * 1.8, v.s * 0.95, v.s * 1.8);
+        dummy.updateMatrix();
+        bases.setMatrixAt(i, dummy.matrix);
+
+        dummy.position.set(v.x, 0.34 * v.s, v.z);
+        dummy.scale.set(v.s * 0.72, v.s * 1.1, v.s * 0.72);
+        dummy.updateMatrix();
+        embers.setMatrixAt(i, dummy.matrix);
+      }
+      bases.instanceMatrix.needsUpdate = true;
+      embers.instanceMatrix.needsUpdate = true;
+      bases.computeBoundingSphere();
+      embers.computeBoundingSphere();
+      group.add(bases, embers);
+    }
+
+    // === RED SPOTTED WOODLAND TOADSTOOLS ===
+    if (redToadstools.length > 0) {
+      const stems = new THREE.InstancedMesh(this.stemGeo, this.toadstoolStemMat, redToadstools.length);
+      const caps = new THREE.InstancedMesh(this.capGeo, this.toadstoolCapMat, redToadstools.length);
+      for (let i = 0; i < redToadstools.length; i++) {
+        const m = redToadstools[i];
+        dummy.position.set(m.x, 0.08 * m.s, m.z);
+        dummy.rotation.set(0, 0, 0);
+        dummy.scale.set(m.s, m.s, m.s);
+        dummy.updateMatrix();
+        stems.setMatrixAt(i, dummy.matrix);
+
+        dummy.position.set(m.x, 0.20 * m.s, m.z);
+        dummy.updateMatrix();
+        caps.setMatrixAt(i, dummy.matrix);
+      }
+      stems.instanceMatrix.needsUpdate = true;
+      caps.instanceMatrix.needsUpdate = true;
+      stems.computeBoundingSphere();
+      caps.computeBoundingSphere();
+      group.add(stems, caps);
+    }
+
     // === INSTANCED 3D MEADOW GRASS TUFTS ===
     if (tufts.length > 0) {
       const tuftMesh = new THREE.InstancedMesh(this.tuftGeo, this.grassTuftMat, tufts.length);
@@ -707,6 +824,7 @@ export class ChunkManager {
     this.lampGlowMat.emissiveIntensity = 1.25 + Math.sin(this.clock * 5.2) * 0.25;
     this.swampGlowMat.emissiveIntensity = 0.95 + Math.sin(this.clock * 2.4) * 0.3;
     this.arcaneGlowMat.emissiveIntensity = 1.15 + Math.sin(this.clock * 4.4) * 0.35;
+    this.lavaEmberMat.emissiveIntensity = 1.2 + Math.sin(this.clock * 5.6) * 0.45;
   }
 
   /**

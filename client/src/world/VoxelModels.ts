@@ -183,6 +183,106 @@ export class VoxelModels {
       lid.rotation.z = Math.PI / 2;
       g.add(lid);
       g.add(this.box(0.16, 0.24, 0.62, this.mat(0xfde047, 0x78350f), 0, 0.34, 0, false));
+    } else if (type === 'sakura_tree') {
+      // Lush Pink & White Sakura Cherry Blossom Tree!
+      g.add(this.cyl(0.14, 0.24, 1.08, 7, this.mat(0x523127), 0, 0.54, 0));
+      g.add(this.dodec(0.68, this.mat(0xf472b6), 0, 1.42, 0));
+      g.add(this.dodec(0.48, this.mat(0xf9a8d4), -0.36, 1.22, 0.22));
+      g.add(this.dodec(0.45, this.mat(0xec4899), 0.36, 1.24, -0.2));
+      g.add(this.dodec(0.42, this.mat(0xfdf2f8), 0.05, 1.88, 0.06));
+      // Fallen blossom petals around the roots
+      g.add(this.box(0.22, 0.04, 0.22, this.mat(0xf9a8d4), -0.35, 0.03, 0.28, false));
+      g.add(this.box(0.18, 0.04, 0.18, this.mat(0xf472b6), 0.34, 0.03, -0.22, false));
+    } else if (type === 'autumn_tree') {
+      // Vibrant Autumn Maple Tree (crimson, burnt orange & golden amber)!
+      g.add(this.cyl(0.14, 0.25, 1.05, 7, bark, 0, 0.52, 0));
+      g.add(this.dodec(0.66, this.mat(0xea580c), 0, 1.40, 0));
+      g.add(this.dodec(0.46, this.mat(0xf59e0b), -0.34, 1.20, 0.24));
+      g.add(this.dodec(0.44, this.mat(0xc2410c), 0.34, 1.18, -0.22));
+      g.add(this.dodec(0.42, this.mat(0xfbbf24), 0.06, 1.84, 0.04));
+    } else if (type === 'apple_tree') {
+      // Wild Orchard Apple Tree studded with bright red 3D apples!
+      g.add(this.cyl(0.14, 0.24, 1.02, 7, bark, 0, 0.51, 0));
+      g.add(this.dodec(0.68, oakLeaves, 0, 1.38, 0));
+      g.add(this.dodec(0.45, this.mat(0x3a9440), -0.32, 1.18, 0.22));
+      g.add(this.dodec(0.44, this.mat(0x286e2e), 0.32, 1.20, -0.18));
+      const appleMat = this.mat(0xef4444, 0x450a0a);
+      for (const [ax, ay, az] of [[0.42, 1.36, 0.34], [-0.42, 1.24, 0.28], [0.16, 1.62, -0.44], [-0.20, 1.56, -0.34], [0.08, 1.12, 0.48]]) {
+        g.add(this.octa(0.11, appleMat, ax, ay, az, false));
+      }
+    } else if (type === 'willow_tree') {
+      // Broad Weeping Willow with hanging emerald leaf curtains!
+      g.add(this.cyl(0.18, 0.30, 1.06, 7, bark, 0, 0.53, 0));
+      g.add(this.dodec(0.72, this.mat(0x4d9941), 0, 1.48, 0));
+      const vineMat = this.mat(0x65a30d);
+      for (let i = 0; i < 7; i++) {
+        const a = (i / 7) * Math.PI * 2;
+        g.add(this.box(0.16, 0.92, 0.16, vineMat, Math.cos(a) * 0.54, 0.96, Math.sin(a) * 0.54));
+      }
+    } else if (type === 'giant_mushroom') {
+      // Giant Glowing Purple Mushroom (Mushroom Forest signature flora!)
+      g.add(this.cyl(0.16, 0.26, 0.96, 7, this.mat(0xe2e8f0), 0, 0.48, 0));
+      const cap = this.cone(0.78, 0.58, 8, this.mat(0x9333ea, 0x4c1d95), 0, 1.14, 0);
+      g.add(cap);
+      const spotMat = this.mat(0xe879f9, 0xa855f7);
+      for (const [sx, sy, sz] of [[0.34, 1.14, 0.22], [-0.32, 1.12, 0.26], [0.06, 1.24, -0.34], [-0.26, 1.20, -0.22]]) {
+        g.add(this.octa(0.10, spotMat, sx, sy, sz, false));
+      }
+      // Mini side mushroom
+      g.add(this.cyl(0.06, 0.09, 0.36, 5, this.mat(0xe2e8f0), 0.38, 0.18, 0.24));
+      g.add(this.cone(0.26, 0.22, 6, this.mat(0xc084fc, 0x6b21a8), 0.38, 0.42, 0.24));
+    } else if (type === 'mossy_boulder') {
+      // Multi-stone stacked mossy boulder cluster + warm copper ore glints!
+      const b1 = this.dodec(0.48, stone, -0.08, 0.32, 0);
+      b1.scale.set(1.18, 0.85, 1.05);
+      const b2 = this.dodec(0.32, stone, 0.32, 0.22, 0.22);
+      const moss = this.dodec(0.34, this.mat(0x3f8f3b), -0.06, 0.54, 0.04);
+      moss.scale.set(1.15, 0.42, 1.05);
+      const cop = this.mat(0xd97736, 0x451a03);
+      g.add(b1, b2, moss, this.octa(0.11, cop, 0.22, 0.36, 0.34, false), this.octa(0.10, cop, -0.28, 0.42, -0.16, false));
+    } else if (type === 'hollow_log') {
+      // Fallen Mossy Hollow Log with bright red woodland toadstools!
+      const log = this.cyl(0.22, 0.24, 1.15, 7, bark, 0, 0.20, 0);
+      log.rotation.z = Math.PI / 2;
+      log.rotation.y = 0.35;
+      const mossCap = this.box(0.62, 0.08, 0.24, this.mat(0x3f8f3b), 0, 0.40, 0, false);
+      mossCap.rotation.y = 0.35;
+      g.add(log, mossCap);
+      g.add(this.cyl(0.05, 0.06, 0.22, 5, this.mat(0xf8fafc), -0.22, 0.48, 0.08, false));
+      g.add(this.cone(0.16, 0.14, 6, this.mat(0xef4444), -0.22, 0.62, 0.08, false));
+      g.add(this.cyl(0.04, 0.05, 0.16, 5, this.mat(0xf8fafc), 0.24, 0.44, -0.06, false));
+      g.add(this.cone(0.12, 0.11, 6, this.mat(0xc084fc, 0x6b21a8), 0.24, 0.55, -0.06, false));
+    } else if (type === 'mythril_vein') {
+      // Shimmering Mythril & Amethyst Crystal Ore Outcrop!
+      const base = this.dodec(0.52, this.mat(0x475569), 0, 0.34, 0);
+      base.scale.set(1.15, 0.85, 1.08);
+      g.add(base);
+      const mythMat = this.mat(0x38bdf8, 0x0369a1);
+      const ameMat = this.mat(0xc084fc, 0x6b21a8);
+      g.add(this.octa(0.22, mythMat, -0.22, 0.62, 0.14));
+      const sp = this.octa(0.24, ameMat, 0.18, 0.72, -0.10);
+      sp.scale.set(0.75, 1.65, 0.75);
+      g.add(sp, this.octa(0.16, mythMat, 0.02, 0.56, 0.28));
+    } else if (type === 'obsidian_vein') {
+      // Scorched Volcanic Obsidian Spire with Molten Blood Ruby Seams!
+      const s1 = this.cone(0.46, 1.25, 6, this.mat(0x1b1626), 0, 0.62, 0);
+      const s2 = this.cone(0.28, 0.82, 5, this.mat(0x282038), 0.28, 0.41, 0.18);
+      s2.rotation.z = -0.22;
+      const rubyMat = this.mat(0xf43f5e, 0x9f1239);
+      g.add(s1, s2, this.octa(0.17, rubyMat, -0.18, 0.52, 0.24), this.octa(0.15, rubyMat, 0.20, 0.68, -0.16));
+    } else if (type === 'herb_patch') {
+      // Vibrant Magical Herbal Blossom Cluster!
+      g.add(this.dodec(0.32, this.mat(0x22c55e), 0, 0.18, 0, false));
+      const petals: Array<[number, number, number, number, number]> = [
+        [-0.22, 0.38, 0.16, 0xf472b6, 0x9d174d],
+        [0.20, 0.42, -0.14, 0x38bdf8, 0x0284c7],
+        [0.02, 0.48, 0.06, 0xf97316, 0x9a3412],
+        [-0.14, 0.34, -0.22, 0xfde047, 0x854d0e]
+      ];
+      for (const [px, py, pz, col, em] of petals) {
+        g.add(this.cyl(0.03, 0.03, 0.28, 4, this.mat(0x16a34a), px, py - 0.14, pz, false));
+        g.add(this.octa(0.11, this.mat(col, em), px, py, pz, false));
+      }
     } else {
       g.add(this.dodec(0.45, stone, 0, 0.3, 0));
     }

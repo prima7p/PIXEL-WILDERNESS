@@ -29,6 +29,8 @@ export interface ItemDef {
   hungerRestore?: number;
   thirstRestore?: number;
   hpRestore?: number;
+  staminaRestore?: number;
+  curePoison?: boolean;
   buildingType?: string;
 }
 
@@ -228,6 +230,7 @@ export interface OverviewMapData {
   }>;
   waystones?: Array<{ id: string; name: string; biome: string; kind: string; x: number; y: number }>;
   bossShrines: Array<{ bossType: string; biome: string; name: string; x: number; y: number }>;
+  subBiomes?: Array<{ id: string; name: string; icon: string; color: string; radius: number; x: number; y: number }>;
 }
 
 export interface ChunkData {

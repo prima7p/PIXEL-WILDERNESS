@@ -41,6 +41,54 @@ const ITEMS = {
     description: 'Sticky gel dropped by slimes. Useful for potions and traps.'
   },
 
+  // === DEEP MOUNTAIN ORES & GEMS ===
+  copper_ore: {
+    id: 'copper_ore', name: 'Copper Ore', category: 'resource', rarity: 'common', maxStack: 99,
+    description: 'Warm reddish ore chipped from mossy boulders and shallow veins.'
+  },
+  silver_ore: {
+    id: 'silver_ore', name: 'Silver Ore', category: 'resource', rarity: 'uncommon', maxStack: 99,
+    description: 'Lustrous mountain ore treasured by smiths and alchemists.'
+  },
+  mythril_ore: {
+    id: 'mythril_ore', name: 'Mythril Ore', category: 'resource', rarity: 'rare', maxStack: 99,
+    description: 'Feather-light azure alloy mined deep inside Crystal Forest and Northern Peaks.'
+  },
+  obsidian_shard: {
+    id: 'obsidian_shard', name: 'Obsidian Shard', category: 'resource', rarity: 'rare', maxStack: 99,
+    description: 'Razor-sharp volcanic glass fractured from the Firelands Wastes.'
+  },
+  amethyst: {
+    id: 'amethyst', name: 'Amethyst Gem', category: 'resource', rarity: 'rare', maxStack: 50,
+    description: 'Violet crystal pulsing with resonant dream energy.'
+  },
+  ruby_gem: {
+    id: 'ruby_gem', name: 'Blood Ruby', category: 'resource', rarity: 'epic', maxStack: 50,
+    description: 'Blazing crimson gemstone born within volcanic basalt fissures.'
+  },
+  spirit_stone: {
+    id: 'spirit_stone', name: 'Spirit Stone', category: 'special', rarity: 'epic', maxStack: 50,
+    description: 'Ancient runic gem humming with protective ancestral essence.'
+  },
+
+  // === MAGICAL HERBALS ===
+  moonpetal: {
+    id: 'moonpetal', name: 'Moonpetal Blossom', category: 'resource', rarity: 'uncommon', maxStack: 99,
+    description: 'Silvery blossom gathered from Sakura Trees and Feygrove meadows.'
+  },
+  glowcap: {
+    id: 'glowcap', name: 'Glowcap Mushroom', category: 'resource', rarity: 'uncommon', maxStack: 99,
+    description: 'Bioluminescent fungus harvested in the Mushroom Forest and hollow logs.'
+  },
+  spiritroot: {
+    id: 'spiritroot', name: 'Spiritroot Herb', category: 'resource', rarity: 'rare', maxStack: 99,
+    description: 'Twisted aromatic root found beneath Weeping Willows and wild herb patches.'
+  },
+  emberbloom: {
+    id: 'emberbloom', name: 'Emberbloom Flower', category: 'resource', rarity: 'rare', maxStack: 99,
+    description: 'Fiery petal that radiates gentle heat even in snowstorms.'
+  },
+
   // === FOOD & WATER ===
   berries: {
     id: 'berries', name: 'Wild Berries', category: 'food', rarity: 'common', maxStack: 50,
@@ -62,12 +110,47 @@ const ITEMS = {
     hungerRestore: 0, thirstRestore: 48, hpRestore: 5,
     description: 'Clean drinking water collected from lakes or oases.'
   },
+  herb_bread: {
+    id: 'herb_bread', name: 'Herb Bread', category: 'food', rarity: 'uncommon', maxStack: 30,
+    hungerRestore: 38, thirstRestore: 6, hpRestore: 16,
+    description: 'Fragrant rustic loaf baked with Moonpetal herbs for hearty travel rations.'
+  },
+  ember_stew: {
+    id: 'ember_stew', name: 'Ember Stew', category: 'food', rarity: 'rare', maxStack: 20,
+    hungerRestore: 68, thirstRestore: 18, hpRestore: 38, staminaRestore: 35,
+    description: 'Spiced Emberbloom cauldron stew that restores hunger, health, and stamina.'
+  },
+  starlight_tea: {
+    id: 'starlight_tea', name: 'Starlight Tea', category: 'food', rarity: 'rare', maxStack: 20,
+    hungerRestore: 10, thirstRestore: 72, hpRestore: 22, staminaRestore: 55,
+    description: 'Luminous brewed tea infused with Glowcap and Moonpetal.'
+  },
 
-  // === POTIONS ===
+  // === POTIONS & ALCHEMY ELIXIRS ===
   healing_potion: {
     id: 'healing_potion', name: 'Healing Potion', category: 'potion', rarity: 'uncommon', maxStack: 20,
     hpRestore: 55, thirstRestore: 12, curePoison: true,
     description: 'Restores 55 HP immediately and cures swamp poison.'
+  },
+  stamina_tonic: {
+    id: 'stamina_tonic', name: 'Stamina Tonic', category: 'potion', rarity: 'uncommon', maxStack: 20,
+    staminaRestore: 100, thirstRestore: 20, hpRestore: 10,
+    description: 'Emerald herbal tonic that refills 100 Stamina for long sprints and raids.'
+  },
+  antidote_elixir: {
+    id: 'antidote_elixir', name: 'Pure Antidote', category: 'potion', rarity: 'uncommon', maxStack: 20,
+    hpRestore: 40, thirstRestore: 18, curePoison: true,
+    description: 'Concentrated Spiritroot draft that purges lethal bog toxins and heals 40 HP.'
+  },
+  rage_elixir: {
+    id: 'rage_elixir', name: 'Crimson Rage Elixir', category: 'potion', rarity: 'rare', maxStack: 15,
+    hpRestore: 65, staminaRestore: 60, curePoison: true,
+    description: 'Fiery Ruby-and-Emberbloom elixir granting an instant surge of vitality and vigor.'
+  },
+  spirit_bell_relic: {
+    id: 'spirit_bell_relic', name: 'Dream Relic: Spirit Bell', category: 'potion', rarity: 'legendary', maxStack: 5,
+    hpRestore: 250, staminaRestore: 120, hungerRestore: 80, thirstRestore: 80, curePoison: true,
+    description: 'Mythic golden relic that chimes with dream light, fully restoring body and spirit.'
   },
 
   // === WEAPONS ===
@@ -85,6 +168,11 @@ const ITEMS = {
     id: 'iron_sword', name: 'Iron Sword', category: 'weapon', rarity: 'rare', maxStack: 1,
     equipSlot: 'weapon', damage: 36, range: 70, attackSpeedMs: 340,
     description: 'Forged iron sword capable of cleaving armored dungeon foes.'
+  },
+  mythril_sword: {
+    id: 'mythril_sword', name: 'Mythril Saber', category: 'weapon', rarity: 'epic', maxStack: 1,
+    equipSlot: 'weapon', damage: 46, range: 74, attackSpeedMs: 315,
+    description: 'Razor-balanced azure Mythril blade inlaid with glowing Amethyst.'
   },
   dragon_blade: {
     id: 'dragon_blade', name: 'Dragonfire Blade', category: 'weapon', rarity: 'legendary', maxStack: 1,
@@ -119,6 +207,11 @@ const ITEMS = {
     id: 'iron_armor', name: 'Iron Plate Armor', category: 'armor', rarity: 'rare', maxStack: 1,
     equipSlot: 'armor', defense: 14, maxHpBonus: 55, tempResist: 0.65,
     description: 'Heavy forged armor granting high damage mitigation and +55 Max HP.'
+  },
+  obsidian_armor: {
+    id: 'obsidian_armor', name: 'Obsidian Plate Armor', category: 'armor', rarity: 'epic', maxStack: 1,
+    equipSlot: 'armor', defense: 21, maxHpBonus: 90, tempResist: 0.85,
+    description: 'Volcanic Obsidian & Blood Ruby fortress plate granting +90 Max HP and extreme climate protection.'
   },
 
   // === BUILDINGS (placeable items) ===

@@ -60,8 +60,51 @@ const RESOURCE_NODE_DEFS = {
       { item: 'gold_ore', min: 3, max: 6 },
       { item: 'crystal', min: 2, max: 5 },
       { item: 'rare_material', min: 1, max: 2 },
+      { item: 'spirit_stone', min: 0, max: 1 },
       { item: 'healing_potion', min: 1, max: 2 }
     ]
+  },
+
+  // === EXPANDED FLORA, TREES, MOSSY BOULDERS & SUB-BIOME VEINS ===
+  sakura_tree: {
+    name: 'Sakura Blossom Tree', maxHp: 58, preferredTool: 'tree', respawnMs: 48000, xp: 12,
+    drops: [{ item: 'wood', min: 3, max: 5 }, { item: 'moonpetal', min: 2, max: 4 }]
+  },
+  autumn_tree: {
+    name: 'Autumn Maple Tree', maxHp: 60, preferredTool: 'tree', respawnMs: 48000, xp: 11,
+    drops: [{ item: 'wood', min: 4, max: 6 }, { item: 'emberbloom', min: 0, max: 2 }]
+  },
+  apple_tree: {
+    name: 'Wild Apple Tree', maxHp: 55, preferredTool: 'tree', respawnMs: 45000, xp: 11,
+    drops: [{ item: 'wood', min: 3, max: 5 }, { item: 'berries', min: 3, max: 5 }]
+  },
+  willow_tree: {
+    name: 'Weeping Willow', maxHp: 64, preferredTool: 'tree', respawnMs: 52000, xp: 13,
+    drops: [{ item: 'wood', min: 3, max: 5 }, { item: 'fiber', min: 2, max: 4 }, { item: 'spiritroot', min: 1, max: 2 }]
+  },
+  giant_mushroom: {
+    name: 'Giant Glowcap', maxHp: 45, preferredTool: null, respawnMs: 42000, xp: 15,
+    drops: [{ item: 'glowcap', min: 2, max: 4 }, { item: 'fiber', min: 1, max: 2 }]
+  },
+  mossy_boulder: {
+    name: 'Mossy Boulder Cluster', maxHp: 72, preferredTool: 'ore', respawnMs: 52000, xp: 13,
+    drops: [{ item: 'stone', min: 3, max: 5 }, { item: 'copper_ore', min: 1, max: 3 }, { item: 'silver_ore', min: 0, max: 1 }]
+  },
+  hollow_log: {
+    name: 'Mossy Hollow Log', maxHp: 38, preferredTool: 'tree', respawnMs: 40000, xp: 10,
+    drops: [{ item: 'wood', min: 2, max: 4 }, { item: 'glowcap', min: 1, max: 2 }]
+  },
+  mythril_vein: {
+    name: 'Mythril & Amethyst Vein', maxHp: 110, preferredTool: 'ore', respawnMs: 80000, xp: 28,
+    drops: [{ item: 'mythril_ore', min: 2, max: 4 }, { item: 'silver_ore', min: 1, max: 2 }, { item: 'amethyst', min: 1, max: 2 }]
+  },
+  obsidian_vein: {
+    name: 'Obsidian & Ruby Spire', maxHp: 115, preferredTool: 'ore', respawnMs: 85000, xp: 32,
+    drops: [{ item: 'obsidian_shard', min: 2, max: 4 }, { item: 'ruby_gem', min: 1, max: 2 }, { item: 'coal', min: 1, max: 3 }]
+  },
+  herb_patch: {
+    name: 'Wild Herbal Cluster', maxHp: 24, preferredTool: null, respawnMs: 36000, xp: 9,
+    drops: [{ item: 'moonpetal', min: 1, max: 2 }, { item: 'spiritroot', min: 1, max: 2 }, { item: 'emberbloom', min: 0, max: 1 }]
   }
 };
 

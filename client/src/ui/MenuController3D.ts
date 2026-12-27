@@ -113,6 +113,7 @@ export class MenuController3D {
     if (id === 'panel-quests') this.panels.renderQuests();
     if (id === 'panel-map') this.panels.renderWorldMap();
     if (id === 'panel-character') this.panels.renderCharacterStats();
+    if (id === 'panel-compendium') this.panels.renderCompendium();
     if (id === 'panel-dialog') this.panels.openGuideDialog('intro');
   }
 
@@ -671,6 +672,10 @@ export class MenuController3D {
       this.audio.playSfx('ui_click');
       this.toggleModal('panel-shop');
     });
+    document.getElementById('btn-hud-compendium')!.addEventListener('click', () => {
+      this.audio.playSfx('ui_click');
+      this.toggleModal('panel-compendium');
+    });
     document.getElementById('btn-hud-guide')!.addEventListener('click', () => {
       this.audio.playSfx('ui_click');
       this.toggleModal('panel-dialog');
@@ -778,6 +783,7 @@ export class MenuController3D {
       else if (k === 't') this.toggleModal('panel-shop');
       else if (k === 'b') this.toggleModal('panel-building');
       else if (k === 'q') this.toggleModal('panel-quests');
+      else if (k === 'k') this.toggleModal('panel-compendium');
       else if (k === 'm') this.toggleModal('panel-map');
       else if (k === 'p') this.toggleModal('panel-character');
       else if (k === 'g') this.toggleModal('panel-dialog');

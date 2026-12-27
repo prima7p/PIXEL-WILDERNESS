@@ -166,6 +166,9 @@ class InventorySystem {
         player.hp = Math.min(player.maxHp, player.hp + def.hpRestore);
         this.world.emitRoomEvent('vfx:heal', { x: player.x, y: player.y, amount: def.hpRestore });
       }
+      if (def.staminaRestore) {
+        player.stamina = Math.min(player.maxStamina, player.stamina + def.staminaRestore);
+      }
       if (def.curePoison) {
         player.poisonUntil = 0;
       }
@@ -205,6 +208,52 @@ class InventorySystem {
     this.recalculatePlayerDerivedStats(player);
     this.world.savePlayerAsync(player);
     return { ok: true, message: `Unequipped ${ITEMS[currentId]?.name || currentId}` };
+  }
+
+  /**
+   * Stacks & sorts Backpack slots (8..23) by Rarity -> Category -> Name while keeping Quick Slots (0..7) intact!
+   */
+  sortBackpack(player) {
+    const slots = player.inventory.slots;
+    const rarityRank = { legendary: 5, epic: 4, rare: 3, uncommon: 2, common: 1 };
+    const catRank = { weapon: 1, armor: 2, tool: 3, potion: 4, food: 5, special: 6, tower: 7, building: 8, resource: 9 };
+
+    // Merge stacks cleanly within backpack slots 8..slots.length-1
+    const bag = [];
+    for (let i = 8; i < slots.length; i++) {
+      const s = slots[i];
+      if (!s) continue;
+      const def = ITEMS[s.itemId];
+      const maxStack = def?.maxStack || 1;
+      let qty = s.quantity;
+      if (maxStack > 1) {
+        for (const existing of bag) {
+          if (existing.itemId === s.itemId && existing.quantity < maxStack) {
+            const add = Math.min(maxStack - existing.quantity, qty);
+            existing.quantity += add;
+            qty -= add;
+            if (qty <= 0) break;
+          }
+        }
+      }
+      if (qty > 0) bag.push({ itemId: s.itemId, quantity: qty, metadata: s.metadata || {} });
+    }
+
+    bag.sort((a, b) => {
+      const da = ITEMS[a.itemId] || {};
+      const db = ITEMS[b.itemId] || {};
+      const rDiff = (rarityRank[db.rarity] || 0) - (rarityRank[da.rarity] || 0);
+      if (rDiff !== 0) return rDiff;
+      const cDiff = (catRank[da.category] || 99) - (catRank[db.category] || 99);
+      if (cDiff !== 0) return cDiff;
+      return String(da.name || a.itemId).localeCompare(String(db.name || b.itemId));
+    });
+
+    for (let i = 8; i < slots.length; i++) {
+      slots[i] = bag[i - 8] || null;
+    }
+    this.world.savePlayerAsync(player);
+    return { ok: true, message: 'Backpack sorted by Rarity & Category (Hotbar 1–8 preserved)!' };
   }
 
   recalculatePlayerDerivedStats(player) {

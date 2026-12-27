@@ -27,7 +27,11 @@ export const MAP_TILE_COLORS: Record<number, string> = {
   9: '#4d4161', // Dungeon Floor
   10: '#1c1726', // Dungeon Wall (high contrast!)
   11: '#7a3348', // Dungeon Trap
-  12: '#b0a898'  // Stone Spawn Plaza / Shrine
+  12: '#b0a898', // Stone Spawn Plaza / Shrine
+  13: '#643a8a', // Mushroom Forest Mycelium
+  14: '#b8e4fc', // Crystal Forest Glacial Snow
+  15: '#3d1e1c', // Firelands Volcanic Obsidian
+  16: '#48b068'  // Feygrove Enchanted Sakura Grass
 };
 
 const PARCHMENT_TILE_COLORS: Record<number, string> = {
@@ -43,7 +47,11 @@ const PARCHMENT_TILE_COLORS: Record<number, string> = {
   9: '#a89271', // Dungeon Floor
   10: '#5e452b', // Dungeon Wall ink
   11: '#8c5342', // Trap
-  12: '#8a6942'  // Road / Plaza ink
+  12: '#8a6942', // Road / Plaza ink
+  13: '#b091b8', // Mushroom Forest
+  14: '#e8eff2', // Crystal Forest
+  15: '#7a4a3a', // Firelands
+  16: '#dfbda8'  // Feygrove Sakura
 };
 
 const TACTICAL_TILE_COLORS: Record<number, string> = {
@@ -59,7 +67,11 @@ const TACTICAL_TILE_COLORS: Record<number, string> = {
   9: '#221336', // Dungeon Floor
   10: '#5b21b6', // Dungeon Wall neon ridge
   11: '#6e1634', // Trap
-  12: '#1e3a5f'  // Road / Plaza
+  12: '#1e3a5f', // Road / Plaza
+  13: '#31144d', // Mushroom Forest
+  14: '#103754', // Crystal Forest
+  15: '#3b120e', // Firelands
+  16: '#12362a'  // Feygrove Sakura
 };
 
 function _mapHash(x: number, y: number): number {
@@ -230,6 +242,50 @@ export function buildTerrainMapCanvas(overview: OverviewMapData, mode: MapStyleM
               mode === 'parchment' ? '#634729' :
               mode === 'tactical' ? '#0e2942' : '#857d6e';
             ctx.fillRect(ox + 1, oy + 1, 1, 1);
+          } else if (t === 13) {
+            // Mushroom Forest bioluminescent neon mushroom stipples
+            if (h > 0.60) {
+              ctx.fillStyle = mode === 'parchment' ? '#7e4f8c' : '#e879f9';
+              ctx.fillRect(ox, oy, 1, 1);
+            } else if (h < 0.25) {
+              ctx.fillStyle = mode === 'parchment' ? '#5e3c6b' : '#3b175c';
+              ctx.fillRect(ox + 1, oy + 1, 1, 1);
+            }
+          } else if (t === 14) {
+            // Crystal Forest crimson-and-ice crystal sparkles
+            if (h > 0.72) {
+              ctx.fillStyle = mode === 'parchment' ? '#a64452' : '#f43f5e';
+              ctx.fillRect(ox, oy, 1, 1);
+            } else if (h < 0.32) {
+              ctx.fillStyle = mode === 'parchment' ? '#d4e2eb' : '#38bdf8';
+              ctx.fillRect(ox + 1, oy, 1, 1);
+            }
+          } else if (t === 15) {
+            // Firelands volcanic obsidian + molten lava fissures
+            if (h > 0.56) {
+              ctx.fillStyle = mode === 'parchment' ? '#b84b2c' : '#f97316';
+              ctx.fillRect(ox, oy, 1, 1);
+              if (h > 0.80) {
+                ctx.fillStyle = '#fde047';
+                ctx.fillRect(ox + 1, oy, 1, 1);
+              }
+            } else {
+              ctx.fillStyle = mode === 'parchment' ? '#4a2b1d' : '#170c0f';
+              ctx.fillRect(ox + 1, oy + 1, 1, 1);
+            }
+          } else if (t === 16) {
+            // Feygrove Sakura Blossom canopies & pink petals
+            if (h > 0.55) {
+              ctx.fillStyle = mode === 'parchment' ? '#c97b8e' : '#f472b6';
+              ctx.fillRect(ox, oy, 1, 1);
+              if (h > 0.78) {
+                ctx.fillStyle = '#fdf2f8';
+                ctx.fillRect(ox + 1, oy, 1, 1);
+              }
+            } else if (h < 0.25) {
+              ctx.fillStyle = mode === 'parchment' ? '#7a9e6a' : '#267844';
+              ctx.fillRect(ox + 1, oy + 1, 1, 1);
+            }
           }
 
           // Subtle aged parchment paper grain across entire map
@@ -238,6 +294,23 @@ export function buildTerrainMapCanvas(overview: OverviewMapData, mode: MapStyleM
             ctx.fillRect(ox, oy, 1, 1);
           }
         }
+      }
+    }
+
+    // Decorative outer Archipelago Islets in the deep sea corners (illustrated fantasy continent vibe!)
+    if (sub === 2) {
+      const islets: Array<[number, number, number]> = [
+        [14, 18, 3], [22, 12, 2], [outSize - 16, 16, 3], [outSize - 24, 11, 2],
+        [16, outSize - 16, 3], [26, outSize - 12, 2], [outSize - 18, outSize - 18, 3],
+        [outSize - 28, outSize - 13, 2], [11, Math.round(outSize * 0.52), 2], [outSize - 12, Math.round(outSize * 0.48), 2]
+      ];
+      for (const [ix, iy, r] of islets) {
+        ctx.fillStyle = mode === 'parchment' ? '#6e4e2e' : mode === 'tactical' ? '#22d3ee' : '#8ed9ff';
+        ctx.fillRect(ix - r - 1, iy - r, r * 2 + 2, r * 2);
+        ctx.fillStyle = mode === 'parchment' ? '#cbb489' : mode === 'tactical' ? '#133322' : '#4a9447';
+        ctx.fillRect(ix - r, iy - r + 1, r * 2, Math.max(2, r * 2 - 2));
+        ctx.fillStyle = mode === 'parchment' ? '#e5d4b0' : mode === 'tactical' ? '#38bdf8' : '#7ac96b';
+        ctx.fillRect(ix - r + 1, iy - r + 1, Math.max(1, r), 1);
       }
     }
   } else {
@@ -283,6 +356,10 @@ export class HUD3D {
   private readonly activeLabelEl = document.getElementById('hotbar-active-label')!;
   private readonly objectiveCompassEl = document.getElementById('hud-objective-compass')!;
   private readonly interactPromptEl = document.getElementById('hud-interact-prompt')!;
+  private readonly statusTrayEl = document.getElementById('hud-status-tray')!;
+  private readonly statusIcons: Record<string, string> = {};
+  private lastStatusSig = '';
+  private lastTempIconKey = '';
   private announcementTimer: number | null = null;
   private lastHpPct = 100;
   private lastBossPct = 100;
@@ -304,6 +381,178 @@ export class HUD3D {
       this.minimapMode = this.minimapMode === 'radar' ? 'world' : 'radar';
       modeBtn.textContent = this.minimapMode === 'radar' ? 'RADAR' : 'WORLD';
     });
+    this._buildStatusIcons128();
+    this._mountVitalIcons();
+  }
+
+  private _buildStatusIcons128(): void {
+    const specs: Record<string, { frame: 'vital' | 'buff' | 'debuff'; c1: string; c2: string; c3: string; shape: string }> = {
+      hp: { frame: 'vital', c1: '#ef4444', c2: '#991b1b', c3: '#fecaca', shape: 'heart' },
+      stamina: { frame: 'vital', c1: '#4ade80', c2: '#15803d', c3: '#dcfce7', shape: 'bolt' },
+      hunger: { frame: 'vital', c1: '#f97316', c2: '#9a3412', c3: '#ffedd5', shape: 'meat' },
+      thirst: { frame: 'vital', c1: '#38bdf8', c2: '#0369a1', c3: '#e0f2fe', shape: 'drop' },
+      xp: { frame: 'vital', c1: '#c084fc', c2: '#6b21a8', c3: '#fef08a', shape: 'star' },
+      temp_normal: { frame: 'vital', c1: '#fbbf24', c2: '#b45309', c3: '#fef9c3', shape: 'thermo' },
+      temp_cold: { frame: 'vital', c1: '#38bdf8', c2: '#075985', c3: '#f0f9ff', shape: 'thermo' },
+      temp_hot: { frame: 'vital', c1: '#ef4444', c2: '#7f1d1d', c3: '#fde047', shape: 'thermo' },
+      buff_armor: { frame: 'buff', c1: '#38bdf8', c2: '#1e3a8a', c3: '#e0f2fe', shape: 'shield' },
+      buff_mount: { frame: 'buff', c1: '#fde047', c2: '#854d0e', c3: '#fef9c3', shape: 'boot' },
+      buff_warmth: { frame: 'buff', c1: '#fb923c', c2: '#9a3412', c3: '#fef08a', shape: 'flame' },
+      buff_pet: { frame: 'buff', c1: '#22d3ee', c2: '#155e75', c3: '#e0f2fe', shape: 'paw' },
+      debuff_poison: { frame: 'debuff', c1: '#a3e635', c2: '#3f6212', c3: '#f0fdf4', shape: 'skull' },
+      debuff_freeze: { frame: 'debuff', c1: '#7dd3fc', c2: '#075985', c3: '#ffffff', shape: 'snow' },
+      debuff_heat: { frame: 'debuff', c1: '#ef4444', c2: '#7f1d1d', c3: '#fde047', shape: 'flame' },
+      debuff_starve: { frame: 'debuff', c1: '#f97316', c2: '#7c2d12', c3: '#fed7aa', shape: 'meat' },
+      debuff_thirst: { frame: 'debuff', c1: '#60a5fa', c2: '#1e3a8a', c3: '#dbeafe', shape: 'drop' },
+      debuff_raid: { frame: 'debuff', c1: '#c084fc', c2: '#4c1d95', c3: '#fde047', shape: 'moon' }
+    };
+
+    const cv = document.createElement('canvas');
+    cv.width = 48;
+    cv.height = 48;
+    const ctx = cv.getContext('2d')!;
+    ctx.imageSmoothingEnabled = false;
+
+    for (const [key, s] of Object.entries(specs)) {
+      ctx.clearRect(0, 0, 48, 48);
+      const grid: Array<string | null> = new Array(16 * 16).fill(null);
+      const px = (x: number, y: number, w: number, h: number, c: string) => {
+        for (let py = y; py < y + h; py++) {
+          for (let px2 = x; px2 < x + w; px2++) {
+            if (px2 >= 0 && px2 < 16 && py >= 0 && py < 16) grid[py * 16 + px2] = c;
+          }
+        }
+      };
+
+      // Shape-coded frame (colorblind safe!)
+      if (s.frame === 'buff') {
+        px(2, 1, 12, 13, '#0b1120'); px(1, 2, 14, 10, '#0b1120'); px(4, 14, 8, 1, '#0b1120');
+        px(3, 2, 10, 11, '#102920'); px(2, 3, 12, 8, '#102920');
+        px(3, 2, 10, 1, '#4ade80'); px(2, 3, 1, 8, '#22c55e'); px(13, 3, 1, 8, '#15803d'); px(4, 13, 8, 1, '#15803d');
+      } else if (s.frame === 'debuff') {
+        px(1, 1, 14, 14, '#0b1120');
+        px(2, 2, 12, 12, '#290d16');
+        px(2, 2, 12, 1, '#ef4444'); px(2, 13, 12, 1, '#991b1b');
+        px(2, 2, 1, 12, '#ef4444'); px(13, 2, 1, 12, '#991b1b');
+        px(1, 1, 2, 2, '#f43f5e'); px(13, 1, 2, 2, '#f43f5e');
+        px(1, 13, 2, 2, '#991b1b'); px(13, 13, 2, 2, '#991b1b');
+      } else {
+        px(2, 1, 12, 14, '#0b1120'); px(1, 2, 14, 12, '#0b1120');
+        px(2, 2, 12, 12, '#131c2e');
+        px(3, 2, 10, 1, '#475569');
+      }
+
+      const { c1, c2, c3, shape } = s;
+      if (shape === 'heart') {
+        px(4, 5, 3, 4, c1); px(9, 5, 3, 4, c1); px(5, 6, 6, 4, c1); px(6, 10, 4, 2, c2); px(7, 12, 2, 1, c2); px(5, 5, 2, 2, c3);
+      } else if (shape === 'bolt') {
+        px(8, 3, 3, 4, c1); px(5, 6, 6, 3, c1); px(6, 9, 4, 4, c2); px(8, 4, 2, 2, c3);
+      } else if (shape === 'meat') {
+        px(4, 6, 7, 5, c1); px(5, 5, 5, 6, c1); px(5, 6, 3, 2, c3); px(10, 7, 3, 2, '#f8fafc');
+      } else if (shape === 'drop') {
+        px(7, 3, 2, 3, c1); px(5, 6, 6, 5, c1); px(6, 11, 4, 2, c2); px(6, 7, 2, 2, c3);
+      } else if (shape === 'star') {
+        px(7, 3, 2, 10, c1); px(3, 7, 10, 2, c1); px(5, 5, 6, 6, c1); px(7, 6, 2, 2, c3);
+      } else if (shape === 'thermo') {
+        px(7, 3, 2, 7, '#cbd5e1'); px(6, 9, 4, 4, c1); px(7, 6, 2, 5, c1); px(7, 10, 1, 1, c3);
+      } else if (shape === 'flame') {
+        px(6, 4, 4, 8, c1); px(5, 7, 6, 5, c1); px(7, 3, 2, 2, c2); px(7, 7, 2, 4, c3);
+      } else if (shape === 'shield') {
+        px(4, 4, 8, 6, c1); px(5, 10, 6, 2, c2); px(7, 12, 2, 1, c2); px(5, 5, 3, 3, c3);
+      } else if (shape === 'boot') {
+        px(5, 4, 4, 6, c1); px(5, 9, 7, 3, c1); px(6, 5, 2, 3, c3); px(3, 6, 2, 2, '#38bdf8');
+      } else if (shape === 'paw') {
+        px(6, 8, 4, 4, c1); px(4, 5, 2, 2, c3); px(7, 4, 2, 2, c3); px(10, 5, 2, 2, c3);
+      } else if (shape === 'skull') {
+        px(5, 4, 6, 5, c1); px(6, 9, 4, 3, c2); px(6, 6, 1, 2, '#0b1120'); px(9, 6, 1, 2, '#0b1120'); px(6, 4, 3, 1, c3);
+      } else if (shape === 'snow') {
+        px(7, 3, 2, 10, c1); px(3, 7, 10, 2, c1); px(5, 5, 2, 2, c3); px(9, 9, 2, 2, c3); px(9, 5, 2, 2, c3); px(5, 9, 2, 2, c3);
+      } else if (shape === 'moon') {
+        px(5, 4, 5, 8, c1); px(7, 5, 4, 6, '#290d16'); px(6, 4, 2, 3, c3);
+      }
+
+      for (let y = 0; y < 16; y++) {
+        for (let x = 0; x < 16; x++) {
+          const col = grid[y * 16 + x];
+          if (!col) continue;
+          ctx.fillStyle = col;
+          ctx.fillRect(x * 3, y * 3, 3, 3);
+        }
+      }
+      this.statusIcons[key] = cv.toDataURL();
+    }
+  }
+
+  private _mountVitalIcons(): void {
+    const map: Array<[string, string]> = [
+      ['ico-vital-hp', 'hp'],
+      ['ico-vital-stamina', 'stamina'],
+      ['ico-vital-hunger', 'hunger'],
+      ['ico-vital-thirst', 'thirst'],
+      ['ico-vital-xp', 'xp'],
+      ['ico-vital-temp', 'temp_normal']
+    ];
+    for (const [elId, icoKey] of map) {
+      const img = document.getElementById(elId) as HTMLImageElement | null;
+      if (img && this.statusIcons[icoKey]) img.src = this.statusIcons[icoKey];
+    }
+  }
+
+  private _renderStatusTray(self: PlayerState, snap: WorldSnapshotPayload): void {
+    const entries: Array<{ key: string; kind: 'buff' | 'debuff'; label: string; tip: string }> = [];
+    if (self.poisoned) {
+      entries.push({ key: 'debuff_poison', kind: 'debuff', label: 'POISON', tip: 'Racun Rawa aktif! Gunakan Antidote atau Healing Potion.' });
+    }
+    if (self.temperature <= 0) {
+      entries.push({ key: 'debuff_freeze', kind: 'debuff', label: 'FREEZE', tip: `Suhu membeku (${self.temperature}°C)! Dekati Campfire atau pakai Armor.` });
+    } else if (self.temperature >= 36) {
+      entries.push({ key: 'debuff_heat', kind: 'debuff', label: 'HEAT', tip: `Panas ekstrem (${self.temperature}°C)! Minum Water Flask atau Starlight Tea.` });
+    }
+    if (self.hunger <= 20) {
+      entries.push({ key: 'debuff_starve', kind: 'debuff', label: 'STARVE', tip: 'Lapar kritis! Tekan [F] untuk makan cepat.' });
+    }
+    if (self.thirst <= 20) {
+      entries.push({ key: 'debuff_thirst', kind: 'debuff', label: 'THIRST', tip: 'Dehidrasi kritis! Minum Water Flask atau dekati Danau/Oasis.' });
+    }
+    if (snap.survival?.isNight || (snap.hordes && snap.hordes.length > 0)) {
+      entries.push({ key: 'debuff_raid', kind: 'debuff', label: 'RAID', tip: 'Malam / Gelombang Horde aktif menyerang markas!' });
+    }
+
+    // Positive Buffs (Shield Frame)
+    if (self.defense > 0) {
+      entries.push({ key: 'buff_armor', kind: 'buff', label: `DEF ${self.defense}`, tip: `Armor terpasang: mengurangi damage sebesar ${self.defense}.` });
+    }
+    if (self.mounted) {
+      const spd = self.mountTier === 2 ? '12m/s' : '10m/s';
+      entries.push({ key: 'buff_mount', kind: 'buff', label: spd, tip: `Expedition Mount aktif (${spd}). Tekan [H] untuk turun.` });
+    }
+    const world = this.getWorld();
+    if (world) {
+      const sx = self.x / SERVER_TILE_PX;
+      const sz = self.y / SERVER_TILE_PX;
+      let nearFire = false;
+      for (const b of world.buildings.values()) {
+        if (b.data.type === 'campfire' && Math.hypot(b.root.position.x - sx, b.root.position.z - sz) <= 6.2) {
+          nearFire = true;
+          break;
+        }
+      }
+      if (nearFire) {
+        entries.push({ key: 'buff_warmth', kind: 'buff', label: 'WARM', tip: 'Hangat Api Unggun: lindungi dari dingin & regenerasi HP.' });
+      }
+    }
+    const hasPet = (snap.monsters || []).some((m) => m.disposition === 'tamed' && m.ownerPlayerId === self.id);
+    if (hasPet) {
+      entries.push({ key: 'buff_pet', kind: 'buff', label: 'PET', tip: 'Companion Wolf aktif bertarung mendampingi kamu!' });
+    }
+
+    const sig = entries.map((e) => `${e.key}:${e.label}`).join('|');
+    if (sig === this.lastStatusSig) return;
+    this.lastStatusSig = sig;
+    this.statusTrayEl.innerHTML = entries
+      .slice(0, 6)
+      .map((e) => `<span class="status-chip ${e.kind}" title="${e.tip}"><img src="${this.statusIcons[e.key]}" alt="${e.label}"/><span>${e.label}</span></span>`)
+      .join('');
   }
 
   setOverviewMap(overview: OverviewMapData): void {
@@ -415,8 +664,15 @@ export class HUD3D {
     this._setBar('thirst', self.thirst, self.maxThirst, `${self.thirst}`);
     this._setBar('xp', self.xp, self.xpNeeded, `${self.xp}/${self.xpNeeded}`);
 
-    document.getElementById('hud-temp')!.textContent = `🌡 ${self.temperature}°C`;
-    document.getElementById('hud-poison')!.classList.toggle('hidden', !self.poisoned);
+    document.getElementById('hud-temp')!.textContent = `${self.temperature}°C`;
+    const tempKey = self.temperature <= 2 ? 'temp_cold' : self.temperature >= 34 ? 'temp_hot' : 'temp_normal';
+    if (tempKey !== this.lastTempIconKey) {
+      this.lastTempIconKey = tempKey;
+      const tempImg = document.getElementById('ico-vital-temp') as HTMLImageElement | null;
+      if (tempImg && this.statusIcons[tempKey]) tempImg.src = this.statusIcons[tempKey];
+    }
+    document.getElementById('hud-poison')!.classList.add('hidden');
+    this._renderStatusTray(self, snap);
 
     const coordsEl = document.getElementById('minimap-coords');
     if (coordsEl) {
@@ -434,7 +690,7 @@ export class HUD3D {
       const s = snap.survival;
       document.getElementById('hud-day-phase')!.textContent = `${s.isNight ? '🌙' : '☀'} Day ${s.dayNumber} • ${s.timeLabel} (${s.phase})`;
       document.getElementById('hud-weather')!.textContent = s.weather.toUpperCase();
-      document.getElementById('hud-night-alert')!.classList.toggle('hidden', !s.isNight);
+      document.getElementById('hud-night-alert')!.classList.add('hidden');
       this.dayProgressEl.style.width = `${Math.max(2, Math.min(100, Math.round((s.timeOfDay ?? 0.3) * 100)))}%`;
 
       const phaseLower = (s.phase || '').toLowerCase();

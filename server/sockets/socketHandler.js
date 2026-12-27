@@ -145,6 +145,14 @@ function registerSocketHandlers(io, roomManager, repo) {
       if (typeof cb === 'function') cb(res);
     });
 
+    socket.on('inventory:sort', (_payload, cb) => {
+      const ctx = activeContext();
+      if (!ctx) return typeof cb === 'function' && cb({ ok: false, error: 'Not in world.' });
+      const res = ctx.world.inventorySystem.sortBackpack(ctx.player);
+      if (res.ok) ctx.world.emitPlayerInventory(ctx.player);
+      if (typeof cb === 'function') cb(res);
+    });
+
     socket.on('crafting:craft', (payload, cb) => {
       const ctx = activeContext();
       if (!ctx) return typeof cb === 'function' && cb({ ok: false, error: 'Not in world.' });
