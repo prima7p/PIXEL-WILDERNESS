@@ -23,6 +23,8 @@ export class MenuController3D {
   public selectedSkin = 'emerald';
   private pendingConfirm: (() => void) | null = null;
   private menuFxTick = 0;
+  private menuFxRafId: number | null = null;
+  private menuFxStep: (() => void) | null = null;
   private menuParticles: Array<{ x: number; y: number; vx: number; vy: number; sz: number; ph: number }> = [];
 
   constructor(
@@ -43,6 +45,53 @@ export class MenuController3D {
     this._bindHotkeys();
     this._bindConfirmModal();
     this._bindMenuVisualPolish();
+
+    // Wire Inventory & Equipment Low-Spec Performance preset branch with Settings + World3D
+    this.panels.bindPresetChangeHandler((preset) => this.setPerformancePreset(preset, true));
+    document.getElementById('btn-hud-perf')?.addEventListener('click', () => {
+      const order: Array<'low' | 'medium' | 'high'> = ['low', 'medium', 'high'];
+      const next = order[(order.indexOf(this.settings.vfxIntensity) + 1) % order.length];
+      this.audio.playSfx('ui_click');
+      this.setPerformancePreset(next, true);
+      this.toast(
+        next === 'low'
+          ? '⚡ Mode LOW (Hemat RAM 8GB): Tanpa lag, partikel/glow/bayangan OFF!'
+          : next === 'medium'
+            ? '⚡ Mode MEDIUM: Grafis & performa seimbang.'
+            : '⚡ Mode HIGH: Efek penuh 128-Bit.',
+        'info'
+      );
+    });
+  }
+
+  public setPerformancePreset(preset: 'low' | 'medium' | 'high', userInitiated = false): void {
+    this.settings.vfxIntensity = preset;
+    const sel = document.getElementById('set-vfx-intensity') as HTMLSelectElement | null;
+    if (sel) sel.value = preset;
+    const hudBtn = document.getElementById('btn-hud-perf');
+    if (hudBtn) {
+      hudBtn.textContent = preset === 'low' ? '⚡ LOW' : preset === 'medium' ? '⚡ MED' : '⚡ HIGH';
+      hudBtn.classList.toggle('is-low', preset === 'low');
+    }
+    try {
+      localStorage.setItem('pw_perf_preset', preset);
+      if (userInitiated) localStorage.setItem('pw_perf_preset_manual', '1');
+    } catch {}
+    this.panels.setPerformancePreset(preset);
+    this.getWorld()?.applyVisualSettings(this.settings);
+    this._syncMenuFxLoop();
+  }
+
+  private _syncMenuFxLoop(): void {
+    const shouldRun = this.activeScreen === 'screen-main-menu' && this.settings.vfxIntensity !== 'low' && !document.hidden;
+    if (shouldRun && this.menuFxRafId === null && this.menuFxStep) {
+      this.menuFxRafId = requestAnimationFrame(this.menuFxStep);
+    } else if (!shouldRun && this.menuFxRafId !== null) {
+      cancelAnimationFrame(this.menuFxRafId);
+      this.menuFxRafId = null;
+      const fxCanvas = document.getElementById('menu-fx-canvas') as HTMLCanvasElement | null;
+      fxCanvas?.getContext('2d')?.clearRect(0, 0, fxCanvas.width, fxCanvas.height);
+    }
   }
 
   private _bindConfirmModal(): void {
@@ -99,14 +148,18 @@ export class MenuController3D {
     document.querySelectorAll('.screen-overlay').forEach((s) => s.classList.toggle('active', s.id === id));
     this.hud.setVisible(id === 'playing');
     if (id !== 'playing') this.closeAllModals();
+    this._syncMenuFxLoop();
   }
 
   openModal(id: string): void {
     this.closeAllModals();
     const el = document.getElementById(id);
     if (!el) return;
-    el.classList.remove('hidden');
-    if (id === 'panel-inventory') this.panels.renderInventory();
+    el.classList.remove('hidden', 'panel-anim-paused');
+    if (id === 'panel-inventory') {
+      this.panels.onInventoryVisibilityChange(true);
+      this.panels.renderInventory();
+    }
     if (id === 'panel-crafting') this.panels.renderCrafting();
     if (id === 'panel-shop') this.panels.renderShop();
     if (id === 'panel-building') this.panels.renderBuildingPalette();
@@ -125,7 +178,11 @@ export class MenuController3D {
   }
 
   closeAllModals(): void {
-    document.querySelectorAll('.game-modal').forEach((m) => m.classList.add('hidden'));
+    const invWasOpen = !document.getElementById('panel-inventory')?.classList.contains('hidden');
+    document.querySelectorAll('.game-modal').forEach((m) => {
+      m.classList.add('hidden', 'panel-anim-paused');
+    });
+    if (invWasOpen) this.panels.onInventoryVisibilityChange(false);
   }
 
   hasOpenModal(): boolean {
@@ -235,8 +292,9 @@ export class MenuController3D {
     }));
 
     const animateMenuVfx = () => {
-      requestAnimationFrame(animateMenuVfx);
-      if (this.activeScreen !== 'screen-main-menu') return;
+      this.menuFxRafId = null;
+      if (this.activeScreen !== 'screen-main-menu' || this.settings.vfxIntensity === 'low' || document.hidden) return;
+      this.menuFxRafId = requestAnimationFrame(animateMenuVfx);
       this.menuFxTick++;
 
       const W = fxCanvas.width;
@@ -244,8 +302,9 @@ export class MenuController3D {
       ctx.clearRect(0, 0, W, H);
       const isNeon = document.body.classList.contains('theme-neon');
       const isObsidian = document.body.classList.contains('theme-obsidian');
+      const count = this.settings.vfxIntensity === 'medium' ? 22 : this.menuParticles.length;
 
-      for (let i = 0; i < this.menuParticles.length; i++) {
+      for (let i = 0; i < count; i++) {
         const p = this.menuParticles[i];
         p.x += p.vx + Math.sin(this.menuFxTick * 0.025 + p.ph) * 0.28;
         p.y += p.vy;
@@ -268,7 +327,9 @@ export class MenuController3D {
         this._drawHeroPortrait(Math.floor(this.menuFxTick / 12) % 2);
       }
     };
-    requestAnimationFrame(animateMenuVfx);
+    this.menuFxStep = animateMenuVfx;
+    document.addEventListener('visibilitychange', () => this._syncMenuFxLoop());
+    this._syncMenuFxLoop();
   }
 
   private _syncHeroPreview(): void {
@@ -715,7 +776,10 @@ export class MenuController3D {
       this.settings.showPerfOverlay = (document.getElementById('set-perf-overlay') as HTMLInputElement).checked;
 
       this.audio.updateSettings(this.settings);
+      this.panels.setPerformancePreset(this.settings.vfxIntensity);
+      try { localStorage.setItem('pw_perf_preset', this.settings.vfxIntensity); } catch {}
       this.getWorld()?.applyVisualSettings(this.settings);
+      this._syncMenuFxLoop();
     };
     [
       'set-master-vol', 'set-bgm-vol', 'set-sfx-vol', 'set-mute',

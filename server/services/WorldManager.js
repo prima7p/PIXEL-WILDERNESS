@@ -471,6 +471,20 @@ class WorldManager {
       }
     }
 
+    // Keep server Node.js RAM lean on 8 GB hosts by evicting far-away chunks when >140 chunks cached
+    if (this.loadedChunks.size > 140) {
+      const activePlayers = [...this.players.values()];
+      for (const key of this.loadedChunks.keys()) {
+        const [scx, scy] = key.split(',').map(Number);
+        const nearAny = activePlayers.some((p) => {
+          const apx = Math.floor(p.x / (CHUNK_TILES * TILE_SIZE));
+          const apy = Math.floor(p.y / (CHUNK_TILES * TILE_SIZE));
+          return Math.abs(scx - apx) <= 6 && Math.abs(scy - apy) <= 6;
+        });
+        if (!nearAny) this.loadedChunks.delete(key);
+      }
+    }
+
     if (newlyLoaded.length > 0) {
       const nodes = this.resourceSystem.getNodesInChunks(newKeys);
       this.emitToPlayer(player, 'world:chunks', {

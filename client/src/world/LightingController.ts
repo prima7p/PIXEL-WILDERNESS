@@ -36,8 +36,8 @@ export class LightingController {
 
     this.sun = new THREE.DirectionalLight(0xfff5db, 1.28);
     this.sun.castShadow = true;
-    this.sun.shadow.mapSize.width = 2048;
-    this.sun.shadow.mapSize.height = 2048;
+    this.sun.shadow.mapSize.width = 1024;
+    this.sun.shadow.mapSize.height = 1024;
     this.sun.shadow.camera.near = 2;
     this.sun.shadow.camera.far = 68;
     const d = 20;
@@ -65,8 +65,27 @@ export class LightingController {
     this.themeMode = enabled ? 'neon' : 'classic';
   }
 
+  private lowSpecMode = false;
+
   setThemeMode(mode: VisualThemeMode): void {
     this.themeMode = mode;
+  }
+
+  setShadowsEnabled(enabled: boolean): void {
+    this.sun.castShadow = enabled;
+  }
+
+  setLowSpecMode(isLow: boolean): void {
+    this.lowSpecMode = isLow;
+    if (isLow) {
+      this.neonCyan.intensity = 0;
+      this.neonMagenta.intensity = 0;
+      this.neonCyan.visible = false;
+      this.neonMagenta.visible = false;
+    } else {
+      this.neonCyan.visible = true;
+      this.neonMagenta.visible = true;
+    }
   }
 
   setState(timeOfDay: number, biome: string): void {
@@ -110,12 +129,14 @@ export class LightingController {
       this.playerLantern.intensity = 1.6;
       this.playerLantern.color.setHex(0x38bdf8);
 
-      this.neonCyan.color.setHex(0x22d3ee);
-      this.neonCyan.position.set(focusX - 4.5, 3.2, focusZ + 3.5);
-      this.neonCyan.intensity = 2.6;
-      this.neonMagenta.color.setHex(0xe879f9);
-      this.neonMagenta.position.set(focusX + 4.5, 3.2, focusZ - 3.5);
-      this.neonMagenta.intensity = 2.4;
+      if (!this.lowSpecMode) {
+        this.neonCyan.color.setHex(0x22d3ee);
+        this.neonCyan.position.set(focusX - 4.5, 3.2, focusZ + 3.5);
+        this.neonCyan.intensity = 2.6;
+        this.neonMagenta.color.setHex(0xe879f9);
+        this.neonMagenta.position.set(focusX + 4.5, 3.2, focusZ - 3.5);
+        this.neonMagenta.intensity = 2.4;
+      }
 
       this.targetSkyColor.setHex(0x0d0a24);
       this.skyColor.lerp(this.targetSkyColor, Math.min(1, dtSec * 4.5));
@@ -139,12 +160,14 @@ export class LightingController {
       this.playerLantern.intensity = 2.2;
       this.playerLantern.color.setHex(0xf97316);
 
-      this.neonCyan.color.setHex(0xa855f7);
-      this.neonCyan.position.set(focusX - 4.5, 3.4, focusZ + 3.0);
-      this.neonCyan.intensity = 2.3;
-      this.neonMagenta.color.setHex(0xf97316);
-      this.neonMagenta.position.set(focusX + 4.5, 2.8, focusZ - 3.0);
-      this.neonMagenta.intensity = 2.1;
+      if (!this.lowSpecMode) {
+        this.neonCyan.color.setHex(0xa855f7);
+        this.neonCyan.position.set(focusX - 4.5, 3.4, focusZ + 3.0);
+        this.neonCyan.intensity = 2.3;
+        this.neonMagenta.color.setHex(0xf97316);
+        this.neonMagenta.position.set(focusX + 4.5, 2.8, focusZ - 3.0);
+        this.neonMagenta.intensity = 2.1;
+      }
 
       this.targetSkyColor.setHex(0x130a1e);
       this.skyColor.lerp(this.targetSkyColor, Math.min(1, dtSec * 4.5));

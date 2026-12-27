@@ -35,8 +35,9 @@ export class TopDownCamera {
   private readonly raycaster = new THREE.Raycaster();
   private readonly groundPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
 
-  // Shake support (respects Mode Nyaman / Reduced Motion accessibility setting)
+  // Shake support (disabled completely on Low preset; softened on Reduced Motion)
   public reducedMotion = false;
+  public disableShake = false;
   private shakeIntensity = 0;
   private shakeTime = 0;
 
@@ -133,6 +134,11 @@ export class TopDownCamera {
   }
 
   triggerShake(intensity = 0.25, duration = 0.16): void {
+    if (this.disableShake) {
+      this.shakeIntensity = 0;
+      this.shakeTime = 0;
+      return;
+    }
     const effInt = this.reducedMotion ? intensity * 0.18 : intensity;
     const effDur = this.reducedMotion ? Math.min(duration, 0.06) : duration;
     this.shakeIntensity = Math.max(this.shakeIntensity, effInt);

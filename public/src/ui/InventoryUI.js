@@ -1,38 +1,118 @@
 import { RARITY_COLORS } from '../config/clientConfig.js';
 
+const PERF_SUMMARIES = {
+  low: 'LOW: Outline + ✓/✖ + Stat langsung • Tanpa partikel, glow, atau shake • Sprite reuse • Panel tersembunyi dijeda',
+  medium: 'MEDIUM: Efek seimbang • Batas efek bersamaan • Sprite reuse aktif • Panel tersembunyi dijeda',
+  high: 'HIGH: Efek penuh • Sprite reuse aktif • Panel tersembunyi dijeda'
+};
+
 /**
- * Inventory & Equipment Panel with native HTML5 Drag-and-Drop slot swapping,
- * item rarity tooltips, and one-click Use/Equip/Unequip.
+ * Inventory & Equipment Panel with Low/Medium/High Performance & Compatibility presets,
+ * reusable DOM & sprite nodes (zero innerHTML teardown churn), direct stat-change feedback,
+ * drag-and-drop slot swapping/equipping with ✓/✖ validation, and one-click Use/Equip/Unequip.
  */
 export class InventoryUI {
   constructor(app) {
     this.app = app;
     this.dragFromIndex = null;
+    this.perfPreset = 'medium';
+    this.domReady = false;
+    this.equipNodes = [];
+    this.bagNodes = [];
+    this.prevStats = null;
+    this.feedbackTimer = null;
+
+    try {
+      const saved = localStorage.getItem('pw_perf_preset');
+      if (saved === 'low' || saved === 'medium' || saved === 'high') this.perfPreset = saved;
+    } catch {}
+
+    document.querySelectorAll('[data-perf-preset]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.setPerformancePreset(btn.dataset.perfPreset || 'medium');
+        this.app.audio.playSfx('ui_click');
+      });
+    });
+    this.setPerformancePreset(this.perfPreset);
   }
 
-  render() {
-    const inv = this.app.state.inventory;
-    const eq = this.app.state.equipment || {};
-    const catalog = this.app.network.catalog?.items || {};
-    const icons = window.PW_ITEM_ICONS || {};
+  setPerformancePreset(preset) {
+    this.perfPreset = preset;
+    try { localStorage.setItem('pw_perf_preset', preset); } catch {}
+    document.body.classList.remove('perf-low', 'perf-medium', 'perf-high');
+    document.body.classList.add(`perf-${preset}`);
+    document.querySelectorAll('[data-perf-preset]').forEach((btn) => {
+      btn.classList.toggle('active', btn.dataset.perfPreset === preset);
+    });
+    const sum = document.getElementById('inv-perf-summary');
+    if (sum) sum.textContent = PERF_SUMMARIES[preset] || PERF_SUMMARIES.medium;
+  }
 
-    // Equipment slots
+  onVisibilityChange(visible) {
+    const panel = document.getElementById('panel-inventory');
+    if (panel) panel.classList.toggle('panel-anim-paused', !visible);
+    if (!visible) {
+      this.dragFromIndex = null;
+      for (const n of this.equipNodes) n.box.classList.remove('drop-valid', 'drop-invalid');
+      for (const n of this.bagNodes) n.cell.classList.remove('drop-valid', 'drop-invalid');
+    }
+  }
+
+  _showStatFeedback(msg, tone = 'up') {
+    const el = document.getElementById('inv-stat-feedback');
+    if (!el) return;
+    el.textContent = msg;
+    el.classList.remove('hidden', 'delta-down', 'delta-invalid');
+    if (tone === 'down') el.classList.add('delta-down');
+    if (tone === 'invalid') el.classList.add('delta-invalid');
+    if (this.feedbackTimer) clearTimeout(this.feedbackTimer);
+    this.feedbackTimer = setTimeout(() => el.classList.add('hidden'), 2400);
+  }
+
+  _ensureDom() {
+    if (this.domReady) return;
     const eqWrap = document.getElementById('equip-slots');
+    const grid = document.getElementById('inventory-grid');
+    if (!eqWrap || !grid) return;
+
     eqWrap.innerHTML = '';
+    this.equipNodes = [];
     for (const slotName of ['weapon', 'armor', 'tool']) {
-      const itemId = eq[slotName];
-      const def = itemId ? catalog[itemId] : null;
       const row = document.createElement('div');
       row.className = 'equip-row';
 
       const box = document.createElement('div');
       box.className = 'slot-box';
-      if (itemId && icons[itemId]) {
-        box.innerHTML = `<img src="${icons[itemId]}" alt="${itemId}" />`;
-      } else {
-        box.innerHTML = `<span class="slot-key">${slotName[0].toUpperCase()}</span>`;
-      }
+
+      const img = document.createElement('img');
+      img.alt = slotName;
+      img.style.display = 'none';
+
+      const keyEl = document.createElement('span');
+      keyEl.className = 'slot-key';
+      keyEl.textContent = slotName[0].toUpperCase();
+
+      const validSym = document.createElement('span');
+      validSym.className = 'slot-status-badge valid-sym';
+      validSym.textContent = '✓';
+
+      const invalidSym = document.createElement('span');
+      invalidSym.className = 'slot-status-badge invalid-sym';
+      invalidSym.textContent = '✖';
+
+      box.append(img, keyEl, validSym, invalidSym);
+
+      const lbl = document.createElement('div');
+      const titleEl = document.createElement('strong');
+      titleEl.style.textTransform = 'uppercase';
+      titleEl.textContent = slotName;
+      const br = document.createElement('br');
+      const nameEl = document.createElement('span');
+      nameEl.textContent = 'Empty';
+      lbl.append(titleEl, br, nameEl);
+
       box.addEventListener('click', () => {
+        const itemId = this.app.state.equipment?.[slotName];
         if (itemId) {
           this.app.network.send('inventory:unequip', { equipSlot: slotName }).then((res) => {
             if (res.ok) this.app.ui.toast(res.message, 'info');
@@ -41,47 +121,91 @@ export class InventoryUI {
         }
       });
       box.addEventListener('mouseenter', () => {
+        const itemId = this.app.state.equipment?.[slotName];
+        const def = itemId ? this.app.network.catalog?.items?.[itemId] : null;
         if (def) this._showTooltip(def);
       });
+      box.addEventListener('dragover', (e) => {
+        e.preventDefault();
+        if (this.dragFromIndex === null) return;
+        const src = this.app.state.inventory?.slots?.[this.dragFromIndex];
+        const def = src ? this.app.network.catalog?.items?.[src.itemId] : null;
+        const valid = Boolean(def && def.equipSlot === slotName);
+        box.classList.toggle('drop-valid', valid);
+        box.classList.toggle('drop-invalid', !valid);
+      });
+      box.addEventListener('dragleave', () => box.classList.remove('drop-valid', 'drop-invalid'));
+      box.addEventListener('drop', (e) => {
+        e.preventDefault();
+        box.classList.remove('drop-valid', 'drop-invalid');
+        if (this.dragFromIndex === null) return;
+        const idx = this.dragFromIndex;
+        this.dragFromIndex = null;
+        const src = this.app.state.inventory?.slots?.[idx];
+        const def = src ? this.app.network.catalog?.items?.[src.itemId] : null;
+        if (def && def.equipSlot === slotName) {
+          this.useSlot(idx);
+        } else {
+          this._showStatFeedback(`✖ ${def?.name || 'Item'} tidak cocok untuk ${slotName.toUpperCase()}`, 'invalid');
+          this.app.audio.playSfx('hit');
+        }
+      });
 
-      const lbl = document.createElement('div');
-      lbl.innerHTML = `<strong style="text-transform:uppercase">${slotName}</strong><br/><span style="color:${def ? RARITY_COLORS[def.rarity] : '#64748b'}">${def ? def.name : 'Empty'}</span>`;
-      row.appendChild(box);
-      row.appendChild(lbl);
+      row.append(box, lbl);
       eqWrap.appendChild(row);
+      this.equipNodes.push({ slotName, box, img, keyEl, nameEl, itemId: null });
     }
 
-    // 24-slot backpack grid
-    const grid = document.getElementById('inventory-grid');
     grid.innerHTML = '';
-    const slots = inv?.slots || new Array(24).fill(null);
-
-    for (let i = 0; i < slots.length; i++) {
-      const slot = slots[i];
-      const def = slot ? catalog[slot.itemId] : null;
+    this.bagNodes = [];
+    for (let i = 0; i < 24; i++) {
       const cell = document.createElement('div');
       cell.className = 'slot-box';
-      cell.draggable = Boolean(slot);
-      if (i < 8) cell.innerHTML = `<span class="slot-key">${i + 1}</span>`;
 
-      if (slot && def) {
-        if (icons[slot.itemId]) cell.innerHTML += `<img src="${icons[slot.itemId]}" alt="${slot.itemId}" />`;
-        if (slot.quantity > 1) cell.innerHTML += `<span class="slot-qty">${slot.quantity}</span>`;
-        cell.style.borderColor = RARITY_COLORS[def.rarity] || '#3b4a66';
-
-        cell.addEventListener('mouseenter', () => this._showTooltip(def));
-        cell.addEventListener('click', () => this.useSlot(i));
+      if (i < 8) {
+        const key = document.createElement('span');
+        key.className = 'slot-key';
+        key.textContent = String(i + 1);
+        cell.appendChild(key);
       }
 
-      // Drag & Drop handlers
+      const img = document.createElement('img');
+      img.alt = '';
+      img.style.display = 'none';
+
+      const qtyEl = document.createElement('span');
+      qtyEl.className = 'slot-qty';
+      qtyEl.style.display = 'none';
+
+      const validSym = document.createElement('span');
+      validSym.className = 'slot-status-badge valid-sym';
+      validSym.textContent = '✓';
+
+      cell.append(img, qtyEl, validSym);
+
+      cell.addEventListener('mouseenter', () => {
+        const slot = this.app.state.inventory?.slots?.[i];
+        const def = slot ? this.app.network.catalog?.items?.[slot.itemId] : null;
+        if (def) this._showTooltip(def);
+      });
+      cell.addEventListener('click', () => {
+        if (this.app.state.inventory?.slots?.[i]) this.useSlot(i);
+      });
       cell.addEventListener('dragstart', () => {
-        this.dragFromIndex = i;
+        if (this.app.state.inventory?.slots?.[i]) this.dragFromIndex = i;
+      });
+      cell.addEventListener('dragend', () => {
+        for (const b of this.bagNodes) b.cell.classList.remove('drop-valid');
+        for (const eq of this.equipNodes) eq.box.classList.remove('drop-valid', 'drop-invalid');
       });
       cell.addEventListener('dragover', (e) => {
         e.preventDefault();
+        if (this.dragFromIndex !== null && this.dragFromIndex !== i) cell.classList.add('drop-valid');
       });
+      cell.addEventListener('dragleave', () => cell.classList.remove('drop-valid'));
       cell.addEventListener('drop', (e) => {
         e.preventDefault();
+        cell.classList.remove('drop-valid');
         if (this.dragFromIndex !== null && this.dragFromIndex !== i) {
           this.app.network.send('inventory:move', { fromIndex: this.dragFromIndex, toIndex: i });
           this.app.audio.playSfx('ui_click');
@@ -90,6 +214,89 @@ export class InventoryUI {
       });
 
       grid.appendChild(cell);
+      this.bagNodes.push({ index: i, cell, img, qtyEl, itemId: null, quantity: 0 });
+    }
+
+    this.domReady = true;
+  }
+
+  render() {
+    this._ensureDom();
+    const inv = this.app.state.inventory;
+    const eq = this.app.state.equipment || {};
+    const catalog = this.app.network.catalog?.items || {};
+    const icons = window.PW_ITEM_ICONS || {};
+
+    // Direct stat-change feedback on equip/unequip
+    const atk = (eq.weapon && catalog[eq.weapon]?.damage) || 10;
+    const def = (eq.armor && catalog[eq.armor]?.defense) || 0;
+    if (this.prevStats) {
+      const dAtk = atk - this.prevStats.atk;
+      const dDef = def - this.prevStats.def;
+      if (dAtk !== 0 || dDef !== 0) {
+        const parts = [];
+        if (dAtk !== 0) parts.push(`ATK ${dAtk > 0 ? `+${dAtk}` : dAtk}`);
+        if (dDef !== 0) parts.push(`DEF ${dDef > 0 ? `+${dDef}` : dDef}`);
+        const net = dAtk + dDef;
+        this._showStatFeedback(`${net >= 0 ? '✓' : '▼'} Stat: ${parts.join(' • ')}`, net >= 0 ? 'up' : 'down');
+      }
+    }
+    this.prevStats = { atk, def };
+
+    for (const node of this.equipNodes) {
+      const itemId = eq[node.slotName] || null;
+      const defItem = itemId ? catalog[itemId] : null;
+      if (itemId && icons[itemId]) {
+        if (node.itemId !== itemId) {
+          node.img.src = icons[itemId];
+          node.img.alt = itemId;
+        }
+        node.img.style.display = 'block';
+        node.keyEl.style.display = 'none';
+      } else {
+        node.img.style.display = 'none';
+        node.keyEl.style.display = '';
+      }
+      node.itemId = itemId;
+      node.nameEl.style.color = defItem ? RARITY_COLORS[defItem.rarity] : '#64748b';
+      node.nameEl.textContent = defItem ? defItem.name : 'Empty';
+    }
+
+    const slots = inv?.slots || new Array(24).fill(null);
+    for (let i = 0; i < this.bagNodes.length; i++) {
+      const node = this.bagNodes[i];
+      const slot = slots[i] || null;
+      const defItem = slot ? catalog[slot.itemId] : null;
+      node.cell.draggable = Boolean(slot);
+
+      if (slot && defItem) {
+        if (icons[slot.itemId]) {
+          if (node.itemId !== slot.itemId) {
+            node.img.src = icons[slot.itemId];
+            node.img.alt = slot.itemId;
+          }
+          node.img.style.display = 'block';
+        } else {
+          node.img.style.display = 'none';
+        }
+        if (slot.quantity > 1) {
+          if (node.quantity !== slot.quantity || node.qtyEl.style.display === 'none') {
+            node.qtyEl.textContent = String(slot.quantity);
+          }
+          node.qtyEl.style.display = '';
+        } else {
+          node.qtyEl.style.display = 'none';
+        }
+        node.cell.style.borderColor = RARITY_COLORS[defItem.rarity] || '#3b4a66';
+        node.itemId = slot.itemId;
+        node.quantity = slot.quantity;
+      } else if (node.itemId !== null) {
+        node.img.style.display = 'none';
+        node.qtyEl.style.display = 'none';
+        node.cell.style.borderColor = '';
+        node.itemId = null;
+        node.quantity = 0;
+      }
     }
   }
 

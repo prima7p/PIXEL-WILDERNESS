@@ -60,9 +60,12 @@ export class UIManager {
     this.closeAllModals();
     const el = document.getElementById(modalId);
     if (!el) return;
-    el.classList.remove('hidden');
+    el.classList.remove('hidden', 'panel-anim-paused');
 
-    if (modalId === 'panel-inventory') this.inventoryUI.render();
+    if (modalId === 'panel-inventory') {
+      this.inventoryUI.onVisibilityChange(true);
+      this.inventoryUI.render();
+    }
     if (modalId === 'panel-crafting') this.craftingUI.render();
     if (modalId === 'panel-building') this.buildingUI.renderPalette();
     if (modalId === 'panel-quests') this.questMapUI.renderQuests();
@@ -81,7 +84,9 @@ export class UIManager {
   }
 
   closeAllModals() {
-    document.querySelectorAll('.game-modal').forEach((m) => m.classList.add('hidden'));
+    const invWasOpen = !document.getElementById('panel-inventory')?.classList.contains('hidden');
+    document.querySelectorAll('.game-modal').forEach((m) => m.classList.add('hidden', 'panel-anim-paused'));
+    if (invWasOpen) this.inventoryUI.onVisibilityChange(false);
   }
 
   hasOpenModal() {

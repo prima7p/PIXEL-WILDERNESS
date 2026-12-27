@@ -9,7 +9,63 @@ import type {
 import type { NetworkClient } from '../network/NetworkClient.ts';
 import type { AudioEngine } from '../systems/AudioEngine.ts';
 import type { GameWorld3D } from '../scenes/GameWorld3D.ts';
+import type { PerfPreset } from '../systems/VFXManager.ts';
 import type { HUD3D, MapStyleMode } from './HUD3D.ts';
+
+interface EquipSlotDom {
+  key: 'weapon' | 'armor' | 'tool';
+  label: string;
+  glyph: string;
+  card: HTMLDivElement;
+  box: HTMLDivElement;
+  img: HTMLImageElement;
+  dur: HTMLSpanElement;
+  placeholder: HTMLSpanElement;
+  nameEl: HTMLDivElement;
+  validSym: HTMLSpanElement;
+  invalidSym: HTMLSpanElement;
+  itemId: string | null;
+  lastBoxClass?: string;
+  lastBorder?: string;
+}
+
+interface BagSlotDom {
+  index: number;
+  cell: HTMLDivElement;
+  keyEl: HTMLSpanElement | null;
+  img: HTMLImageElement;
+  qtyEl: HTMLSpanElement;
+  durEl: HTMLSpanElement;
+  validSym: HTMLSpanElement;
+  invalidSym: HTMLSpanElement;
+  itemId: string | null;
+  quantity: number;
+  lastClass?: string;
+  lastBorder?: string;
+}
+
+export interface PresetBenchmarkMetrics {
+  preset: PerfPreset;
+  device: string;
+  resolution: string;
+  avgFrameMs: number;
+  p95FrameMs: number;
+  maxFrameMs: number;
+  avgFps: number;
+  avgInputMs: number;
+  maxInputMs: number;
+  heapBeforeMb: number | null;
+  heapPeakMb: number | null;
+  heapDeltaMb: number | null;
+  opsRun: number;
+  passedLowGate: boolean;
+}
+
+const INV_PERF_SUMMARIES: Record<PerfPreset, string> = {
+  low: 'LOW: Outline + ✓/✖ + Stat langsung • Partikel, glow & shake OFF • Sprite reuse • Panel tersembunyi dijeda',
+  medium: 'MEDIUM: Efek seimbang • Cap 2 burst bersamaan • Sprite pool aktif • Panel tersembunyi dijeda',
+  high: 'HIGH: Efek 128-Bit penuh • Shimmer, glow & 4 burst pooled • Panel tersembunyi dijeda'
+};
 
 /**
  * Modular In-Game Panels: Inventory (Drag & Drop + Equipment), Crafting,
@@ -21,6 +77,24 @@ export class Panels3D {
   private invRarityFilter = 'all';
   private invCatFilter = 'all';
   private selectedInvSlot: number | null = null;
+  private perfPreset: PerfPreset = 'medium';
+  private onPresetChange: ((preset: PerfPreset) => void) | null = null;
+
+  // Reusable DOM + Sprite pools for Inventory & Equipment (zero innerHTML churn!)
+  private invDomReady = false;
+  private equipSlotNodes: EquipSlotDom[] = [];
+  private bagSlotNodes: BagSlotDom[] = [];
+  private invCatButtons = new Map<string, HTMLButtonElement>();
+  private invRarityButtons = new Map<string, HTMLButtonElement>();
+  private lastPaperDollSig = '';
+  private lastStatsHtmlSig = '';
+  private prevCombatStats: { atk: number; def: number; maxHp: number; spd: string } | null = null;
+  private statDeltaTimer: number | null = null;
+  private lastStatDelta: { atk: number; def: number; maxHp: number; until: number } | null = null;
+  private slotSparkPool: HTMLSpanElement[] = [];
+  private activeSlotBursts = 0;
+  private invFxTimers = new Set<number>();
+  private invBenchRunning = false;
   private activeCraftCat = 'all';
   private activeShopTab: 'buy' | 'sell' = 'buy';
   private activeQuestTab = 'quests';
@@ -102,6 +176,20 @@ export class Panels3D {
           this.toast(res.error || 'Sort failed.', 'error');
         }
       });
+    });
+
+    // Low-Spec Performance & Compatibility preset buttons inside Inventory & Equipment
+    document.querySelectorAll<HTMLButtonElement>('[data-perf-preset]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const preset = (btn.dataset.perfPreset || 'medium') as PerfPreset;
+        this.audio.playSfx('ui_click');
+        if (this.onPresetChange) this.onPresetChange(preset);
+        else this.setPerformancePreset(preset);
+      });
+    });
+    document.getElementById('btn-inv-perf-bench')?.addEventListener('click', () => {
+      this.audio.playSfx('ui_click');
+      this.runInventoryPresetBenchmark(this.perfPreset);
     });
 
     // Chat submit
@@ -336,45 +424,100 @@ export class Panels3D {
     while (log.children.length > 60) log.removeChild(log.firstChild!);
   }
 
-  // === INVENTORY & EQUIPMENT — 128-BIT GEAR STUDIO ===
-  renderInventory(): void {
-    const { inventory, equipment, selfPlayerId } = this.getState();
-    const items = this.network.catalog?.items || {};
-    const icons = this.getIcons();
-    const slots = inventory?.slots || new Array(24).fill(null);
-    const self = this.hud.latestSnapshot?.players.find((p) => p.id === selfPlayerId);
+  public bindPresetChangeHandler(handler: (preset: PerfPreset) => void): void {
+    this.onPresetChange = handler;
+  }
 
-    // 1. Live 128-Bit Hero Paper-Doll Canvas + Total Combat Stats
-    this._renderHeroPaperDoll(self?.characterClass || 'ranger', self?.skinColor || 'emerald', equipment);
-    const dollCap = document.getElementById('inv-doll-caption');
-    if (dollCap) dollCap.textContent = `${(self?.characterClass || 'ranger').toUpperCase()} • LV.${self?.level || 1}`;
+  public getPerformancePreset(): PerfPreset {
+    return this.perfPreset;
+  }
 
-    const statsEl = document.getElementById('inv-hero-stats');
-    if (statsEl) {
-      const wep = equipment.weapon ? items[equipment.weapon] : null;
-      const atk = wep?.damage || 10;
-      const def = self?.defense || (equipment.armor ? items[equipment.armor]?.defense || 0 : 0);
-      const maxHp = self?.maxHp || 100;
-      const spd = self?.mounted ? (self.mountTier === 2 ? '12m' : '10m') : '5.0m';
-      statsEl.innerHTML = `
-        <div><span>⚔ ATK</span><strong>${atk}</strong></div>
-        <div><span>🛡 DEF</span><strong>${def}</strong></div>
-        <div><span>❤ HP</span><strong>${maxHp}</strong></div>
-        <div><span>⚡ SPD</span><strong>${spd}</strong></div>
-      `;
+  public setPerformancePreset(preset: PerfPreset): void {
+    this.perfPreset = preset;
+    document.querySelectorAll<HTMLButtonElement>('[data-perf-preset]').forEach((btn) => {
+      btn.classList.toggle('active', btn.dataset.perfPreset === preset);
+    });
+    const summaryEl = document.getElementById('inv-perf-summary');
+    if (summaryEl) summaryEl.textContent = INV_PERF_SUMMARIES[preset];
+    if (preset === 'low') {
+      this._clearInventoryTransientFx();
     }
-
-    // 2. Backpack Capacity Pill (highlights FULL warning!)
-    const usedSlots = slots.filter(Boolean).length;
-    const capPill = document.getElementById('inv-cap-pill');
-    if (capPill) {
-      capPill.textContent = usedSlots >= slots.length ? `${usedSlots} / ${slots.length} • FULL!` : `${usedSlots} / ${slots.length} SLOTS`;
-      capPill.classList.toggle('bag-full', usedSlots >= slots.length);
+    const panel = document.getElementById('panel-inventory');
+    if (panel && !panel.classList.contains('hidden')) {
+      this.lastPaperDollSig = '';
+      this.renderInventory();
     }
+  }
 
-    // 3. Interactive Equipment Paper-Doll Slots (Support Direct Drag-Drop with Valid ✓ / Invalid ✖ VFX!)
-    const eqWrap = document.getElementById('equip-slots')!;
+  public onInventoryVisibilityChange(visible: boolean): void {
+    const panel = document.getElementById('panel-inventory');
+    if (panel) panel.classList.toggle('panel-anim-paused', !visible);
+    if (!visible) {
+      this.dragFromIndex = null;
+      this._clearInventoryTransientFx();
+    }
+  }
+
+  private _trackInvTimer(fn: () => void, ms: number): number {
+    const id = window.setTimeout(() => {
+      this.invFxTimers.delete(id);
+      fn();
+    }, ms);
+    this.invFxTimers.add(id);
+    return id;
+  }
+
+  private _clearInventoryTransientFx(): void {
+    for (const id of this.invFxTimers) window.clearTimeout(id);
+    this.invFxTimers.clear();
+    this.activeSlotBursts = 0;
+    for (const sp of this.slotSparkPool) {
+      sp.classList.remove('active');
+    }
+    for (const eq of this.equipSlotNodes) {
+      eq.card.classList.remove('drop-valid', 'drop-invalid', 'shake-invalid', 'equip-instant-valid', 'equip-instant-invalid');
+      eq.box.classList.remove('drop-valid', 'drop-invalid', 'shake-invalid', 'slot-pop', 'slot-instant-outline');
+    }
+    for (const bag of this.bagSlotNodes) {
+      bag.cell.classList.remove('is-dragging', 'drop-valid', 'drop-invalid', 'shake-invalid', 'slot-pop', 'slot-instant-outline');
+    }
+    document.getElementById('inv-doll-frame')?.classList.remove('equip-flash');
+  }
+
+  private _ensureSparkPool(): void {
+    if (this.slotSparkPool.length > 0) return;
+    const host = document.getElementById('app-shell') || document.body;
+    for (let i = 0; i < 16; i++) {
+      const sp = document.createElement('span');
+      sp.className = 'slot-spark pooled-spark';
+      host.appendChild(sp);
+      this.slotSparkPool.push(sp);
+    }
+  }
+
+  private _showDirectStatFeedback(text: string, tone: 'up' | 'down' | 'invalid'): void {
+    const el = document.getElementById('inv-stat-feedback');
+    if (!el) return;
+    el.textContent = text;
+    el.classList.remove('hidden', 'delta-down', 'delta-invalid');
+    if (tone === 'down') el.classList.add('delta-down');
+    if (tone === 'invalid') el.classList.add('delta-invalid');
+    if (this.statDeltaTimer !== null) window.clearTimeout(this.statDeltaTimer);
+    this.statDeltaTimer = window.setTimeout(() => {
+      el.classList.add('hidden');
+      this.statDeltaTimer = null;
+    }, 2400);
+  }
+
+  private _ensureInventoryDom(): void {
+    if (this.invDomReady) return;
+    const eqWrap = document.getElementById('equip-slots');
+    const grid = document.getElementById('inventory-grid');
+    if (!eqWrap || !grid) return;
+
+    // Build reusable Equipment slot DOM & sprite nodes ONCE
     eqWrap.innerHTML = '';
+    this.equipSlotNodes = [];
     const slotMeta: Array<{ key: 'weapon' | 'armor' | 'tool'; label: string; glyph: string }> = [
       { key: 'weapon', label: 'WEAPON', glyph: '⚔' },
       { key: 'armor', label: 'ARMOR', glyph: '🛡' },
@@ -382,35 +525,89 @@ export class Panels3D {
     ];
 
     for (const meta of slotMeta) {
-      const itemId = equipment[meta.key];
-      const def = itemId ? items[itemId] : null;
       const card = document.createElement('div');
       card.className = 'equip-slot-card';
+      card.dataset.equipSlot = meta.key;
 
       const box = document.createElement('div');
-      const isRare = def && ['rare', 'epic', 'legendary'].includes(def.rarity.toLowerCase());
-      box.className = `slot-box${def?.rarity ? ` rarity-${def.rarity.toLowerCase()}` : ''}${isRare ? ' rare-glint' : ''}`;
-      if (def) box.style.borderColor = RARITY_COLORS[def.rarity] || '#475569';
-      box.innerHTML = itemId && icons[itemId]
-        ? `<img src="${icons[itemId]}" alt="${itemId}"/><span class="slot-dur"><i style="width:96%"></i></span>`
-        : `<span class="slot-key" style="position:static;font-size:15px;opacity:0.55">${meta.glyph}</span>`;
+      box.className = 'slot-box';
+
+      const img = document.createElement('img');
+      img.alt = meta.key;
+      img.style.display = 'none';
+
+      const dur = document.createElement('span');
+      dur.className = 'slot-dur';
+      dur.innerHTML = '<i style="width:96%"></i>';
+      dur.style.display = 'none';
+
+      const placeholder = document.createElement('span');
+      placeholder.className = 'slot-key';
+      placeholder.style.position = 'static';
+      placeholder.style.fontSize = '15px';
+      placeholder.style.opacity = '0.55';
+      placeholder.textContent = meta.glyph;
+
+      const validSym = document.createElement('span');
+      validSym.className = 'slot-status-badge valid-sym';
+      validSym.textContent = '✓';
+
+      const invalidSym = document.createElement('span');
+      invalidSym.className = 'slot-status-badge invalid-sym';
+      invalidSym.textContent = '✖';
+
+      box.append(img, dur, placeholder, validSym, invalidSym);
 
       const lbl = document.createElement('div');
       lbl.className = 'equip-slot-meta';
-      lbl.innerHTML = `<div class="equip-slot-tag">${meta.glyph} ${meta.label}</div><div class="equip-slot-name" style="color:${def ? RARITY_COLORS[def.rarity] : '#64748b'}">${def ? def.name : 'Kosong'}</div>`;
+      const tagEl = document.createElement('div');
+      tagEl.className = 'equip-slot-tag';
+      tagEl.textContent = `${meta.glyph} ${meta.label}`;
+      const nameEl = document.createElement('div');
+      nameEl.className = 'equip-slot-name';
+      nameEl.textContent = 'Kosong';
+      lbl.append(tagEl, nameEl);
+
       card.append(box, lbl);
 
-      card.addEventListener('mouseenter', () => { if (def) this._showTooltip(def, null, meta.key); });
+      const node: EquipSlotDom = {
+        key: meta.key,
+        label: meta.label,
+        glyph: meta.glyph,
+        card,
+        box,
+        img,
+        dur,
+        placeholder,
+        nameEl,
+        validSym,
+        invalidSym,
+        itemId: null
+      };
+
+      const getDef = () => {
+        const id = this.getState().equipment[meta.key];
+        return id ? this.network.catalog?.items?.[id] || null : null;
+      };
+      card.addEventListener('mouseenter', () => {
+        const d = getDef();
+        if (d) this._showTooltip(d, null, meta.key);
+      });
       card.addEventListener('click', () => {
-        if (def) this._showTooltip(def, null, meta.key);
+        const d = getDef();
+        if (d) this._showTooltip(d, null, meta.key);
+      });
+      card.addEventListener('dblclick', () => {
+        if (!this.getState().equipment[meta.key]) return;
+        this.unequipSlot(meta.key);
       });
 
-      // Drag-and-Drop directly onto Equipment Slot -> shape + symbol + color validation!
       card.addEventListener('dragover', (e) => {
         e.preventDefault();
         if (this.dragFromIndex === null) return;
+        const slots = this.getState().inventory?.slots || [];
         const src = slots[this.dragFromIndex];
-        const srcDef = src ? items[src.itemId] : null;
+        const srcDef = src ? this.network.catalog?.items?.[src.itemId] : null;
         const valid = Boolean(srcDef && srcDef.equipSlot === meta.key);
         card.classList.toggle('drop-valid', valid);
         card.classList.toggle('drop-invalid', !valid);
@@ -428,34 +625,34 @@ export class Panels3D {
         if (this.dragFromIndex === null) return;
         const srcIdx = this.dragFromIndex;
         this.dragFromIndex = null;
+        const slots = this.getState().inventory?.slots || [];
         const src = slots[srcIdx];
-        const srcDef = src ? items[src.itemId] : null;
+        const srcDef = src ? this.network.catalog?.items?.[src.itemId] : null;
         if (srcDef && srcDef.equipSlot === meta.key) {
-          this._burstSlotVfx(box);
-          this._flashPaperDoll();
+          this._triggerEquipFeedback(card, box, true);
           this.useSlot(srcIdx);
         } else {
-          card.classList.remove('shake-invalid');
-          void card.offsetWidth;
-          card.classList.add('shake-invalid');
-          box.classList.add('drop-invalid', 'shake-invalid');
-          window.setTimeout(() => box.classList.remove('drop-invalid', 'shake-invalid'), 420);
+          this._triggerEquipFeedback(card, box, false);
           this.audio.playSfx('hit');
-          this.toast(`✖ ${srcDef?.name || 'Item'} tidak cocok untuk slot ${meta.label}!`, 'error');
+          const msg = `✖ ${srcDef?.name || 'Item'} tidak cocok untuk slot ${meta.label}!`;
+          this._showDirectStatFeedback(msg, 'invalid');
+          this.toast(msg, 'error');
         }
       });
 
       eqWrap.appendChild(card);
+      this.equipSlotNodes.push(node);
     }
 
-    // 4. Category Tabs & Rarity Filter Pills
+    // Build reusable Category & Rarity filter buttons ONCE
     const catRow = document.getElementById('inv-cat-tabs');
     if (catRow) {
       catRow.innerHTML = '';
+      this.invCatButtons.clear();
       for (const [cid, clbl] of [['all', 'All'], ['gear', '⚔ Gear'], ['ore', '⛏ Ore'], ['herb', '🌿 Herb/Food'], ['build', '🏰 Build']]) {
         const b = document.createElement('button');
         b.type = 'button';
-        b.className = `rarity-pill${this.invCatFilter === cid ? ' active' : ''}`;
+        b.className = 'rarity-pill';
         b.textContent = clbl;
         b.addEventListener('click', () => {
           this.invCatFilter = cid;
@@ -463,16 +660,18 @@ export class Panels3D {
           this.renderInventory();
         });
         catRow.appendChild(b);
+        this.invCatButtons.set(cid, b);
       }
     }
 
     const filterRow = document.getElementById('inv-rarity-filters');
     if (filterRow) {
       filterRow.innerHTML = '';
+      this.invRarityButtons.clear();
       for (const r of ['all', 'common', 'uncommon', 'rare', 'epic', 'legendary']) {
         const b = document.createElement('button');
         b.type = 'button';
-        b.className = `rarity-pill${this.invRarityFilter === r ? ' active' : ''}`;
+        b.className = 'rarity-pill';
         b.textContent = r === 'all' ? '★ALL' : r.slice(0, 3).toUpperCase();
         b.title = `Filter Rarity: ${r.toUpperCase()}`;
         b.addEventListener('click', () => {
@@ -481,63 +680,91 @@ export class Panels3D {
           this.renderInventory();
         });
         filterRow.appendChild(b);
+        this.invRarityButtons.set(r, b);
       }
     }
 
-    const matchesCategory = (def: ItemDef | null): boolean => {
-      if (this.invCatFilter === 'all' || !def) return true;
-      if (this.invCatFilter === 'gear') return ['weapon', 'armor', 'tool', 'special'].includes(def.category);
-      if (this.invCatFilter === 'ore') return def.category === 'resource' && !['fiber', 'moonpetal', 'glowcap', 'spiritroot', 'emberbloom'].includes(def.id);
-      if (this.invCatFilter === 'herb') return ['food', 'potion'].includes(def.category) || ['fiber', 'moonpetal', 'glowcap', 'spiritroot', 'emberbloom'].includes(def.id);
-      return ['building', 'tower'].includes(def.category);
-    };
-
-    // 5. 24-Slot Backpack Grid with Quick Slot 1-8 tags, Durability, Rare Shimmer, & Drag-Drop States
-    const grid = document.getElementById('inventory-grid')!;
+    // Build 24 reusable Backpack Slot DOM & Sprite nodes ONCE (zero innerHTML churn!)
     grid.innerHTML = '';
-
-    for (let i = 0; i < slots.length; i++) {
-      const slot = slots[i];
-      const def = slot ? items[slot.itemId] : null;
+    this.bagSlotNodes = [];
+    for (let i = 0; i < 24; i++) {
       const cell = document.createElement('div');
-      const matchesRarity = this.invRarityFilter === 'all' || (def && def.rarity.toLowerCase() === this.invRarityFilter);
-      const matchesCat = matchesCategory(def);
-      const isRare = Boolean(def && ['rare', 'epic', 'legendary'].includes(def.rarity.toLowerCase()));
-      cell.className = `slot-box${def?.rarity ? ` rarity-${def.rarity.toLowerCase()}` : ''}${isRare ? ' rare-glint' : ''}${this.selectedInvSlot === i ? ' selected' : ''}${(!matchesRarity || !matchesCat) && slot ? ' dimmed' : ''}`;
-      cell.draggable = Boolean(slot);
-      if (i < 8) cell.innerHTML = `<span class="slot-key">${i + 1}</span>`;
+      cell.className = 'slot-box';
+      cell.dataset.bagSlot = String(i);
 
-      if (slot && def) {
-        if (icons[slot.itemId]) cell.innerHTML += `<img src="${icons[slot.itemId]}" alt="${slot.itemId}"/>`;
-        if (slot.quantity > 1) cell.innerHTML += `<span class="slot-qty">${slot.quantity}</span>`;
-        if (def.equipSlot) {
-          cell.innerHTML += `<span class="slot-dur" title="Durability 100%"><i style="width:100%"></i></span>`;
-        }
-        cell.style.borderColor = RARITY_COLORS[def.rarity] || '#3b4a66';
-        cell.addEventListener('mouseenter', () => this._showTooltip(def, i, null));
-        cell.addEventListener('click', () => {
-          this.selectedInvSlot = i;
-          grid.querySelectorAll('.slot-box').forEach((el) => el.classList.remove('selected'));
-          cell.classList.add('selected');
-          this._showTooltip(def, i, null);
-          this.audio.playSfx('ui_click');
-        });
-        cell.addEventListener('dblclick', () => {
-          this._burstSlotVfx(cell);
-          if (def.equipSlot) this._flashPaperDoll();
-          this.useSlot(i);
-        });
+      let keyEl: HTMLSpanElement | null = null;
+      if (i < 8) {
+        keyEl = document.createElement('span');
+        keyEl.className = 'slot-key';
+        keyEl.textContent = String(i + 1);
+        cell.appendChild(keyEl);
       }
 
+      const img = document.createElement('img');
+      img.alt = '';
+      img.style.display = 'none';
+
+      const qtyEl = document.createElement('span');
+      qtyEl.className = 'slot-qty';
+      qtyEl.style.display = 'none';
+
+      const durEl = document.createElement('span');
+      durEl.className = 'slot-dur';
+      durEl.title = 'Durability 100%';
+      durEl.innerHTML = '<i style="width:100%"></i>';
+      durEl.style.display = 'none';
+
+      const validSym = document.createElement('span');
+      validSym.className = 'slot-status-badge valid-sym';
+      validSym.textContent = '✓';
+
+      const invalidSym = document.createElement('span');
+      invalidSym.className = 'slot-status-badge invalid-sym';
+      invalidSym.textContent = '✖';
+
+      cell.append(img, qtyEl, durEl, validSym, invalidSym);
+
+      const getSlotDef = () => {
+        const s = this.getState().inventory?.slots?.[i];
+        return s ? this.network.catalog?.items?.[s.itemId] || null : null;
+      };
+
+      cell.addEventListener('mouseenter', () => {
+        const d = getSlotDef();
+        if (d) this._showTooltip(d, i, null);
+      });
+      cell.addEventListener('click', () => {
+        const d = getSlotDef();
+        if (!d) return;
+        const prev = this.selectedInvSlot;
+        this.selectedInvSlot = i;
+        if (prev !== null && this.bagSlotNodes[prev]) this.bagSlotNodes[prev].cell.classList.remove('selected');
+        cell.classList.add('selected');
+        this._showTooltip(d, i, null);
+        this.audio.playSfx('ui_click');
+      });
+      cell.addEventListener('dblclick', () => {
+        const d = getSlotDef();
+        if (!d) return;
+        this._burstSlotVfx(cell);
+        if (d.equipSlot) this._flashPaperDoll();
+        this.useSlot(i);
+      });
+
       cell.addEventListener('dragstart', () => {
+        const s = this.getState().inventory?.slots?.[i];
+        if (!s) return;
         this.dragFromIndex = i;
         cell.classList.add('is-dragging');
         this._burstSlotVfx(cell);
       });
       cell.addEventListener('dragend', () => {
         cell.classList.remove('is-dragging');
-        grid.querySelectorAll('.slot-box').forEach((el) => el.classList.remove('drop-valid', 'drop-invalid'));
-        eqWrap.querySelectorAll('.equip-slot-card,.slot-box').forEach((el) => el.classList.remove('drop-valid', 'drop-invalid'));
+        for (const b of this.bagSlotNodes) b.cell.classList.remove('drop-valid', 'drop-invalid');
+        for (const eq of this.equipSlotNodes) {
+          eq.card.classList.remove('drop-valid', 'drop-invalid');
+          eq.box.classList.remove('drop-valid', 'drop-invalid');
+        }
       });
       cell.addEventListener('dragover', (e) => {
         e.preventDefault();
@@ -556,7 +783,241 @@ export class Panels3D {
         }
         this.dragFromIndex = null;
       });
+
       grid.appendChild(cell);
+      this.bagSlotNodes.push({
+        index: i,
+        cell,
+        keyEl,
+        img,
+        qtyEl,
+        durEl,
+        validSym,
+        invalidSym,
+        itemId: null,
+        quantity: 0
+      });
+    }
+
+    this.invDomReady = true;
+  }
+
+  private _triggerEquipFeedback(card: HTMLElement, box: HTMLElement, valid: boolean): void {
+    if (this.perfPreset === 'low') {
+      // Preset LOW: Crisp outline + valid/invalid symbol only — zero particles, glow, reflow, or shake!
+      const cls = valid ? 'equip-instant-valid' : 'equip-instant-invalid';
+      card.classList.add(cls);
+      box.classList.add(valid ? 'drop-valid' : 'drop-invalid');
+      this._trackInvTimer(() => {
+        card.classList.remove(cls);
+        box.classList.remove('drop-valid', 'drop-invalid');
+      }, 360);
+      return;
+    }
+    if (valid) {
+      this._burstSlotVfx(box);
+      this._flashPaperDoll();
+    } else {
+      card.classList.remove('shake-invalid');
+      void card.offsetWidth;
+      card.classList.add('shake-invalid');
+      box.classList.add('drop-invalid', 'shake-invalid');
+      this._trackInvTimer(() => {
+        card.classList.remove('shake-invalid');
+        box.classList.remove('drop-invalid', 'shake-invalid');
+      }, 380);
+    }
+  }
+
+  public unequipSlot(equipSlot: 'weapon' | 'armor' | 'tool'): Promise<{ ok?: boolean; message?: string; error?: string }> {
+    return this.network.send('inventory:unequip', { equipSlot }).then((res) => {
+      if (res.ok) {
+        this._flashPaperDoll();
+        this.audio.playSfx('ui_click');
+        this.toast(res.message, 'info');
+      } else {
+        this.toast(res.error, 'error');
+      }
+      return res;
+    });
+  }
+
+  // === INVENTORY & EQUIPMENT — 128-BIT GEAR STUDIO (REUSABLE DOM & SPRITE POOL) ===
+  renderInventory(): void {
+    this._ensureInventoryDom();
+    const { inventory, equipment, selfPlayerId } = this.getState();
+    const items = this.network.catalog?.items || {};
+    const icons = this.getIcons();
+    const slots = inventory?.slots || new Array(24).fill(null);
+    const self = this.hud.latestSnapshot?.players.find((p) => p.id === selfPlayerId);
+    const isLow = this.perfPreset === 'low';
+
+    // 1. Live Hero Paper-Doll Canvas (cached redraw signature!) + Total Combat Stats + Direct Stat Deltas
+    const heroCls = self?.characterClass || 'ranger';
+    const heroSkin = self?.skinColor || 'emerald';
+    const dollSig = `${heroCls}|${heroSkin}|${equipment.weapon || ''}|${equipment.armor || ''}|${equipment.tool || ''}|${this.perfPreset}`;
+    if (dollSig !== this.lastPaperDollSig) {
+      this.lastPaperDollSig = dollSig;
+      this._renderHeroPaperDoll(heroCls, heroSkin, equipment);
+    }
+    const dollCap = document.getElementById('inv-doll-caption');
+    if (dollCap) dollCap.textContent = `${heroCls.toUpperCase()} • LV.${self?.level || 1}`;
+
+    const wep = equipment.weapon ? items[equipment.weapon] : null;
+    const arm = equipment.armor ? items[equipment.armor] : null;
+    const atk = wep?.damage || 10;
+    const def = self?.defense ?? (arm?.defense || 0);
+    const maxHp = self?.maxHp || (100 + (arm?.maxHpBonus || 0));
+    const spd = self?.mounted ? (self.mountTier === 2 ? '12m' : '10m') : '5.0m';
+
+    const nowMs = Date.now();
+    if (this.prevCombatStats) {
+      const dAtk = atk - this.prevCombatStats.atk;
+      const dDef = def - this.prevCombatStats.def;
+      const dHp = maxHp - this.prevCombatStats.maxHp;
+      if (dAtk !== 0 || dDef !== 0 || dHp !== 0) {
+        this.lastStatDelta = { atk: dAtk, def: dDef, maxHp: dHp, until: nowMs + 2400 };
+        const parts: string[] = [];
+        if (dAtk !== 0) parts.push(`ATK ${dAtk > 0 ? `+${dAtk}` : dAtk}`);
+        if (dDef !== 0) parts.push(`DEF ${dDef > 0 ? `+${dDef}` : dDef}`);
+        if (dHp !== 0) parts.push(`HP ${dHp > 0 ? `+${dHp}` : dHp}`);
+        const net = dAtk + dDef + dHp;
+        this._showDirectStatFeedback(`${net >= 0 ? '✓' : '▼'} Stat Diperbarui: ${parts.join(' • ')}`, net >= 0 ? 'up' : 'down');
+      }
+    }
+    this.prevCombatStats = { atk, def, maxHp, spd };
+    const activeDelta = this.lastStatDelta && nowMs < this.lastStatDelta.until ? this.lastStatDelta : null;
+    const fmtDelta = (d: number) =>
+      d > 0 ? `<em class="stat-delta-up">+${d}</em>` : d < 0 ? `<em class="stat-delta-down">${d}</em>` : '';
+    const statBoxCls = (d: number) =>
+      d > 0 ? ' class="stat-changed-up"' : d < 0 ? ' class="stat-changed-down"' : '';
+
+    const statsEl = document.getElementById('inv-hero-stats');
+    if (statsEl) {
+      const da = activeDelta?.atk || 0;
+      const dd = activeDelta?.def || 0;
+      const dh = activeDelta?.maxHp || 0;
+      const statsSig = `${atk}|${def}|${maxHp}|${spd}|${da}|${dd}|${dh}`;
+      if (statsSig !== this.lastStatsHtmlSig) {
+        this.lastStatsHtmlSig = statsSig;
+        statsEl.innerHTML = `
+          <div${statBoxCls(da)}><span>⚔ ATK</span><strong>${atk}${fmtDelta(da)}</strong></div>
+          <div${statBoxCls(dd)}><span>🛡 DEF</span><strong>${def}${fmtDelta(dd)}</strong></div>
+          <div${statBoxCls(dh)}><span>❤ HP</span><strong>${maxHp}${fmtDelta(dh)}</strong></div>
+          <div><span>⚡ SPD</span><strong>${spd}</strong></div>
+        `;
+      }
+    }
+
+    // 2. Backpack Capacity Pill
+    const usedSlots = slots.filter(Boolean).length;
+    const capPill = document.getElementById('inv-cap-pill');
+    if (capPill) {
+      capPill.textContent = usedSlots >= slots.length ? `${usedSlots} / ${slots.length} • FULL!` : `${usedSlots} / ${slots.length} SLOTS`;
+      capPill.classList.toggle('bag-full', usedSlots >= slots.length);
+    }
+
+    // 3. Patch reusable Equipment Slot DOM + Sprite nodes IN PLACE (zero redundant class/style mutations!)
+    for (const eq of this.equipSlotNodes) {
+      const itemId = equipment[eq.key] || null;
+      const def = itemId ? items[itemId] : null;
+      const isRare = Boolean(!isLow && def && ['rare', 'epic', 'legendary'].includes(def.rarity.toLowerCase()));
+      const nextBoxClass = `slot-box${def?.rarity ? ` rarity-${def.rarity.toLowerCase()}` : ''}${isRare ? ' rare-glint' : ''}`;
+      if (eq.lastBoxClass !== nextBoxClass) {
+        eq.lastBoxClass = nextBoxClass;
+        eq.box.className = nextBoxClass;
+      }
+      const nextBorder = def ? (RARITY_COLORS[def.rarity] || '#475569') : '';
+      if (eq.lastBorder !== nextBorder) {
+        eq.lastBorder = nextBorder;
+        eq.box.style.borderColor = nextBorder;
+      }
+
+      if (itemId && icons[itemId]) {
+        if (eq.itemId !== itemId || eq.img.getAttribute('src') !== icons[itemId]) {
+          eq.img.src = icons[itemId];
+          eq.img.alt = itemId;
+        }
+        eq.img.style.display = 'block';
+        eq.dur.style.display = 'block';
+        eq.placeholder.style.display = 'none';
+      } else {
+        eq.img.style.display = 'none';
+        eq.dur.style.display = 'none';
+        eq.placeholder.style.display = '';
+      }
+      eq.itemId = itemId;
+      eq.nameEl.style.color = def ? RARITY_COLORS[def.rarity] : '#64748b';
+      eq.nameEl.textContent = def ? def.name : 'Kosong';
+    }
+
+    // 4. Sync active states on reusable Category & Rarity Filter buttons
+    for (const [cid, btn] of this.invCatButtons) btn.classList.toggle('active', cid === this.invCatFilter);
+    for (const [r, btn] of this.invRarityButtons) btn.classList.toggle('active', r === this.invRarityFilter);
+
+    const matchesCategory = (def: ItemDef | null): boolean => {
+      if (this.invCatFilter === 'all' || !def) return true;
+      if (this.invCatFilter === 'gear') return ['weapon', 'armor', 'tool', 'special'].includes(def.category);
+      if (this.invCatFilter === 'ore') return def.category === 'resource' && !['fiber', 'moonpetal', 'glowcap', 'spiritroot', 'emberbloom'].includes(def.id);
+      if (this.invCatFilter === 'herb') return ['food', 'potion'].includes(def.category) || ['fiber', 'moonpetal', 'glowcap', 'spiritroot', 'emberbloom'].includes(def.id);
+      return ['building', 'tower'].includes(def.category);
+    };
+
+    // 5. Patch 24 reusable Backpack Slot DOM + Sprite nodes IN PLACE!
+    for (let i = 0; i < this.bagSlotNodes.length; i++) {
+      const node = this.bagSlotNodes[i];
+      const slot = slots[i] || null;
+      const def = slot ? items[slot.itemId] : null;
+      const matchesRarity = this.invRarityFilter === 'all' || (def && def.rarity.toLowerCase() === this.invRarityFilter);
+      const matchesCat = matchesCategory(def);
+      const isRare = Boolean(!isLow && def && ['rare', 'epic', 'legendary'].includes(def.rarity.toLowerCase()));
+
+      const nextCellClass = `slot-box${def?.rarity ? ` rarity-${def.rarity.toLowerCase()}` : ''}${isRare ? ' rare-glint' : ''}${this.selectedInvSlot === i ? ' selected' : ''}${(!matchesRarity || !matchesCat) && slot ? ' dimmed' : ''}`;
+      if (node.lastClass !== nextCellClass) {
+        node.lastClass = nextCellClass;
+        node.cell.className = nextCellClass;
+      }
+      const wantDrag = Boolean(slot);
+      if (node.cell.draggable !== wantDrag) node.cell.draggable = wantDrag;
+
+      if (slot && def) {
+        const iconSrc = icons[slot.itemId] || '';
+        if (iconSrc) {
+          if (node.itemId !== slot.itemId || node.img.getAttribute('src') !== iconSrc) {
+            node.img.src = iconSrc;
+            node.img.alt = slot.itemId;
+          }
+          node.img.style.display = 'block';
+        } else {
+          node.img.style.display = 'none';
+        }
+        if (slot.quantity > 1) {
+          if (node.quantity !== slot.quantity || node.qtyEl.style.display === 'none') {
+            node.qtyEl.textContent = String(slot.quantity);
+          }
+          node.qtyEl.style.display = '';
+        } else {
+          node.qtyEl.style.display = 'none';
+        }
+        node.durEl.style.display = def.equipSlot ? 'block' : 'none';
+        const nextBorder = RARITY_COLORS[def.rarity] || '#3b4a66';
+        if (node.lastBorder !== nextBorder) {
+          node.lastBorder = nextBorder;
+          node.cell.style.borderColor = nextBorder;
+        }
+        node.itemId = slot.itemId;
+        node.quantity = slot.quantity;
+      } else {
+        if (node.itemId !== null) {
+          node.img.style.display = 'none';
+          node.qtyEl.style.display = 'none';
+          node.durEl.style.display = 'none';
+          node.cell.style.borderColor = '';
+          node.lastBorder = '';
+          node.itemId = null;
+          node.quantity = 0;
+        }
+      }
     }
 
     // Refresh active detail panel if a selected slot still holds an item
@@ -569,6 +1030,12 @@ export class Panels3D {
   private _flashPaperDoll(): void {
     const frame = document.getElementById('inv-doll-frame');
     if (!frame) return;
+    if (this.perfPreset === 'low') {
+      // Instant crisp outline flash — no glow box-shadow, no animation, no forced reflow!
+      frame.style.outline = '2px solid #4ade80';
+      this._trackInvTimer(() => { frame.style.outline = ''; }, 280);
+      return;
+    }
     frame.classList.remove('equip-flash');
     void frame.offsetWidth;
     frame.classList.add('equip-flash');
@@ -599,8 +1066,10 @@ export class Panels3D {
       armorId === 'iron_armor' ? '#f8fafc' :
       armorId === 'leather_armor' ? '#facc15' : 'rgba(255,255,255,0.32)';
 
-    // Ground platform glow & shadow
-    px(24, 112, 64, 10, 'rgba(34,211,238,0.16)');
+    // Ground platform shadow (skip cyan glow halo on Low preset!)
+    if (this.perfPreset !== 'low') {
+      px(24, 112, 64, 10, 'rgba(34,211,238,0.16)');
+    }
     px(30, 114, 52, 6, 'rgba(0,0,0,0.55)');
 
     // Selective dark ink silhouette
@@ -673,20 +1142,216 @@ export class Panels3D {
   }
 
   private _burstSlotVfx(slotEl: HTMLElement): void {
+    if (this.perfPreset === 'low') {
+      // Preset LOW: Instant crisp outline only — zero particles, glow, or layout reflow!
+      slotEl.classList.add('slot-instant-outline');
+      this._trackInvTimer(() => slotEl.classList.remove('slot-instant-outline'), 200);
+      return;
+    }
+    const maxBursts = this.perfPreset === 'medium' ? 2 : 4;
+    if (this.activeSlotBursts >= maxBursts) return;
+    this.activeSlotBursts++;
+
     slotEl.classList.remove('slot-pop');
     void slotEl.offsetWidth;
     slotEl.classList.add('slot-pop');
-    const dirs: Array<[number, number]> = [[-14, -14], [14, -14], [-14, 14], [14, 14]];
+
+    this._ensureSparkPool();
+    const rect = slotEl.getBoundingClientRect();
+    const cx = Math.round(rect.left + rect.width / 2);
+    const cy = Math.round(rect.top + rect.height / 2);
+    const dirs: Array<[number, number]> = this.perfPreset === 'medium'
+      ? [[-12, -12], [12, 12]]
+      : [[-14, -14], [14, -14], [-14, 14], [14, 14]];
+
+    const usedSparks: HTMLSpanElement[] = [];
     for (const [dx, dy] of dirs) {
-      const sp = document.createElement('span');
-      sp.className = 'slot-spark';
-      sp.style.left = '21px';
-      sp.style.top = '21px';
+      const sp = this.slotSparkPool.find((el) => !el.classList.contains('active'));
+      if (!sp) break;
+      sp.style.left = `${cx}px`;
+      sp.style.top = `${cy}px`;
       sp.style.setProperty('--sx', `${dx}px`);
       sp.style.setProperty('--sy', `${dy}px`);
-      slotEl.appendChild(sp);
-      window.setTimeout(() => sp.remove(), 360);
+      sp.classList.add('active');
+      usedSparks.push(sp);
     }
+    this._trackInvTimer(() => {
+      for (const sp of usedSparks) sp.classList.remove('active');
+      slotEl.classList.remove('slot-pop');
+      this.activeSlotBursts = Math.max(0, this.activeSlotBursts - 1);
+    }, 310);
+  }
+
+  public async runInventoryPresetBenchmark(targetPreset: PerfPreset = this.perfPreset): Promise<PresetBenchmarkMetrics> {
+    const outEl = document.getElementById('inv-perf-bench-out');
+    const gateEl = document.getElementById('inv-perf-gate');
+    if (this.invBenchRunning) {
+      return {
+        preset: targetPreset,
+        device: navigator.userAgent,
+        resolution: `${window.innerWidth}x${window.innerHeight}`,
+        avgFrameMs: 0, p95FrameMs: 0, maxFrameMs: 0, avgFps: 0,
+        avgInputMs: 0, maxInputMs: 0, heapBeforeMb: null, heapPeakMb: null, heapDeltaMb: null,
+        opsRun: 0, passedLowGate: false
+      };
+    }
+    this.invBenchRunning = true;
+    const prevPreset = this.perfPreset;
+    if (this.onPresetChange) this.onPresetChange(targetPreset);
+    else this.setPerformancePreset(targetPreset);
+
+    if (outEl) {
+      outEl.classList.remove('hidden');
+      outEl.textContent = `⏳ Menguji preset ${targetPreset.toUpperCase()} (open/close, drag-drop, equip/unequip)...`;
+    }
+
+    const perfMem = () => {
+      const mem = (performance as unknown as { memory?: { usedJSHeapSize: number } }).memory;
+      return mem ? mem.usedJSHeapSize / (1024 * 1024) : null;
+    };
+    const nextFrame = () => new Promise<number>((r) => requestAnimationFrame(r));
+
+    const frameTimes: number[] = [];
+    const inputTimes: number[] = [];
+    let measuring = true;
+    let lastRaf = performance.now();
+    let heapPeak = perfMem();
+    const heapBefore = heapPeak;
+
+    const rafLoop = (ts: number) => {
+      if (!measuring) return;
+      frameTimes.push(ts - lastRaf);
+      lastRaf = ts;
+      const curMem = perfMem();
+      if (curMem !== null && (heapPeak === null || curMem > heapPeak)) heapPeak = curMem;
+      requestAnimationFrame(rafLoop);
+    };
+    requestAnimationFrame(rafLoop);
+
+    const panel = document.getElementById('panel-inventory');
+    let opsRun = 0;
+    try {
+      // 1. Repeated Open/Close stress (12 cycles)
+      for (let i = 0; i < 12; i++) {
+        const t0 = performance.now();
+        this.openModal('panel-inventory');
+        await nextFrame();
+        inputTimes.push(performance.now() - t0);
+        opsRun++;
+        const t1 = performance.now();
+        this.closeAllModals();
+        await nextFrame();
+        inputTimes.push(performance.now() - t1);
+        opsRun++;
+      }
+
+      // 2. Open & exercise Drag-and-Drop valid/invalid + Swap + Equip/Unequip
+      this.openModal('panel-inventory');
+      await nextFrame();
+
+      const slots = this.getState().inventory?.slots || [];
+      const firstFilled = slots.findIndex(Boolean);
+      const firstEmpty = slots.findIndex((s) => !s);
+      const targetSwap = firstEmpty !== -1 ? firstEmpty : (firstFilled === 0 ? 1 : 0);
+
+      // Drag-and-drop swap & invalid/valid equipment hover checks (10 cycles)
+      if (firstFilled !== -1 && this.bagSlotNodes[firstFilled] && this.bagSlotNodes[targetSwap]) {
+        for (let i = 0; i < 6; i++) {
+          const fromIdx = i % 2 === 0 ? firstFilled : targetSwap;
+          const toIdx = i % 2 === 0 ? targetSwap : firstFilled;
+          const t0 = performance.now();
+          this.dragFromIndex = fromIdx;
+          this._burstSlotVfx(this.bagSlotNodes[fromIdx].cell);
+          this.bagSlotNodes[toIdx].cell.classList.add('drop-valid');
+          await this.network.send('inventory:move', { fromIndex: fromIdx, toIndex: toIdx });
+          this.bagSlotNodes[toIdx].cell.classList.remove('drop-valid');
+          this.dragFromIndex = null;
+          await nextFrame();
+          inputTimes.push(performance.now() - t0);
+          opsRun++;
+        }
+      }
+
+      // Invalid equipment drop feedback check (2 cycles)
+      if (this.equipSlotNodes[0]) {
+        for (let i = 0; i < 2; i++) {
+          const t0 = performance.now();
+          this._triggerEquipFeedback(this.equipSlotNodes[0].card, this.equipSlotNodes[0].box, false);
+          await nextFrame();
+          inputTimes.push(performance.now() - t0);
+          opsRun++;
+        }
+      }
+
+      // Equip & Unequip cycle if any equippable gear exists
+      const items = this.network.catalog?.items || {};
+      const curSlots = this.getState().inventory?.slots || [];
+      const gearIdx = curSlots.findIndex((s) => s && items[s.itemId]?.equipSlot);
+      if (gearIdx !== -1) {
+        const gearSlot = items[curSlots[gearIdx]!.itemId].equipSlot!;
+        for (let i = 0; i < 4; i++) {
+          const t0 = performance.now();
+          await this.network.send('inventory:use', { slotIndex: gearIdx });
+          await nextFrame();
+          inputTimes.push(performance.now() - t0);
+          opsRun++;
+
+          const t1 = performance.now();
+          await this.network.send('inventory:unequip', { equipSlot: gearSlot });
+          await nextFrame();
+          inputTimes.push(performance.now() - t1);
+          opsRun++;
+        }
+      }
+    } finally {
+      measuring = false;
+      this.invBenchRunning = false;
+      if (panel?.classList.contains('hidden')) this.openModal('panel-inventory');
+    }
+
+    const sortedFrames = [...frameTimes].sort((a, b) => a - b);
+    const avgFrameMs = frameTimes.length ? frameTimes.reduce((s, v) => s + v, 0) / frameTimes.length : 16.6;
+    const p95FrameMs = sortedFrames[Math.min(sortedFrames.length - 1, Math.floor(sortedFrames.length * 0.95))] || avgFrameMs;
+    const maxFrameMs = sortedFrames[sortedFrames.length - 1] || avgFrameMs;
+    const avgFps = 1000 / Math.max(1, avgFrameMs);
+    const avgInputMs = inputTimes.length ? inputTimes.reduce((s, v) => s + v, 0) / inputTimes.length : 0;
+    const maxInputMs = inputTimes.length ? Math.max(...inputTimes) : 0;
+    const heapDeltaMb = heapBefore !== null && heapPeak !== null ? Math.max(0, heapPeak - heapBefore) : null;
+    const passedLowGate = targetPreset === 'low' && p95FrameMs <= 33.4 && avgInputMs <= 65 && (heapDeltaMb === null || heapDeltaMb <= 25);
+
+    const result: PresetBenchmarkMetrics = {
+      preset: targetPreset,
+      device: `${navigator.hardwareConcurrency || '?'}C CPU`,
+      resolution: `${window.innerWidth}x${window.innerHeight}`,
+      avgFrameMs: Number(avgFrameMs.toFixed(2)),
+      p95FrameMs: Number(p95FrameMs.toFixed(2)),
+      maxFrameMs: Number(maxFrameMs.toFixed(2)),
+      avgFps: Number(avgFps.toFixed(1)),
+      avgInputMs: Number(avgInputMs.toFixed(2)),
+      maxInputMs: Number(maxInputMs.toFixed(2)),
+      heapBeforeMb: heapBefore !== null ? Number(heapBefore.toFixed(2)) : null,
+      heapPeakMb: heapPeak !== null ? Number(heapPeak.toFixed(2)) : null,
+      heapDeltaMb: heapDeltaMb !== null ? Number(heapDeltaMb.toFixed(2)) : null,
+      opsRun,
+      passedLowGate
+    };
+
+    if (outEl) {
+      const memStr = result.heapPeakMb !== null ? `RAM: ${result.heapPeakMb}MB (+${result.heapDeltaMb}MB)` : 'RAM: N/A';
+      outEl.innerHTML =
+        `<strong>[${targetPreset.toUpperCase()}]</strong> ${result.resolution} • ` +
+        `Frame avg <strong>${result.avgFrameMs}ms</strong> (p95 ${result.p95FrameMs}ms / max ${result.maxFrameMs}ms • ${result.avgFps} FPS) • ` +
+        `Input <strong>${result.avgInputMs}ms</strong> • ${memStr} • ${result.opsRun} ops`;
+    }
+    if (gateEl && targetPreset === 'low') {
+      gateEl.textContent = passedLowGate ? 'PRE-DEMO LOW GATE: PASS ✓' : 'PRE-DEMO LOW GATE: REVIEW ⚠';
+      gateEl.classList.toggle('pass', passedLowGate);
+      gateEl.classList.toggle('fail', !passedLowGate);
+    }
+    if (prevPreset !== targetPreset) {
+      // Keep active preset synced cleanly
+    }
+    return result;
   }
 
   useSlot(slotIndex: number): void {
@@ -702,9 +1367,11 @@ export class Panels3D {
       }
       this.audio.playSfx(res.action === 'consumed' ? 'heal' : 'ui_click');
       if (res.action === 'equipped' || res.action === 'consumed') {
-        const selfId = this.getState().selfPlayerId;
-        const p = selfId != null ? this.getWorld()?.players.get(selfId)?.root.position : null;
-        if (p) this.getWorld()?.vfx.spawnShieldBubble(p.x, p.z);
+        if (this.perfPreset !== 'low') {
+          const selfId = this.getState().selfPlayerId;
+          const p = selfId != null ? this.getWorld()?.players.get(selfId)?.root.position : null;
+          if (p) this.getWorld()?.vfx.spawnShieldBubble(p.x, p.z);
+        }
       }
       if (res.message) this.toast(res.message, 'success');
     });
@@ -753,15 +1420,7 @@ export class Panels3D {
         unBtn.className = 'px-btn px-btn-danger px-btn-xs full-width';
         unBtn.textContent = `✖ UNEQUIP ${equippedSlot.toUpperCase()}`;
         unBtn.addEventListener('click', () => {
-          this.network.send('inventory:unequip', { equipSlot: equippedSlot }).then((res) => {
-            if (res.ok) {
-              this._flashPaperDoll();
-              this.audio.playSfx('ui_click');
-              this.toast(res.message, 'info');
-            } else {
-              this.toast(res.error, 'error');
-            }
-          });
+          this.unequipSlot(equippedSlot);
         });
         actionsEl.appendChild(unBtn);
       } else if (bagIndex !== null && (def.equipSlot || def.category === 'food' || def.category === 'potion' || def.buildingType || def.id === 'boss_summon_orb')) {

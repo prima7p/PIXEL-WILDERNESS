@@ -11,10 +11,20 @@ export class VoxelModels {
   public readonly textures: TextureFactory;
   public readonly assets: AssetLoader;
   private readonly colorMatCache = new Map<string, THREE.MeshStandardMaterial>();
+  private readonly geoCache = new Map<string, THREE.BufferGeometry>();
 
   constructor(textures: TextureFactory, assets: AssetLoader) {
     this.textures = textures;
     this.assets = assets;
+  }
+
+  private _geo<T extends THREE.BufferGeometry>(key: string, create: () => T): T {
+    let g = this.geoCache.get(key) as T | undefined;
+    if (!g) {
+      g = create();
+      this.geoCache.set(key, g);
+    }
+    return g;
   }
 
   mat(color: number, emissive = 0x000000, opacity = 1): THREE.MeshStandardMaterial {
@@ -48,34 +58,33 @@ export class VoxelModels {
   }
 
   box(w: number, h: number, d: number, material: THREE.Material, x = 0, y = 0, z = 0, castShadow = true): THREE.Mesh {
-    return this.mesh(new THREE.BoxGeometry(w, h, d), material, x, y, z, castShadow);
+    return this.mesh(this._geo(`b:${w},${h},${d}`, () => new THREE.BoxGeometry(w, h, d)), material, x, y, z, castShadow);
   }
 
   cyl(rt: number, rb: number, h: number, segs: number, material: THREE.Material, x = 0, y = 0, z = 0, castShadow = true): THREE.Mesh {
-    return this.mesh(new THREE.CylinderGeometry(rt, rb, h, segs), material, x, y, z, castShadow);
+    return this.mesh(this._geo(`c:${rt},${rb},${h},${segs}`, () => new THREE.CylinderGeometry(rt, rb, h, segs)), material, x, y, z, castShadow);
   }
 
   cone(r: number, h: number, segs: number, material: THREE.Material, x = 0, y = 0, z = 0, castShadow = true): THREE.Mesh {
-    return this.mesh(new THREE.ConeGeometry(r, h, segs), material, x, y, z, castShadow);
+    return this.mesh(this._geo(`cn:${r},${h},${segs}`, () => new THREE.ConeGeometry(r, h, segs)), material, x, y, z, castShadow);
   }
 
   dodec(r: number, material: THREE.Material, x = 0, y = 0, z = 0, castShadow = true): THREE.Mesh {
-    return this.mesh(new THREE.DodecahedronGeometry(r, 0), material, x, y, z, castShadow);
+    return this.mesh(this._geo(`d:${r}`, () => new THREE.DodecahedronGeometry(r, 0)), material, x, y, z, castShadow);
   }
 
   octa(r: number, material: THREE.Material, x = 0, y = 0, z = 0, castShadow = true): THREE.Mesh {
-    return this.mesh(new THREE.OctahedronGeometry(r, 0), material, x, y, z, castShadow);
+    return this.mesh(this._geo(`o:${r}`, () => new THREE.OctahedronGeometry(r, 0)), material, x, y, z, castShadow);
   }
 
   // === 14 64-BIT LOW-POLY RESOURCE NODES ===
-  createResourceVisual(type: string): { group: THREE.Group; mixer?: THREE.AnimationMixer } {
-    const custom = this.assets.instantiateModel([`resource_${type}`, type]);
+  createResourceVisual(type: string, skipMixer = false): { group: THREE.Group; mixer?: THREE.AnimationMixer } {
+    const custom = this.assets.instantiateModel([`resource_${type}`, type], { skipMixer });
     if (custom) {
       if (custom.mixer && custom.clips.size > 0) {
         const idleClip = custom.clips.get('idle') || custom.clips.values().next().value;
         if (idleClip) {
           custom.mixer.clipAction(idleClip).play();
-          // Desync start phase so neighboring trees/bushes sway organically!
           custom.mixer.update(Math.random() * idleClip.duration);
         }
       }

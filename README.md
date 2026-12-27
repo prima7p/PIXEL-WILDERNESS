@@ -104,10 +104,14 @@ Ada dua cara yang sama-sama mudah:
 
 ---
 
-## Menjalankan Pengujian Otomatis
+## Menjalankan Pengujian Otomatis & Prasyarat Demo Akhir
 
 ```powershell
 npm run typecheck
 npm run build
 npm test
+npm run test:lowspec   # Uji perbandingan Low / Medium / High (Pre-Demo Low Gate)
+npm run predemo        # Prasyarat wajib sebelum demo akhir (build + test + low-spec gate)
 ```
+
+Lihat hasil lengkap pengukuran frame time, RAM, respons input, dan revisi bottleneck pada [docs/LOW_SPEC_COMPATIBILITY_REPORT.md](docs/LOW_SPEC_COMPATIBILITY_REPORT.md).

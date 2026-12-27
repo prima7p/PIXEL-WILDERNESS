@@ -742,3 +742,39 @@ h3 { font-size: 13px; color: #93c5fd; margin-top: 6px; }
 .toast.success { border-color: #4ade80; color: #bbf7d0; }
 .toast.error { border-color: #f87171; color: #fecaca; }
 .toast.warning { border-color: #f59e0b; color: #fde68a; }
+
+/* === LOW-SPEC PERFORMANCE & COMPATIBILITY BRANCH (2D INVENTORY) === */
+.inv-perf-branch {
+  background: rgba(11, 16, 28, 0.92);
+  border: 2px solid #3c4d69;
+  padding: 6px 9px;
+  margin-bottom: 10px;
+}
+.inv-perf-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px; margin-bottom: 4px; }
+.inv-perf-title { font-size: 10.5px; font-weight: 800; color: #7dd3fc; }
+.inv-perf-presets { display: inline-flex; gap: 4px; }
+.perf-preset-btn {
+  font-family: var(--pixel-font); font-size: 10.5px; font-weight: 800; padding: 3px 9px;
+  background: #141c2d; color: #94a3b8; border: 2px solid #3c4a63; cursor: pointer;
+}
+.perf-preset-btn.active { background: #1e3a5f; color: #fde047; border-color: #fde047; }
+.perf-preset-btn[data-perf-preset="low"].active { background: #14532d; color: #bbf7d0; border-color: #4ade80; }
+.inv-perf-summary { font-size: 10px; color: #cbd5e1; }
+.inv-stat-feedback {
+  background: #0b1322; border: 2px solid #4ade80; padding: 4px 6px; margin-bottom: 6px;
+  font-size: 10.5px; font-weight: 800; color: #bbf7d0;
+}
+.inv-stat-feedback.delta-down { border-color: #f87171; color: #fecaca; }
+.inv-stat-feedback.delta-invalid { border-color: #ef4444; border-style: dashed; color: #fca5a5; }
+.slot-box.drop-valid { border-color: #4ade80 !important; outline: 2px solid #4ade80; outline-offset: -2px; background: #0f2d22; }
+.slot-box.drop-invalid { border-color: #ef4444 !important; border-style: dashed !important; outline: 2px dashed #ef4444; outline-offset: -2px; background: #331014; }
+.slot-status-badge { position: absolute; top: 1px; right: 2px; font-size: 11px; font-weight: 900; display: none; pointer-events: none; }
+.slot-box.drop-valid .slot-status-badge.valid-sym { display: inline-block; color: #4ade80; }
+.slot-box.drop-invalid .slot-status-badge.invalid-sym { display: inline-block; color: #f87171; }
+.game-modal.hidden, .game-modal.hidden *, .panel-anim-paused, .panel-anim-paused * {
+  animation: none !important; animation-play-state: paused !important; transition: none !important;
+}
+body.perf-low .pixel-panel, body.perf-low .pixel-panel-compact, body.perf-low .slot-box {
+  box-shadow: none !important; transition: none !important;
+}
+body.perf-low .slot-box:hover { outline: 2px solid #fde047; outline-offset: -2px; }

@@ -360,12 +360,18 @@ export class HUD3D {
   private readonly statusIcons: Record<string, string> = {};
   private lastStatusSig = '';
   private lastTempIconKey = '';
+  private lastAtmoClass = '';
+  private lastMinimapDrawAt = 0;
   private announcementTimer: number | null = null;
   private lastHpPct = 100;
   private lastBossPct = 100;
   private lastAvatarSig = '';
   private radarPulse = 0;
   private readonly hotbarCdUntil = new Array<number>(8).fill(0);
+  private hotbarDomReady = false;
+  private readonly hotbarNodes: Array<{ div: HTMLDivElement; img: HTMLImageElement; qty: HTMLSpanElement; itemId: string | null }> = [];
+  private resStripReady = false;
+  private readonly resChipNodes = new Map<string, { img: HTMLImageElement; txt: Text; hasSrc: boolean }>();
 
   constructor(
     private readonly getIcons: () => Record<string, string>,
@@ -564,7 +570,13 @@ export class HUD3D {
   getTerrainCanvas(mode: MapStyleMode = this.mapStyle): HTMLCanvasElement | null {
     if (!this.overviewMap) return null;
     if (!this.terrainCanvases[mode]) {
-      this.terrainCanvases[mode] = buildTerrainMapCanvas(this.overviewMap, mode);
+      const built = buildTerrainMapCanvas(this.overviewMap, mode);
+      // On Low-Spec / 8 GB RAM preset, keep only 1 active map canvas in RAM instead of caching all 3 styles
+      if (document.body.classList.contains('perf-low')) {
+        this.terrainCanvases = { [mode]: built };
+      } else {
+        this.terrainCanvases[mode] = built;
+      }
     }
     return this.terrainCanvases[mode] || null;
   }
@@ -646,9 +658,12 @@ export class HUD3D {
     document.getElementById('hud-biome-badge')!.textContent = biomeNames[self.biome]?.name || 'Green Forest';
     this._renderHeroAvatar(self.characterClass || 'ranger', self.skinColor || 'emerald');
 
+    const isLow = settings.vfxIntensity === 'low';
     this._setBar('hp', self.hp, self.maxHp, `${self.hp}/${self.maxHp}`);
     const hpPct = Math.max(0, Math.min(100, (self.hp / Math.max(1, self.maxHp)) * 100));
-    if (hpPct > this.lastHpPct) {
+    if (isLow) {
+      this.hpGhostEl.style.width = `${hpPct}%`;
+    } else if (hpPct > this.lastHpPct) {
       this.hpGhostEl.style.transition = 'none';
       this.hpGhostEl.style.width = `${hpPct}%`;
       void this.hpGhostEl.offsetWidth;
@@ -657,7 +672,7 @@ export class HUD3D {
       this.hpGhostEl.style.width = `${hpPct}%`;
     }
     this.lastHpPct = hpPct;
-    this.lowHpVignette.classList.toggle('hidden', !(hpPct > 0 && hpPct <= 30));
+    this.lowHpVignette.classList.toggle('hidden', isLow || !(hpPct > 0 && hpPct <= 30));
 
     this._setBar('stamina', self.stamina, self.maxStamina, `${self.stamina}`);
     this._setBar('hunger', self.hunger, self.maxHunger, `${self.hunger}`);
@@ -701,8 +716,12 @@ export class HUD3D {
         s.isNight ? 'atmo-night' :
         phaseLower.includes('dusk') ? 'atmo-dusk' :
         phaseLower.includes('dawn') ? 'atmo-dawn' : 'atmo-day';
-      this.atmoOverlay.className = `atmosphere-overlay ${atmoClass}`;
-      const showSunbeams = !s.isNight && self.biome !== 'ancient_dungeon' && self.biome !== 'dark_swamp' && s.weather === 'clear';
+      const nextAtmo = `atmosphere-overlay ${atmoClass}`;
+      if (nextAtmo !== this.lastAtmoClass) {
+        this.lastAtmoClass = nextAtmo;
+        this.atmoOverlay.className = nextAtmo;
+      }
+      const showSunbeams = !isLow && !s.isNight && self.biome !== 'ancient_dungeon' && self.biome !== 'dark_swamp' && s.weather === 'clear';
       this.godraysOverlay.classList.toggle('hidden', !showSunbeams);
     }
 
@@ -725,7 +744,9 @@ export class HUD3D {
       document.getElementById('boss-bar-hp')!.textContent = `${activeBoss.hp} / ${activeBoss.maxHp}`;
       const pct = Math.max(0, Math.min(100, (activeBoss.hp / Math.max(1, activeBoss.maxHp)) * 100));
       document.getElementById('boss-bar-fill')!.style.width = `${pct}%`;
-      if (pct > this.lastBossPct) {
+      if (isLow) {
+        this.bossGhostEl.style.width = `${pct}%`;
+      } else if (pct > this.lastBossPct) {
         this.bossGhostEl.style.transition = 'none';
         this.bossGhostEl.style.width = `${pct}%`;
         void this.bossGhostEl.offsetWidth;
@@ -739,12 +760,21 @@ export class HUD3D {
       this.lastBossPct = 100;
     }
 
+    const invOpen = !document.getElementById('panel-inventory')?.classList.contains('hidden');
+    const mapOpen = !document.getElementById('panel-map')?.classList.contains('hidden');
     this.minimapBox.classList.toggle('hidden', !settings.showMinimap);
-    if (settings.showMinimap) {
-      this._renderMinimap(self, snap.players || [], snap.monsters || [], snap.hordes || []);
+    if (settings.showMinimap && !mapOpen && !(isLow && invOpen)) {
+      const nowPerf = performance.now();
+      const mmInterval = isLow ? 500 : invOpen ? 350 : 120;
+      if (nowPerf - this.lastMinimapDrawAt >= mmInterval) {
+        this.lastMinimapDrawAt = nowPerf;
+        this._renderMinimap(self, snap.players || [], snap.monsters || [], snap.hordes || []);
+      }
     }
-    this._updateObjectiveCompass(self, snap.bosses || [], snap.hordes || []);
-    this._updateInteractPrompt(self);
+    if (!(isLow && invOpen)) {
+      this._updateObjectiveCompass(self, snap.bosses || [], snap.hordes || []);
+      this._updateInteractPrompt(self);
+    }
   }
 
   private _updateObjectiveCompass(
@@ -877,38 +907,92 @@ export class HUD3D {
   ): void {
     const icons = this.getIcons();
     const strip = document.getElementById('hud-resource-strip')!;
-    strip.innerHTML = ['wood', 'stone', 'iron_ore', 'gold_ore', 'crystal']
-      .map((k) => `<span class="res-chip" title="${k}">${icons[k] ? `<img src="${icons[k]}" alt="${k}"/>` : ''}${resources[k] ?? 0}</span>`)
-      .join('');
+    const resKeys = ['wood', 'stone', 'iron_ore', 'gold_ore', 'crystal'];
+    if (!this.resStripReady) {
+      strip.innerHTML = '';
+      for (const k of resKeys) {
+        const chip = document.createElement('span');
+        chip.className = 'res-chip';
+        chip.title = k;
+        const img = document.createElement('img');
+        img.alt = k;
+        img.style.display = 'none';
+        const txt = document.createTextNode('0');
+        chip.append(img, txt);
+        strip.appendChild(chip);
+        this.resChipNodes.set(k, { img, txt, hasSrc: false });
+      }
+      this.resStripReady = true;
+    }
+    for (const k of resKeys) {
+      const node = this.resChipNodes.get(k)!;
+      if (!node.hasSrc && icons[k]) {
+        node.img.src = icons[k];
+        node.img.style.display = '';
+        node.hasSrc = true;
+      }
+      const nextVal = String(resources[k] ?? 0);
+      if (node.txt.data !== nextVal) node.txt.data = nextVal;
+    }
 
     const row = document.getElementById('hotbar-slots')!;
-    const now = performance.now();
-    row.innerHTML = '';
+    if (!this.hotbarDomReady) {
+      row.innerHTML = '';
+      for (let i = 0; i < 8; i++) {
+        const div = document.createElement('div');
+        div.className = 'slot-box';
+        const keySpan = document.createElement('span');
+        keySpan.className = 'slot-key';
+        keySpan.textContent = String(i + 1);
+        const img = document.createElement('img');
+        img.alt = '';
+        img.style.display = 'none';
+        const qty = document.createElement('span');
+        qty.className = 'slot-qty';
+        qty.style.display = 'none';
+        div.append(keySpan, img, qty);
+        div.addEventListener('click', () => {
+          this.selectedHotbarIndex = i;
+          this.triggerHotbarCooldown(i);
+          this.onHotbarActivate(i);
+        });
+        row.appendChild(div);
+        this.hotbarNodes.push({ div, img, qty, itemId: null });
+      }
+      this.hotbarDomReady = true;
+    }
+
     for (let i = 0; i < 8; i++) {
+      const node = this.hotbarNodes[i];
       const slot = inventory?.slots?.[i];
       const def = slot ? itemDefs[slot.itemId] : null;
       const rarityClass = def?.rarity ? ` rarity-${def.rarity.toLowerCase()}` : '';
-      const div = document.createElement('div');
-      div.className = `slot-box${rarityClass}${i === this.selectedHotbarIndex ? ' selected' : ''}`;
-      div.innerHTML = `<span class="slot-key">${i + 1}</span>`;
+      node.div.className = `slot-box${rarityClass}${i === this.selectedHotbarIndex ? ' selected' : ''}`;
       if (slot) {
-        div.title = def ? `${def.name} (${def.rarity})\n${def.description}` : slot.itemId;
-        if (icons[slot.itemId]) div.innerHTML += `<img src="${icons[slot.itemId]}" alt="${slot.itemId}"/>`;
-        if (slot.quantity > 1) div.innerHTML += `<span class="slot-qty">${slot.quantity}</span>`;
+        node.div.title = def ? `${def.name} (${def.rarity})\n${def.description}` : slot.itemId;
+        const src = icons[slot.itemId] || '';
+        if (src) {
+          if (node.itemId !== slot.itemId || node.img.getAttribute('src') !== src) {
+            node.img.src = src;
+            node.img.alt = slot.itemId;
+          }
+          node.img.style.display = 'block';
+        } else {
+          node.img.style.display = 'none';
+        }
+        if (slot.quantity > 1) {
+          node.qty.textContent = String(slot.quantity);
+          node.qty.style.display = '';
+        } else {
+          node.qty.style.display = 'none';
+        }
+        node.itemId = slot.itemId;
+      } else if (node.itemId !== null) {
+        node.div.title = '';
+        node.img.style.display = 'none';
+        node.qty.style.display = 'none';
+        node.itemId = null;
       }
-      const remMs = this.hotbarCdUntil[i] - now;
-      if (remMs > 20) {
-        const sweep = document.createElement('span');
-        sweep.className = 'slot-cd-sweep';
-        sweep.style.animationDuration = `${Math.round(remMs)}ms`;
-        div.appendChild(sweep);
-      }
-      div.addEventListener('click', () => {
-        this.selectedHotbarIndex = i;
-        this.triggerHotbarCooldown(i);
-        this.onHotbarActivate(i);
-      });
-      row.appendChild(div);
     }
 
     const activeSlot = inventory?.slots?.[this.selectedHotbarIndex];

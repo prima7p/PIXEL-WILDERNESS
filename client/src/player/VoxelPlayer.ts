@@ -494,6 +494,10 @@ export class VoxelPlayer {
   }
 
   dispose(): void {
+    if (this.customModel?.mixer) {
+      this.customModel.mixer.stopAllAction();
+      this.customModel.mixer.uncacheRoot(this.customModel.root);
+    }
     const mat = this.unitPlate.material as THREE.SpriteMaterial;
     mat.map?.dispose();
     mat.dispose();

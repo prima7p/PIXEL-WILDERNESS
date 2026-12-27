@@ -107,6 +107,57 @@ class PixelWilderness3DApp {
       onToast: (msg, type) => this.menu.toast(msg, type)
     });
 
+    // Auto-detect low-spec hardware (<= 8 GB RAM or Integrated Intel UHD/HD/SwiftShader GPU)
+    // so 8 GB laptops immediately boot into silky-smooth LOW mode without stuttering!
+    let autoDetectedLow = false;
+    try {
+      const manual = localStorage.getItem('pw_perf_preset_manual') === '1';
+      const savedPreset = localStorage.getItem('pw_perf_preset');
+      if (manual && (savedPreset === 'low' || savedPreset === 'medium' || savedPreset === 'high')) {
+        this.settings.vfxIntensity = savedPreset;
+      } else {
+        const nav = navigator as Navigator & { deviceMemory?: number };
+        const lowRam = typeof nav.deviceMemory === 'number' && nav.deviceMemory <= 8;
+        const lowCores = typeof nav.hardwareConcurrency === 'number' && nav.hardwareConcurrency <= 8;
+        let integratedGpu = false;
+        try {
+          const gl = this.world.renderer.renderer.getContext();
+          const dbg = gl.getExtension('WEBGL_debug_renderer_info');
+          const gpuName = String(dbg ? gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER) || '');
+          integratedGpu = /intel|uhd|hd graphics|iris|swiftshader|llvmpipe|basic render|vega/i.test(gpuName);
+        } catch {}
+        if (lowRam || integratedGpu || lowCores) {
+          this.settings.vfxIntensity = 'low';
+          this.settings.shadowsEnabled = false;
+          autoDetectedLow = true;
+        } else if (savedPreset === 'low' || savedPreset === 'medium' || savedPreset === 'high') {
+          this.settings.vfxIntensity = savedPreset;
+        }
+      }
+    } catch {}
+    this.menu.setPerformancePreset(this.settings.vfxIntensity, false);
+    if (autoDetectedLow) {
+      const shadowsChk = document.getElementById('set-shadows') as HTMLInputElement | null;
+      if (shadowsChk) shadowsChk.checked = false;
+    }
+
+    // Expose live performance & preset diagnostic hook for automated low-spec verification
+    (window as unknown as Record<string, unknown>).__PW_PERF__ = {
+      getPreset: () => this.settings.vfxIntensity,
+      setPreset: (preset: 'low' | 'medium' | 'high') => this.menu.setPerformancePreset(preset),
+      openInventory: () => this.menu.openModal('panel-inventory'),
+      closeAllModals: () => this.menu.closeAllModals(),
+      runInventoryBenchmark: (preset?: 'low' | 'medium' | 'high') =>
+        this.panels.runInventoryPresetBenchmark(preset || this.settings.vfxIntensity),
+      getVfxStats: () => this.world?.vfx.getStats() || null,
+      getRenderStats: () => this.world?.getRenderStats() || null,
+      getWorldDebug: () => this.world?.getDebugCounts() || null,
+      getInventoryState: () => ({
+        slots: this.state.inventory?.slots || [],
+        equipment: this.state.equipment
+      })
+    };
+
     // Update animated Splash Loader progress while catalog & 127 custom assets load!
     const splashEl = document.getElementById('splash-loader');
     const splashBar = document.getElementById('splash-bar-fill');

@@ -630,6 +630,8 @@ body.theme-obsidian .bar-track { border-color: #9333ea; background: #10081c; }
   cursor: pointer;
 }
 .mm-btn:hover { background: #334155; border-color: #fde047; }
+.mm-btn-perf { color: #93c5fd; border-color: #3b82f6; }
+.mm-btn-perf.is-low { background: #14532d; color: #bbf7d0; border-color: #4ade80; }
 #minimap-canvas { display: block; width: 172px; height: 172px; border: 1px solid #334155; image-rendering: pixelated; }
 .minimap-legend {
   display: flex;
@@ -677,6 +679,13 @@ body.theme-obsidian .px-btn-dock { background: rgba(26, 15, 42, 0.84); border-co
   font-size: 9.5px; color: rgba(241, 245, 249, 0.78);
   background: rgba(8, 10, 16, 0.58); backdrop-filter: blur(4px);
   border: 1px solid rgba(255, 255, 255, 0.12); padding: 2px 10px; white-space: nowrap;
+}
+@media (max-width: 1460px) {
+  .hud-bottom-left { width: 236px; }
+  .hud-bottom-center { left: calc(50% + 124px); max-width: calc(100vw - 260px); }
+  .hud-menu-strip { gap: 3px; flex-wrap: wrap; }
+  .px-btn-dock { padding: 3px 5px; font-size: 9.5px; }
+  .controls-hint { font-size: 9px; padding: 2px 8px; }
 }
 
 .game-modal {
@@ -1161,3 +1170,284 @@ body.reduced-motion .slot-box.rare-glint::after { animation: none; opacity: 0; }
 body.reduced-motion .slot-box.shake-invalid,
 body.reduced-motion .equip-slot-card.shake-invalid,
 body.reduced-motion .inv-doll-frame.equip-flash { animation: none; }
+
+/* === LOW-SPEC PERFORMANCE & COMPATIBILITY BRANCH (INVENTORY & EQUIPMENT) === */
+.inv-perf-branch {
+  background: rgba(11, 16, 28, 0.92);
+  border: 2px solid #3c4d69;
+  padding: 6px 9px;
+  margin-bottom: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.inv-perf-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+.inv-perf-title {
+  font-size: 10.5px;
+  font-weight: 800;
+  color: #7dd3fc;
+  letter-spacing: 0.4px;
+}
+.inv-perf-presets {
+  display: inline-flex;
+  gap: 4px;
+}
+.perf-preset-btn {
+  font-family: var(--pixel-font);
+  font-size: 10.5px;
+  font-weight: 800;
+  padding: 3px 9px;
+  background: #141c2d;
+  color: #94a3b8;
+  border: 2px solid #3c4a63;
+  cursor: pointer;
+}
+.perf-preset-btn:hover { color: #f8fafc; border-color: #94a3b8; }
+.perf-preset-btn.active { background: #1e3a5f; color: #fde047; border-color: #fde047; }
+.perf-preset-btn[data-perf-preset="low"].active { background: #14532d; color: #bbf7d0; border-color: #4ade80; }
+.inv-perf-meta {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 6px;
+  font-size: 10px;
+}
+.inv-perf-summary { color: #cbd5e1; }
+.inv-perf-gate {
+  font-size: 9.5px;
+  font-weight: 800;
+  padding: 1px 6px;
+  border: 1px solid #475569;
+  color: #fde047;
+  background: #111827;
+}
+.inv-perf-gate.pass { border-color: #4ade80; color: #86efac; background: #14532d; }
+.inv-perf-gate.fail { border-color: #f87171; color: #fecaca; background: #7f1d1d; }
+.inv-perf-bench-out {
+  font-size: 10px;
+  line-height: 1.4;
+  background: #0a0f1a;
+  border: 1px solid #334155;
+  padding: 5px 7px;
+  color: #e2e8f0;
+}
+
+/* Direct Stat Delta Feedback (Critical on Low-Spec Preset — no particles/glow needed!) */
+.inv-stat-feedback {
+  background: #0b1322;
+  border: 2px solid #4ade80;
+  padding: 4px 7px;
+  font-size: 10.5px;
+  font-weight: 800;
+  color: #bbf7d0;
+  text-align: center;
+}
+.inv-stat-feedback.delta-down { border-color: #f87171; color: #fecaca; }
+.inv-stat-feedback.delta-invalid { border-color: #ef4444; border-style: dashed; color: #fca5a5; }
+.stat-delta-up { color: #4ade80; font-size: 9.5px; font-weight: 900; margin-left: 2px; }
+.stat-delta-down { color: #f87171; font-size: 9.5px; font-weight: 900; margin-left: 2px; }
+.inv-hero-stats > div.stat-changed-up { outline: 2px solid #4ade80; background: #0f291e; }
+.inv-hero-stats > div.stat-changed-down { outline: 2px solid #f87171; background: #2d1216; }
+
+/* Reusable Pooled Micro-VFX Spark & Crisp Low-Spec Outline Feedback */
+.slot-spark.pooled-spark {
+  position: fixed;
+  width: 5px;
+  height: 5px;
+  pointer-events: none;
+  z-index: 65;
+  display: none;
+  will-change: transform, opacity;
+}
+.slot-spark.pooled-spark.active {
+  display: block;
+  animation: sparkBurst 0.30s ease-out forwards;
+}
+.slot-box.slot-instant-outline {
+  outline: 2px solid #fde047 !important;
+  outline-offset: -2px;
+}
+.equip-slot-card.equip-instant-valid {
+  outline: 2px solid #4ade80 !important;
+  outline-offset: -2px;
+}
+.equip-slot-card.equip-instant-invalid {
+  outline: 2px dashed #ef4444 !important;
+  outline-offset: -2px;
+}
+.slot-status-badge {
+  position: absolute;
+  top: 1px;
+  right: 2px;
+  font-size: 11px;
+  font-weight: 900;
+  line-height: 1;
+  pointer-events: none;
+  z-index: 6;
+  display: none;
+}
+.slot-box.drop-valid .slot-status-badge.valid-sym,
+.equip-slot-card.drop-valid .slot-status-badge.valid-sym {
+  display: inline-block;
+  color: #4ade80;
+}
+.slot-box.drop-invalid .slot-status-badge.invalid-sym,
+.equip-slot-card.drop-invalid .slot-status-badge.invalid-sym {
+  display: inline-block;
+  color: #f87171;
+}
+
+/* === PAUSE ALL ANIMATIONS ON HIDDEN / INVISIBLE PANELS & SCREENS === */
+.game-modal.hidden,
+.game-modal.hidden *,
+.game-modal.hidden *::before,
+.game-modal.hidden *::after,
+.screen-overlay:not(.active),
+.screen-overlay:not(.active) *,
+.screen-overlay:not(.active) *::before,
+.screen-overlay:not(.active) *::after,
+.panel-anim-paused,
+.panel-anim-paused *,
+.panel-anim-paused *::before,
+.panel-anim-paused *::after,
+.hud-layer.hidden,
+.hud-layer.hidden *,
+.hud-layer.hidden *::before,
+.hud-layer.hidden *::after {
+  animation: none !important;
+  animation-play-state: paused !important;
+  transition: none !important;
+}
+
+/* === PRESET: LOW (OUTLINE + ✓/✖ + DIRECT STAT CHANGE • ZERO PARTICLES, GLOW, BLUR, OR SHAKE) === */
+body.perf-low * {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+body.perf-low .hud-glass,
+body.perf-low .pixel-panel,
+body.perf-low .pixel-panel-compact,
+body.perf-low .hotbar-row,
+body.perf-low .minimap-box,
+body.perf-low .boss-bar-box,
+body.perf-low .px-btn,
+body.perf-low .px-btn-dock,
+body.perf-low .hud-objective-compass,
+body.perf-low .hud-interact-prompt {
+  box-shadow: none !important;
+  border-image: none !important;
+}
+body.perf-low .pixel-panel,
+body.perf-low .pixel-panel-compact,
+body.perf-low .hotbar-row {
+  border-width: 2px !important;
+}
+body.perf-low .game-modal,
+body.perf-low .bar-fill.xp,
+body.perf-low .px-btn.is-loading,
+body.perf-low .px-btn.is-error {
+  animation: none !important;
+  transition: none !important;
+}
+body.perf-low .godrays-overlay,
+body.perf-low .low-hp-vignette,
+body.perf-low .atmosphere-overlay {
+  display: none !important;
+  animation: none !important;
+}
+body.perf-low .slot-box,
+body.perf-low .slot-box.rarity-uncommon,
+body.perf-low .slot-box.rarity-rare,
+body.perf-low .slot-box.rarity-epic,
+body.perf-low .slot-box.rarity-legendary {
+  background-image: none !important;
+  box-shadow: none !important;
+  filter: none !important;
+  transition: none !important;
+}
+body.perf-low .slot-box:hover {
+  filter: none !important;
+  outline: 2px solid #fde047 !important;
+  outline-offset: -2px;
+}
+body.perf-low .slot-box.selected {
+  box-shadow: none !important;
+  outline: 2px solid #fde047 !important;
+  outline-offset: -2px;
+}
+body.perf-low .slot-box.drop-valid,
+body.perf-low .equip-slot-card.drop-valid {
+  box-shadow: none !important;
+  outline: 2px solid #4ade80 !important;
+  outline-offset: -2px;
+  background: #0f2d22 !important;
+  border-color: #4ade80 !important;
+}
+body.perf-low .slot-box.drop-invalid,
+body.perf-low .equip-slot-card.drop-invalid {
+  box-shadow: none !important;
+  outline: 2px dashed #ef4444 !important;
+  outline-offset: -2px;
+  background: #331014 !important;
+  border-color: #ef4444 !important;
+}
+body.perf-low .slot-box.rare-glint::after,
+body.perf-low .slot-spark,
+body.perf-low .slot-cd-sweep {
+  display: none !important;
+  animation: none !important;
+}
+body.perf-low .slot-box.slot-pop,
+body.perf-low .slot-box.shake-invalid,
+body.perf-low .equip-slot-card.shake-invalid,
+body.perf-low .inv-doll-frame.equip-flash,
+body.perf-low .status-chip.debuff,
+body.perf-low .quest-tracker-pill.claimable,
+body.perf-low .hud-interact-prompt {
+  animation: none !important;
+  box-shadow: none !important;
+  transform: none !important;
+  transition: none !important;
+}
+body.perf-low .inv-doll-frame {
+  background: #0d1320 !important;
+  box-shadow: none !important;
+}
+body.perf-low .equip-slot-card {
+  transition: none !important;
+  box-shadow: none !important;
+}
+body.perf-low .floating-dmg,
+body.perf-low .floating-dmg.crit,
+body.perf-low .floating-dmg.levelup {
+  text-shadow: none !important;
+  filter: none !important;
+}
+body.perf-low .status-chip.buff,
+body.perf-low .status-chip.debuff,
+body.perf-low .codex-card,
+body.perf-low .codex-card.owned {
+  box-shadow: none !important;
+  transition: none !important;
+}
+
+/* === PRESET: MEDIUM (BALANCED — NO EXPENSIVE BLUR ON HUD DOCK, LIGHTER GLOW, CAPPED EFFECTS) === */
+body.perf-medium .hud-glass,
+body.perf-medium .px-btn-dock,
+body.perf-medium .controls-hint,
+body.perf-medium .hotbar-active-label,
+body.perf-medium .hud-objective-compass,
+body.perf-medium .hud-interact-prompt {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+body.perf-medium .slot-box.rare-glint::after {
+  animation-duration: 5.0s;
+}

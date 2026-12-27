@@ -339,7 +339,10 @@
           </div>
           <div class="meta-row meta-sub">
             <span id="hud-player-count">👥 1 Online</span>
-            <span id="hud-room-code" class="code-pill-sm">ROOM</span>
+            <div class="minimap-tools">
+              <button id="btn-hud-perf" class="mm-btn mm-btn-perf" title="Ganti Mode Performa RAM 8GB: LOW (Lancar) / MED / HIGH">⚡ LOW</button>
+              <span id="hud-room-code" class="code-pill-sm">ROOM</span>
+            </div>
           </div>
           <div id="hud-resource-strip" class="res-strip"></div>
         </div>
@@ -401,8 +404,8 @@
           <button class="px-btn px-btn-dock" data-panel="character" title="Character &amp; Skill Tree [P]">🛡 <b>P</b> Skills</button>
           <button class="px-btn px-btn-dock" id="btn-hud-mount" title="Summon / Dismount Expedition Steed 10 m/s [H]">🐎 <b>H</b> Mount</button>
           <button class="px-btn px-btn-dock" id="btn-hud-guide" title="NPC Guide Dialog [G]">💬 <b>G</b> Guide</button>
-          <button class="px-btn px-btn-dock" id="btn-hud-cam" title="Toggle Top-Down / Free Orbit 3D Camera [V]">🎥 [V] Top-Down</button>
-          <button class="px-btn px-btn-dock" id="btn-hud-theme" title="Cycle Visual Theme: Classic / Neon 128-Bit / Obsidian [N]">✨ [N] Classic</button>
+          <button class="px-btn px-btn-dock" id="btn-hud-cam" title="Toggle Top-Down / Free Orbit 3D Camera [V]">🎥 <b>V</b> Top</button>
+          <button class="px-btn px-btn-dock" id="btn-hud-theme" title="Cycle Visual Theme: Classic / Neon 128-Bit / Obsidian [N]">✨ <b>N</b> Classic</button>
           <button class="px-btn px-btn-dock" id="btn-hud-save" title="Save World">💾</button>
           <button class="px-btn px-btn-dock" id="btn-hud-pause" title="Pause [Esc]">⚙</button>
         </div>
@@ -411,7 +414,7 @@
     </div>
 
     <!-- === IN-GAME MODALS === -->
-    <div id="panel-inventory" class="game-modal pixel-panel inv-studio-modal hidden">
+    <div id="panel-inventory" class="game-modal pixel-panel inv-studio-modal panel-anim-paused hidden">
       <div class="panel-header-row">
         <h2>🎒 INVENTORY &amp; EQUIPMENT — 128-BIT GEAR STUDIO</h2>
         <div class="inline-btns" style="align-items:center">
@@ -419,6 +422,23 @@
           <button type="button" id="btn-inv-sort" class="px-btn px-btn-accent px-btn-xs" title="Sort Backpack (Slots 9–24) by Rarity &amp; Category">⇅ SORT BAG</button>
           <button class="px-btn px-btn-xs" data-close-modal>✖</button>
         </div>
+      </div>
+      <!-- Low-Spec Performance & Compatibility Branch (Low / Medium / High Preset without altering Inventory functions) -->
+      <div id="inv-perf-branch" class="inv-perf-branch" role="region" aria-label="Low-Spec Performance and Compatibility">
+        <div class="inv-perf-head">
+          <span class="inv-perf-title">⚙ LOW-SPEC PERFORMANCE &amp; COMPATIBILITY</span>
+          <div class="inv-perf-presets" role="group" aria-label="Performance Preset">
+            <button type="button" id="btn-inv-preset-low" class="perf-preset-btn" data-perf-preset="low" title="Outline + ✓/✖ + Stat Langsung • Tanpa Partikel, Glow, atau Screen Shake">LOW</button>
+            <button type="button" id="btn-inv-preset-medium" class="perf-preset-btn active" data-perf-preset="medium" title="Efek Seimbang • Batas Efek Bersamaan + Sprite Pool">MEDIUM</button>
+            <button type="button" id="btn-inv-preset-high" class="perf-preset-btn" data-perf-preset="high" title="Efek 128-Bit Penuh • Shimmer, Glow &amp; Partikel Pooled">HIGH</button>
+          </div>
+          <button type="button" id="btn-inv-perf-bench" class="px-btn px-btn-xs" title="Uji Cepat Frame Time, RAM &amp; Input Responsivitas Preset Aktif">🧪 UJI PRESET</button>
+        </div>
+        <div class="inv-perf-meta">
+          <span id="inv-perf-summary" class="inv-perf-summary">MEDIUM: Efek seimbang • Cap 2 burst • Sprite pool aktif • Panel tersembunyi dijeda</span>
+          <span id="inv-perf-gate" class="inv-perf-gate">PRE-DEMO LOW GATE: READY</span>
+        </div>
+        <div id="inv-perf-bench-out" class="inv-perf-bench-out hidden"></div>
       </div>
       <div class="inv-studio-layout">
         <div class="inv-doll-col">
@@ -430,6 +450,7 @@
             <div id="equip-slots" class="equip-slots-doll"></div>
           </div>
           <div id="inv-hero-stats" class="inv-hero-stats"></div>
+          <div id="inv-stat-feedback" class="inv-stat-feedback hidden" aria-live="polite"></div>
           <div id="item-tooltip" class="item-tooltip">Klik item untuk inspeksi &amp; banding stat, Double-Click untuk langsung pakai/equip, atau Drag langsung ke Slot Equipment!</div>
           <div id="inv-item-actions" class="inv-item-actions"></div>
         </div>

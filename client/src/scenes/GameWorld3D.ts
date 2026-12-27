@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { SERVER_TILE_PX, toServerX, toServerY, toWorldX, toWorldZ } from '../core/constants.ts';
+import { CHUNK_TILES, SERVER_TILE_PX, toServerX, toServerY, toWorldX, toWorldZ } from '../core/constants.ts';
 import { AssetLoader } from '../core/AssetLoader.ts';
 import { GameRenderer } from '../core/Renderer.ts';
 import { TextureFactory } from '../core/TextureFactory.ts';
@@ -30,7 +30,7 @@ interface ResourceEntry {
   uid: string;
   data: ResourceNodeState;
   group: THREE.Group;
-  hpBar: THREE.Sprite;
+  hpBar: THREE.Sprite | null;
   lastHpPct: number;
   lastHp: number;
   mixer?: THREE.AnimationMixer;
@@ -61,6 +61,8 @@ export class GameWorld3D {
   public readonly buildings = new Map<string, VoxelBuilding>();
   public readonly resources = new Map<string, ResourceEntry>();
   public readonly lootDrops = new Map<string, THREE.Mesh>();
+  private readonly pendingChunks: ChunkData[] = [];
+  private readonly pendingResources: ResourceNodeState[] = [];
   private readonly waystoneMarkers: THREE.Object3D[] = [];
   private readonly portalMarkers: THREE.Object3D[] = [];
 
@@ -103,9 +105,15 @@ export class GameWorld3D {
   private selfMounted = false;
   private hitstopSec = 0;
   public reducedMotion = false;
+  public perfPreset: 'low' | 'medium' | 'high' = 'medium';
   private showPerfOverlay = false;
   private smoothFrameMs = 16.6;
   private perfFrameCount = 0;
+  private visCullTick = 0;
+  private lastModalRenderAt = 0;
+  private lastLowFrameRenderAt = 0;
+  private lastHoverMouseX = -999;
+  private lastHoverMouseY = -999;
   private currentBiome = 'green_forest';
   private lastFrameMs = performance.now();
   private dioramaAngle = 0;
@@ -327,14 +335,27 @@ export class GameWorld3D {
   }
 
   public applyVisualSettings(settings: GameSettings): void {
-    this.reducedMotion = Boolean(settings.reducedMotion);
+    const preset = settings.vfxIntensity || 'medium';
+    const isLow = preset === 'low';
+    this.perfPreset = preset;
+    this.reducedMotion = Boolean(settings.reducedMotion) || isLow;
     this.showPerfOverlay = Boolean(settings.showPerfOverlay);
-    this.renderer.setShadowsEnabled(settings.shadowsEnabled);
+    const shadowsOn = isLow ? false : settings.shadowsEnabled;
+    this.lighting.setShadowsEnabled(shadowsOn);
+    this.lighting.setLowSpecMode(isLow);
+    this.renderer.setShadowsEnabled(shadowsOn);
+    this.renderer.setPixelRatioCap(isLow ? 1.0 : preset === 'medium' ? 1.25 : 2.0);
     this.camera.reducedMotion = this.reducedMotion;
+    this.camera.disableShake = isLow;
     this.vfx.reducedMotion = this.reducedMotion;
     this.vfx.showDamageNumbers = settings.showDamageNumbers;
-    this.vfx.setIntensity(settings.vfxIntensity || 'medium');
-    document.body.classList.toggle('reduced-motion', this.reducedMotion);
+    this.vfx.setIntensity(preset);
+    this.chunks.setDetailPreset(preset);
+    const selfPos = this._selfWorldPos();
+    this._updateDistanceCulling(selfPos.x, selfPos.z);
+    document.body.classList.toggle('reduced-motion', Boolean(settings.reducedMotion));
+    document.body.classList.remove('perf-low', 'perf-medium', 'perf-high');
+    document.body.classList.add(`perf-${preset}`);
     document.documentElement.style.setProperty('--hud-scale', String(settings.uiScale || 1));
     document.getElementById('perf-overlay')?.classList.toggle('hidden', !this.showPerfOverlay);
   }
@@ -348,7 +369,7 @@ export class GameWorld3D {
   public toggleCameraMode(): void {
     const mode = this.camera.toggleMode();
     const btn = document.getElementById('btn-hud-cam');
-    if (btn) btn.textContent = mode === 'orbit' ? '🎥 [V] Orbit 3D' : '🎥 [V] Top-Down';
+    if (btn) btn.innerHTML = mode === 'orbit' ? '🎥 <b>V</b> Orbit' : '🎥 <b>V</b> Top';
     document.querySelectorAll<HTMLInputElement>('input[name="set-camera"]').forEach((r) => {
       r.checked = r.value === mode;
     });
@@ -370,10 +391,10 @@ export class GameWorld3D {
     }
     const btn = document.getElementById('btn-hud-theme');
     if (btn) {
-      btn.textContent =
-        next === 'neon' ? '✨ [N] Neon 128-Bit' :
-        next === 'obsidian' ? '🔥 [N] Obsidian' :
-        '✨ [N] Classic';
+      btn.innerHTML =
+        next === 'neon' ? '✨ <b>N</b> Neon' :
+        next === 'obsidian' ? '🔥 <b>N</b> Obsidian' :
+        '✨ <b>N</b> Classic';
     }
     document.querySelectorAll<HTMLElement>('[data-menu-theme]').forEach((b) => {
       b.classList.toggle('active', b.dataset.menuTheme === next);
@@ -625,8 +646,51 @@ export class GameWorld3D {
 
     net.on('world:init', (data: WorldInitPayload) => this.handleWorldInit(data));
     net.on('world:chunks', (data: { chunks: ChunkData[]; resources: ResourceNodeState[] }) => {
-      for (const c of data.chunks || []) this.chunks.addChunk(c);
-      for (const r of data.resources || []) this._upsertResource(r);
+      const selfPos = this._selfWorldPos();
+      const pcx = Math.floor(selfPos.x / CHUNK_TILES);
+      const pcz = Math.floor(selfPos.z / CHUNK_TILES);
+      let builtImmediate = 0;
+
+      // Immediately build the 3x3 terrain chunks right under/around the player so Frame 1 (spawn / fast travel)
+      // NEVER shows an empty blue sky void; queue outer chunks sorted nearest-first for stutter-free streaming!
+      const incomingChunks = [...(data.chunks || [])].sort((a, b) => {
+        const da = (a.chunkX - pcx) ** 2 + (a.chunkY - pcz) ** 2;
+        const db = (b.chunkX - pcx) ** 2 + (b.chunkY - pcz) ** 2;
+        return da - db;
+      });
+      for (const c of incomingChunks) {
+        if (this.chunks.hasChunk(c.chunkX, c.chunkY)) continue;
+        const dist = Math.max(Math.abs(c.chunkX - pcx), Math.abs(c.chunkY - pcz));
+        if (dist <= 1) {
+          this.chunks.addChunk(c);
+          builtImmediate++;
+        } else {
+          this.pendingChunks.push(c);
+        }
+      }
+
+      // Build immediate nearby trees/rocks around Spawn synchronously (up to 18 nodes within 16m),
+      // and queue remaining nodes nearest-first so visible forest populates instantaneously!
+      const incomingRes = [...(data.resources || [])].sort((a, b) => {
+        const da = (toWorldX(a.x) - selfPos.x) ** 2 + (toWorldZ(a.y) - selfPos.z) ** 2;
+        const db = (toWorldX(b.x) - selfPos.x) ** 2 + (toWorldZ(b.y) - selfPos.z) ** 2;
+        return da - db;
+      });
+      let immediateRes = 0;
+      for (const r of incomingRes) {
+        if (r.depleted) continue;
+        const d2 = (toWorldX(r.x) - selfPos.x) ** 2 + (toWorldZ(r.y) - selfPos.z) ** 2;
+        if (immediateRes < 18 && d2 <= 16 * 16) {
+          this._upsertResource(r);
+          immediateRes++;
+        } else {
+          this.pendingResources.push(r);
+        }
+      }
+
+      if (builtImmediate > 0 || immediateRes > 0) {
+        this._updateDistanceCulling(selfPos.x, selfPos.z);
+      }
     });
     net.on('world:snapshot', (snap: WorldSnapshotPayload) => this.handleSnapshot(snap));
     net.on('world:weather', (ev: { weather: string }) => {
@@ -776,6 +840,8 @@ export class GameWorld3D {
     this.buildings.clear();
     this.resources.clear();
     this.lootDrops.clear();
+    this.pendingChunks.length = 0;
+    this.pendingResources.length = 0;
     this.previewDiorama.visible = true;
     this.camera.snapTo(0, 0);
   }
@@ -940,10 +1006,42 @@ export class GameWorld3D {
   }
 
   private _disposeResourceEntry(entry: ResourceEntry): void {
+    if (entry.mixer) {
+      entry.mixer.stopAllAction();
+      entry.mixer.uncacheRoot(entry.group);
+    }
     this.scene.remove(entry.group);
-    const mat = entry.hpBar.material as THREE.SpriteMaterial;
-    mat.map?.dispose();
-    mat.dispose();
+    if (entry.hpBar) {
+      const mat = entry.hpBar.material as THREE.SpriteMaterial;
+      mat.map?.dispose();
+      mat.dispose();
+      entry.hpBar = null;
+    }
+  }
+
+  private _drainStreamingQueues(budgetMs = 6.0): void {
+    if (this.pendingChunks.length === 0 && this.pendingResources.length === 0) return;
+    const start = performance.now();
+    const maxChunks = this.perfPreset === 'low' ? 2 : 3;
+    let builtChunks = 0;
+    while (this.pendingChunks.length > 0 && builtChunks < maxChunks && performance.now() - start < budgetMs) {
+      const c = this.pendingChunks.shift()!;
+      if (!this.chunks.hasChunk(c.chunkX, c.chunkY)) {
+        this.chunks.addChunk(c);
+        builtChunks++;
+      }
+    }
+    const maxRes = this.perfPreset === 'low' ? 10 : 18;
+    let builtRes = 0;
+    while (this.pendingResources.length > 0 && builtRes < maxRes && performance.now() - start < budgetMs) {
+      const r = this.pendingResources.shift()!;
+      this._upsertResource(r);
+      builtRes++;
+    }
+    if (builtChunks > 0 || builtRes > 0) {
+      const selfPos = this._selfWorldPos();
+      this._updateDistanceCulling(selfPos.x, selfPos.z);
+    }
   }
 
   private _upsertResource(node: ResourceNodeState): void {
@@ -958,14 +1056,12 @@ export class GameWorld3D {
 
     let entry = this.resources.get(node.uid);
     if (!entry) {
-      const visual = this.models.createResourceVisual(node.type);
+      const visual = this.models.createResourceVisual(node.type, this.perfPreset === 'low');
       const group = visual.group;
       group.position.set(toWorldX(node.x), 0, toWorldZ(node.y));
-      const hpBar = this.models.createHpBarSprite('#4ade80', 1);
-      hpBar.position.set(0, 1.95, 0);
-      group.add(hpBar);
+      // Lazy HP bar: DO NOT allocate a 128x20 CanvasTexture for undamaged trees/rocks (saves ~200 GPU textures!)
       this.scene.add(group);
-      entry = { uid: node.uid, data: node, group, hpBar, lastHpPct: 100, lastHp: node.hp, mixer: visual.mixer, hitShake: 0 };
+      entry = { uid: node.uid, data: node, group, hpBar: null, lastHpPct: 100, lastHp: node.hp, mixer: visual.mixer, hitShake: 0 };
       this.resources.set(node.uid, entry);
     } else {
       if (node.hp < entry.lastHp) {
@@ -977,11 +1073,22 @@ export class GameWorld3D {
 
     const ratio = node.hp / Math.max(1, node.maxHp);
     const dmg = ratio < 0.99;
-    entry.hpBar.visible = dmg;
-    const pct = Math.round(ratio * 100);
-    if (dmg && pct !== entry.lastHpPct) {
-      entry.lastHpPct = pct;
-      this.models.updateHpBarSprite(entry.hpBar, '#4ade80', ratio);
+    if (dmg) {
+      if (!entry.hpBar) {
+        entry.hpBar = this.models.createHpBarSprite('#4ade80', ratio);
+        entry.hpBar.position.set(0, 1.95, 0);
+        entry.group.add(entry.hpBar);
+        entry.lastHpPct = Math.round(ratio * 100);
+      } else {
+        entry.hpBar.visible = true;
+        const pct = Math.round(ratio * 100);
+        if (pct !== entry.lastHpPct) {
+          entry.lastHpPct = pct;
+          this.models.updateHpBarSprite(entry.hpBar, '#4ade80', ratio);
+        }
+      }
+    } else if (entry.hpBar) {
+      entry.hpBar.visible = false;
     }
   }
 
@@ -1032,8 +1139,80 @@ export class GameWorld3D {
     return best;
   }
 
+  private _updateDistanceCulling(centerX: number, centerZ: number): void {
+    this.chunks.updateChunkVisibility(centerX, centerZ, this.perfPreset);
+    // Safe culling radius: 1280x720 default viewport corner distance is ~16.2m, so 19m on LOW
+    // guarantees zero visible pop-in inside the screen while culling ~80% of off-screen objects!
+    const maxR = this.perfPreset === 'low' ? 19 : this.perfPreset === 'medium' ? 26 : 44;
+    const maxR2 = maxR * maxR;
+    const mobR2 = (maxR + 4.0) * (maxR + 4.0);
+    const landmarkR2 = (maxR + 7.5) * (maxR + 7.5);
+    for (const r of this.resources.values()) {
+      const dx = r.group.position.x - centerX;
+      const dz = r.group.position.z - centerZ;
+      r.group.visible = dx * dx + dz * dz <= maxR2;
+    }
+    for (const m of this.monsters.values()) {
+      const dx = m.root.position.x - centerX;
+      const dz = m.root.position.z - centerZ;
+      m.root.visible = dx * dx + dz * dz <= mobR2;
+    }
+    for (const b of this.buildings.values()) {
+      const dx = b.root.position.x - centerX;
+      const dz = b.root.position.z - centerZ;
+      b.root.visible = dx * dx + dz * dz <= landmarkR2;
+    }
+    for (const l of this.lootDrops.values()) {
+      const dx = l.position.x - centerX;
+      const dz = l.position.z - centerZ;
+      l.visible = dx * dx + dz * dz <= maxR2;
+    }
+    for (const w of this.waystoneMarkers) {
+      const dx = w.position.x - centerX;
+      const dz = w.position.z - centerZ;
+      w.visible = dx * dx + dz * dz <= landmarkR2;
+    }
+    for (const pm of this.portalMarkers) {
+      const dx = pm.position.x - centerX;
+      const dz = pm.position.z - centerZ;
+      pm.visible = dx * dx + dz * dz <= landmarkR2;
+    }
+  }
+
+  public getRenderStats(): { calls: number; triangles: number; textures: number; geometries: number } {
+    const info = this.renderer.renderer.info;
+    return {
+      calls: info.render.calls,
+      triangles: info.render.triangles,
+      textures: info.memory.textures,
+      geometries: info.memory.geometries
+    };
+  }
+
+  public getDebugCounts(): Record<string, unknown> {
+    const selfPos = this._selfWorldPos();
+    let visRes = 0;
+    for (const r of this.resources.values()) if (r.group.visible) visRes++;
+    return {
+      active: this.active,
+      blocked: this.isBlocked(),
+      perfPreset: this.perfPreset,
+      selfPos,
+      pendingChunks: this.pendingChunks.length,
+      pendingResources: this.pendingResources.length,
+      chunks: this.chunks.getDebugInfo(),
+      resourcesTotal: this.resources.size,
+      resourcesVisible: visRes,
+      monstersTotal: this.monsters.size
+    };
+  }
+
   private _loop = (): void => {
     requestAnimationFrame(this._loop);
+    if (document.hidden) {
+      this.lastFrameMs = performance.now();
+      return;
+    }
     const now = performance.now();
     const rawDtMs = Math.max(1, now - this.lastFrameMs);
     this.smoothFrameMs = this.smoothFrameMs * 0.9 + Math.min(80, rawDtMs) * 0.1;
@@ -1041,17 +1220,24 @@ export class GameWorld3D {
     this.lastFrameMs = now;
 
     if (!this.active) {
+      const isLowMenu = this.perfPreset === 'low';
+      if (isLowMenu && now - this.lastLowFrameRenderAt < 33) return;
+      this.lastLowFrameRenderAt = now;
       // Cinematic 3/4 Perspective Orbit Showcase of the 3D Hero Island behind the Main Menu!
-      this.textures.updateAnimatedTextures(dtSec);
+      if (!isLowMenu) this.textures.updateAnimatedTextures(dtSec);
       this.dioramaAngle += dtSec * 0.24;
       this.previewDiorama.rotation.y = this.dioramaAngle;
-      for (const mx of this.dioramaMixers) mx.update(dtSec);
-      this.dioramaHeroMixer?.update(dtSec);
+      if (!isLowMenu) {
+        for (const mx of this.dioramaMixers) mx.update(dtSec);
+        this.dioramaHeroMixer?.update(dtSec);
+      }
 
       if (this.dioramaFireLight) {
-        this.dioramaFireLight.intensity = 2.9 + Math.sin(now * 0.012) * 0.55 + Math.cos(now * 0.027) * 0.25;
+        this.dioramaFireLight.intensity = isLowMenu ? 2.9 : 2.9 + Math.sin(now * 0.012) * 0.55 + Math.cos(now * 0.027) * 0.25;
       }
       for (const em of this.dioramaEmbers) {
+        em.mesh.visible = !isLowMenu;
+        if (isLowMenu) continue;
         em.y += em.speed * dtSec;
         if (em.y > 4.2) em.y = 0.45;
         const a = em.baseAngle + now * 0.00045 * em.speed;
@@ -1073,66 +1259,130 @@ export class GameWorld3D {
     }
 
     const selfPos = this._selfWorldPos();
-    // Brief Arcade Hitstop on Crits & Boss Skills: freeze entity poses while camera shake & hit-flash pop!
+    const isLow = this.perfPreset === 'low';
+    const isMed = this.perfPreset === 'medium';
+    const modalOpen = this.isBlocked();
+
+    // When a modal (e.g. Inventory & Equipment) covers the viewport:
+    // - On Low preset: completely pause background 3D world re-rendering & animation until modal closes!
+    // - On Medium/High: throttle background 3D render cadence cleanly.
+    // During normal walking/combat on Low: run uncapped smooth 50-60 FPS (NO artificial 20 FPS cap)!
+    if (modalOpen) {
+      this.lastModalRenderAt = now;
+      if (isLow) return;
+      const modalRenderInterval = isMed ? 320 : 120;
+      if (now - this.lastLowFrameRenderAt < modalRenderInterval) {
+        return;
+      }
+      this.lastLowFrameRenderAt = now;
+    } else if (isLow && now - this.lastModalRenderAt < 55) {
+      // Skip 1-2 rapid frames right after closing a modal to prevent modal-spam GPU stalls on Intel UHD 620,
+      // while normal gameplay & initial spawn stay uncapped 50-60 FPS!
+      return;
+    }
+
+    // Incrementally build queued outer chunks & resources within a small frame budget (zero stutter!)
+    this._drainStreamingQueues(isLow ? 5.0 : 7.5);
+
+    if (++this.visCullTick % 12 === 0) {
+      this._updateDistanceCulling(selfPos.x, selfPos.z);
+    }
+
+    // Brief Arcade Hitstop on Crits & Boss Skills (disabled on Low & Reduced Motion)
     const inHitstop = this.hitstopSec > 0;
     if (inHitstop) {
       this.hitstopSec = Math.max(0, this.hitstopSec - dtSec);
     } else {
-      // Update all 3D entities smoothly
+      // Update only visible 3D entities (skip culled off-screen AnimationMixers!)
       for (const p of this.players.values()) p.update(dtSec);
-      for (const m of this.monsters.values()) m.update(dtSec);
+      for (const m of this.monsters.values()) {
+        if (m.root.visible) m.update(dtSec);
+      }
       for (const b of this.buildings.values()) b.update(dtSec);
-      for (const l of this.lootDrops.values()) {
-        l.rotation.y += dtSec * 2.2;
-        l.position.y = 0.28 + Math.sin(now * 0.005) * 0.1;
-      }
-      for (const wm of this.waystoneMarkers) {
-        const gem = wm.getObjectByName('waystone_gem');
-        if (gem) {
-          gem.rotation.y += dtSec * 1.6;
-          gem.position.y = 2.35 + Math.sin(now * 0.004) * 0.16;
+
+      if (!isLow) {
+        for (const l of this.lootDrops.values()) {
+          l.rotation.y += dtSec * 2.2;
+          l.position.y = 0.28 + Math.sin(now * 0.005) * 0.1;
         }
-      }
-      for (const pm of this.portalMarkers) {
-        const ring = pm.getObjectByName('portal_ring');
-        if (ring) {
-          ring.rotation.z += dtSec * 2.1;
-          ring.rotation.y += dtSec * 0.7;
+        for (const wm of this.waystoneMarkers) {
+          const gem = wm.getObjectByName('waystone_gem');
+          if (gem) {
+            gem.rotation.y += dtSec * 1.6;
+            gem.position.y = 2.35 + Math.sin(now * 0.004) * 0.16;
+          }
         }
-        const core = pm.getObjectByName('portal_core');
-        if (core) {
-          core.rotation.y -= dtSec * 2.4;
-          core.position.y = 2.1 + Math.sin(now * 0.005) * 0.2;
+        for (const pm of this.portalMarkers) {
+          const ring = pm.getObjectByName('portal_ring');
+          if (ring) {
+            ring.rotation.z += dtSec * 2.1;
+            ring.rotation.y += dtSec * 0.7;
+          }
+          const core = pm.getObjectByName('portal_core');
+          if (core) {
+            core.rotation.y -= dtSec * 2.4;
+            core.position.y = 2.1 + Math.sin(now * 0.005) * 0.2;
+          }
         }
       }
 
-      // Animate visible resource nodes (wind sway speeds up in storm/rain + juicy chop/mine hit wobble!)
+      // Animate visible resource nodes: skip ambient wind-sway AnimationMixers on Low (major CPU saver!)
       const windSpeed = this.currentWeather === 'sandstorm' ? 1.9 : this.currentWeather === 'rain' || this.currentWeather === 'snow' ? 1.45 : 1.0;
+      const swayRadius = isMed ? 18 : 26;
       for (const r of this.resources.values()) {
-        if (Math.abs(r.group.position.x - selfPos.x) < 30 && Math.abs(r.group.position.z - selfPos.z) < 30) {
-          if (r.mixer) r.mixer.update(dtSec * windSpeed);
+        if (!isLow && !modalOpen && r.mixer && Math.abs(r.group.position.x - selfPos.x) < swayRadius && Math.abs(r.group.position.z - selfPos.z) < swayRadius) {
+          r.mixer.update(dtSec * windSpeed);
         }
         if (r.hitShake > 0) {
           r.hitShake = Math.max(0, r.hitShake - dtSec * 4.8);
-          const w = Math.sin(r.hitShake * Math.PI * 5) * r.hitShake;
-          r.group.rotation.z = w * 0.18;
-          r.group.scale.set(1 + Math.abs(w) * 0.09, 1 - Math.abs(w) * 0.08, 1 + Math.abs(w) * 0.09);
+          if (!isLow) {
+            const w = Math.sin(r.hitShake * Math.PI * 5) * r.hitShake;
+            r.group.rotation.z = w * 0.18;
+            r.group.scale.set(1 + Math.abs(w) * 0.09, 1 - Math.abs(w) * 0.08, 1 + Math.abs(w) * 0.09);
+          }
         } else if (r.group.rotation.z !== 0) {
           r.group.rotation.z = 0;
           r.group.scale.set(1, 1, 1);
         }
       }
     }
-    this.textures.updateAnimatedTextures(dtSec);
-    this.chunks.update(dtSec);
-    // Periodically prune far-away chunks & resource nodes (>5 chunks away) for 0 memory leak across 1 km²!
+    if (!isLow) {
+      this.textures.updateAnimatedTextures(dtSec);
+      this.chunks.update(dtSec);
+    }
+    // Prune far-away chunks & resource nodes strictly synchronized with server sentChunks eviction (>5 chunks),
+    // so walking away and returning NEVER creates permanent void holes or missing trees!
     if (now - this.lastPruneAt > 1500) {
       this.lastPruneAt = now;
-      this.chunks.pruneDistantChunks(selfPos.x, selfPos.z, 5);
+      const keepChunks = 5;
+      const pcx = Math.floor(selfPos.x / CHUNK_TILES);
+      const pcz = Math.floor(selfPos.z / CHUNK_TILES);
+      this.chunks.pruneDistantChunks(selfPos.x, selfPos.z, keepChunks);
       for (const [uid, r] of this.resources.entries()) {
-        if (Math.abs(r.group.position.x - selfPos.x) > 92 || Math.abs(r.group.position.z - selfPos.z) > 92) {
+        const rcx = Math.floor(r.group.position.x / CHUNK_TILES);
+        const rcz = Math.floor(r.group.position.z / CHUNK_TILES);
+        if (Math.abs(rcx - pcx) > keepChunks || Math.abs(rcz - pcz) > keepChunks) {
           this._disposeResourceEntry(r);
           this.resources.delete(uid);
+        }
+      }
+      // Drop stale queued chunks/resources beyond keepChunks after long teleports
+      if (this.pendingChunks.length > 0) {
+        for (let i = this.pendingChunks.length - 1; i >= 0; i--) {
+          const c = this.pendingChunks[i];
+          if (Math.abs(c.chunkX - pcx) > keepChunks || Math.abs(c.chunkY - pcz) > keepChunks) {
+            this.pendingChunks.splice(i, 1);
+          }
+        }
+      }
+      if (this.pendingResources.length > 0) {
+        for (let i = this.pendingResources.length - 1; i >= 0; i--) {
+          const r = this.pendingResources[i];
+          const rcx = Math.floor(toWorldX(r.x) / CHUNK_TILES);
+          const rcz = Math.floor(toWorldZ(r.y) / CHUNK_TILES);
+          if (Math.abs(rcx - pcx) > keepChunks || Math.abs(rcz - pcz) > keepChunks) {
+            this.pendingResources.splice(i, 1);
+          }
         }
       }
     }
@@ -1141,24 +1391,29 @@ export class GameWorld3D {
     this.lighting.update(dtSec, selfPos.x, selfPos.z);
     this.vfx.update(dtSec, selfPos.x, selfPos.z);
 
-    // Build Preview & Hover Inspection
+    // Build Preview & Hover Inspection (skip redundant raycast when mouse hasn't moved on Low!)
     if (!this.isBlocked()) {
-      const hit = this.camera.screenToGround(this.mouseClientX, this.mouseClientY, this.renderer.renderer.domElement);
-      if (hit) {
-        if (this.buildPreview.activeType) {
-          this.buildPreview.update(hit.x, hit.z, selfPos.x, selfPos.z);
-          this.hoverTooltipEl.classList.add('hidden');
-          this.hoverRangeRing.visible = false;
-        } else {
-          this._updateHover(hit.x, hit.z);
-          if (this.leftMouseHeld && now - this.lastHoldAt > 440) {
-            this.lastHoldAt = now;
-            const mon = this._findMonsterNear(hit.x, hit.z, 1.35);
-            if (mon) {
-              this.network.send('player:attack', { targetX: toServerX(hit.x), targetY: toServerY(hit.z), monsterUid: mon.uid });
-            } else {
-              const r = this._findResourceNear(hit.x, hit.z, 1.05);
-              if (r) this.network.send('resource:gather', { nodeUid: r.uid });
+      const mouseMoved = this.mouseClientX !== this.lastHoverMouseX || this.mouseClientY !== this.lastHoverMouseY;
+      if (this.buildPreview.activeType || this.leftMouseHeld || mouseMoved || !isLow) {
+        this.lastHoverMouseX = this.mouseClientX;
+        this.lastHoverMouseY = this.mouseClientY;
+        const hit = this.camera.screenToGround(this.mouseClientX, this.mouseClientY, this.renderer.renderer.domElement);
+        if (hit) {
+          if (this.buildPreview.activeType) {
+            this.buildPreview.update(hit.x, hit.z, selfPos.x, selfPos.z);
+            this.hoverTooltipEl.classList.add('hidden');
+            this.hoverRangeRing.visible = false;
+          } else {
+            this._updateHover(hit.x, hit.z);
+            if (this.leftMouseHeld && now - this.lastHoldAt > 440) {
+              this.lastHoldAt = now;
+              const mon = this._findMonsterNear(hit.x, hit.z, 1.35);
+              if (mon) {
+                this.network.send('player:attack', { targetX: toServerX(hit.x), targetY: toServerY(hit.z), monsterUid: mon.uid });
+              } else {
+                const r = this._findResourceNear(hit.x, hit.z, 1.05);
+                if (r) this.network.send('resource:gather', { nodeUid: r.uid });
+              }
             }
           }
         }

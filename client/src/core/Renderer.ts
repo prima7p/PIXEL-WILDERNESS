@@ -47,8 +47,24 @@ export class GameRenderer {
     container.appendChild(this.renderer.domElement);
   }
 
+  private shadowsActive = true;
+  private currentPixelRatioCap = 2;
+
   setShadowsEnabled(enabled: boolean): void {
-    this.renderer.shadowMap.enabled = enabled;
+    if (this.shadowsActive === enabled) return;
+    this.shadowsActive = enabled;
+    // Toggle autoUpdate instead of renderer.shadowMap.enabled to avoid 800-1000ms GLSL shader recompilation stalls!
+    this.renderer.shadowMap.autoUpdate = enabled;
+    this.renderer.shadowMap.needsUpdate = true;
+  }
+
+  setPixelRatioCap(cap: number): void {
+    // Never drop below 1.0 DPR so pixel-art text, name tags & sprites stay razor-sharp!
+    const next = Math.min(window.devicePixelRatio || 1, Math.max(1.0, cap));
+    if (Math.abs(next - this.currentPixelRatioCap) < 0.02) return;
+    this.currentPixelRatioCap = next;
+    this.renderer.setPixelRatio(next);
+    this.resize();
   }
 
   resize(): { width: number; height: number } {

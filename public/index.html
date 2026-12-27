@@ -308,15 +308,28 @@
 
     <!-- === IN-GAME MODALS === -->
     <!-- Inventory Panel -->
-    <div id="panel-inventory" class="game-modal pixel-panel hidden">
+    <div id="panel-inventory" class="game-modal pixel-panel panel-anim-paused hidden">
       <div class="panel-header-row">
         <h2>INVENTORY &amp; EQUIPMENT</h2>
         <button class="px-btn px-btn-xs" data-close-modal>✖</button>
+      </div>
+      <!-- Low-Spec Performance & Compatibility Branch -->
+      <div id="inv-perf-branch" class="inv-perf-branch">
+        <div class="inv-perf-head">
+          <span class="inv-perf-title">⚙ LOW-SPEC PERFORMANCE &amp; COMPATIBILITY</span>
+          <div class="inv-perf-presets">
+            <button type="button" id="btn-inv-preset-low" class="perf-preset-btn" data-perf-preset="low">LOW</button>
+            <button type="button" id="btn-inv-preset-medium" class="perf-preset-btn active" data-perf-preset="medium">MEDIUM</button>
+            <button type="button" id="btn-inv-preset-high" class="perf-preset-btn" data-perf-preset="high">HIGH</button>
+          </div>
+        </div>
+        <div id="inv-perf-summary" class="inv-perf-summary">MEDIUM: Efek seimbang • Sprite reuse aktif • Panel tersembunyi dijeda</div>
       </div>
       <div class="inv-layout">
         <div class="equip-col">
           <h3>EQUIPPED</h3>
           <div id="equip-slots" class="equip-slots"></div>
+          <div id="inv-stat-feedback" class="inv-stat-feedback hidden"></div>
           <div id="item-tooltip" class="item-tooltip">Hover or click an item to inspect, equip, consume, or drag to swap slots.</div>
         </div>
         <div>
