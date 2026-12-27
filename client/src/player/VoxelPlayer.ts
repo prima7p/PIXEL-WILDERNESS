@@ -34,6 +34,10 @@ export class VoxelPlayer {
   private unitPlate: THREE.Sprite;
   private lastPlateSig = '';
   private footAura?: THREE.Mesh;
+  private readonly mountGroup = new THREE.Group();
+  private mountLegs: THREE.Mesh[] = [];
+  private isMounted = false;
+  private mountTier = 1;
 
   public targetPos = new THREE.Vector3();
   private targetYaw = 0;
@@ -51,6 +55,10 @@ export class VoxelPlayer {
     this.isLocal = isLocal;
     this.skinColor = data.skinColor || 'emerald';
     this.characterClass = data.characterClass || 'ranger';
+
+    this.root.add(this.mountGroup);
+    this.mountGroup.visible = false;
+    this._buildMountMesh();
 
     this.root.add(this.bodyGroup);
     this._buildBody();
@@ -169,6 +177,46 @@ export class VoxelPlayer {
     this.lastArmor = null;
   }
 
+  private _buildMountMesh(): void {
+    const m = this.models;
+    this.mountGroup.clear();
+    this.mountLegs = [];
+    const armored = this.mountTier >= 2;
+    const coatMat = m.mat(armored ? 0x1e293b : 0x7c4a26);
+    const darkMat = m.mat(armored ? 0x0f172a : 0x3a2011);
+    const saddleMat = m.mat(armored ? 0x2563eb : 0xb91c1c);
+    const packMat = m.mat(0x22d3ee, 0x0e7490);
+    const goldMat = m.mat(0xf59e0b, armored ? 0x92400e : 0x000000);
+
+    // Sculpted 64-bit Voxel Expedition Warhorse / Armored Dire Steed (Tier 2: 12 m/s!)
+    this.mountGroup.add(m.box(0.68, 0.56, 1.32, coatMat, 0, 0.72, 0));
+    if (armored) {
+      this.mountGroup.add(m.box(0.74, 0.24, 0.42, goldMat, 0, 0.78, 0.48, false));
+    }
+    this.mountGroup.add(m.box(0.72, 0.14, 0.54, saddleMat, 0, 1.02, -0.02));
+    this.mountGroup.add(m.box(0.18, 0.24, 0.34, packMat, -0.40, 0.84, -0.26, false));
+    this.mountGroup.add(m.box(0.18, 0.24, 0.34, packMat, 0.40, 0.84, -0.26, false));
+    // Neck, Head, Mane & Golden Bridle
+    const neck = m.box(0.32, 0.56, 0.34, coatMat, 0, 1.12, 0.58);
+    neck.rotation.x = 0.25;
+    this.mountGroup.add(neck);
+    this.mountGroup.add(m.box(0.30, 0.26, 0.52, coatMat, 0, 1.34, 0.84));
+    this.mountGroup.add(m.box(0.12, 0.52, 0.14, armored ? m.mat(0x38bdf8, 0x0284c7) : darkMat, 0, 1.20, 0.44));
+    this.mountGroup.add(m.box(0.32, 0.08, 0.12, goldMat, 0, 1.30, 0.96, false));
+    // Tail
+    const tail = m.box(0.14, 0.52, 0.14, darkMat, 0, 0.76, -0.72);
+    tail.rotation.x = -0.35;
+    this.mountGroup.add(tail);
+
+    // 4 Articulated Galloping Legs
+    const legOffsets: Array<[number, number]> = [[-0.22, 0.46], [0.22, 0.46], [-0.22, -0.46], [0.22, -0.46]];
+    for (const [lx, lz] of legOffsets) {
+      const leg = m.box(0.16, 0.54, 0.16, darkMat, lx, 0.27, lz);
+      this.mountGroup.add(leg);
+      this.mountLegs.push(leg);
+    }
+  }
+
   private _buildHeadgear(): void {
     const m = this.models;
     this.headgear.clear();
@@ -281,6 +329,14 @@ export class VoxelPlayer {
     }
 
     this.currentAnim = data.anim || 'idle';
+    const nextTier = data.mountTier || 1;
+    if (nextTier !== this.mountTier) {
+      this.mountTier = nextTier;
+      this._buildMountMesh();
+    }
+    this.isMounted = Boolean(data.mounted && data.alive);
+    this.mountGroup.visible = this.isMounted;
+    this.unitPlate.position.y = this.isMounted ? 2.95 : 2.25;
   }
 
   private _playCustomClip(animState: string): boolean {
@@ -340,17 +396,32 @@ export class VoxelPlayer {
     this.root.position.lerp(this.targetPos, Math.min(1, dtSec * 14));
     const diff = Math.atan2(Math.sin(this.targetYaw - this.bodyGroup.rotation.y), Math.cos(this.targetYaw - this.bodyGroup.rotation.y));
     this.bodyGroup.rotation.y += diff * Math.min(1, dtSec * 12);
+    this.mountGroup.rotation.y = this.bodyGroup.rotation.y;
 
-    const speed = this.currentAnim === 'run' ? 14 : this.currentAnim === 'walk' ? 9 : 4;
+    const speed = this.isMounted ? (this.currentAnim === 'run' ? 18 : 5) : this.currentAnim === 'run' ? 14 : this.currentAnim === 'walk' ? 9 : 4;
     this.animPhase += dtSec * speed;
 
     if (this.footAura) {
-      const pulse = 1 + Math.sin(this.animPhase * 0.6) * 0.08;
+      const pulse = (this.isMounted ? 1.35 : 1) + Math.sin(this.animPhase * 0.6) * 0.08;
       this.footAura.scale.set(pulse, pulse, 1);
     }
 
+    const mountSeatY = this.isMounted ? 0.66 : 0;
+    if (this.isMounted) {
+      const galloping = this.currentAnim === 'run' || this.currentAnim === 'walk';
+      const bob = galloping ? Math.abs(Math.sin(this.animPhase)) * 0.14 : Math.sin(this.animPhase * 0.6) * 0.025;
+      this.mountGroup.position.y = bob;
+      if (this.mountLegs.length === 4) {
+        const amp = galloping ? 0.72 : 0;
+        this.mountLegs[0].rotation.x = Math.sin(this.animPhase) * amp;
+        this.mountLegs[1].rotation.x = Math.sin(this.animPhase + 0.6) * amp;
+        this.mountLegs[2].rotation.x = -Math.sin(this.animPhase) * amp;
+        this.mountLegs[3].rotation.x = -Math.sin(this.animPhase + 0.6) * amp;
+      }
+    }
+
     this.bodyGroup.rotation.x = 0;
-    this.bodyGroup.position.y = 0;
+    this.bodyGroup.position.y = mountSeatY;
 
     // Custom `.glb` model path: drive glTF AnimationMixer + subtle turn banking
     if (this.customModel) {
@@ -360,20 +431,21 @@ export class VoxelPlayer {
       this.bodyGroup.rotation.z += (bankTarget - this.bodyGroup.rotation.z) * Math.min(1, dtSec * 10);
 
       if (this.customModel.mixer) {
-        this._playCustomClip(this.currentAnim);
+        this._playCustomClip(this.isMounted ? 'idle' : this.currentAnim);
         this.customModel.mixer.update(dtSec);
+        if (this.isMounted) this.bodyGroup.position.y = mountSeatY + this.mountGroup.position.y;
         return;
       }
       if (this.currentAnim === 'death') {
         this.bodyGroup.rotation.x = -Math.PI / 2;
         this.bodyGroup.position.y = 0.22;
       } else if (this.currentAnim === 'walk' || this.currentAnim === 'run') {
-        this.bodyGroup.position.y = Math.abs(Math.sin(this.animPhase)) * 0.1;
+        this.bodyGroup.position.y = mountSeatY + Math.abs(Math.sin(this.animPhase)) * 0.1;
         this.bodyGroup.rotation.x = this.currentAnim === 'run' ? 0.14 : 0.05;
       } else if (this.currentAnim === 'hurt') {
         this.bodyGroup.rotation.x = -0.22;
       } else {
-        this.bodyGroup.position.y = Math.sin(this.animPhase * 0.7) * 0.03;
+        this.bodyGroup.position.y = mountSeatY + Math.sin(this.animPhase * 0.7) * 0.03;
       }
       return;
     }
@@ -389,6 +461,16 @@ export class VoxelPlayer {
     if (this.currentAnim === 'death') {
       this.bodyGroup.rotation.x = -Math.PI / 2;
       this.bodyGroup.position.y = 0.22;
+      return;
+    }
+
+    if (this.isMounted) {
+      this.bodyGroup.position.y = mountSeatY + this.mountGroup.position.y;
+      this.leftLeg.rotation.x = -0.45;
+      this.rightLeg.rotation.x = -0.45;
+      this.leftArm.rotation.x = -0.55;
+      this.rightArm.rotation.x = -0.55;
+      this.cape.rotation.x = this.currentAnim === 'run' ? 0.62 + Math.sin(this.animPhase) * 0.16 : 0.22;
       return;
     }
 
@@ -408,6 +490,16 @@ export class VoxelPlayer {
       this.bodyGroup.position.y = 0.08;
     } else {
       this.bodyGroup.position.y = Math.sin(this.animPhase * 0.7) * 0.03;
+    }
+  }
+
+  dispose(): void {
+    const mat = this.unitPlate.material as THREE.SpriteMaterial;
+    mat.map?.dispose();
+    mat.dispose();
+    if (this.footAura) {
+      this.footAura.geometry.dispose();
+      (this.footAura.material as THREE.Material).dispose();
     }
   }
 }

@@ -11,22 +11,22 @@ class SurvivalSystem {
   constructor(worldManager) {
     this.world = worldManager;
     this.dayNumber = worldManager.worldRow?.day_number || 1;
-    this.timeOfDay = worldManager.worldRow?.time_of_day ?? 0.28; // start in bright morning
+    this.timeOfDay = worldManager.worldRow?.time_of_day ?? 0.25; // start at 06:00 crisp morning (Pagi)
     this.weather = worldManager.worldRow?.weather || 'clear';
-    this.weatherTimerSec = 90;
-    this.dayLengthSec = worldManager.settings?.dayLengthSec || 240;
+    this.weatherTimerSec = 180;
+    this.dayLengthSec = worldManager.settings?.dayLengthSec || 1440; // 24 min/day = 1 real sec per in-game min!
     this.wasNight = this.isNight();
   }
 
   isNight() {
-    return this.timeOfDay >= 0.72 || this.timeOfDay < 0.20;
+    return this.timeOfDay >= 0.78 || this.timeOfDay < 0.21;
   }
 
   getPhaseName() {
-    if (this.timeOfDay >= 0.20 && this.timeOfDay < 0.30) return 'Dawn';
-    if (this.timeOfDay >= 0.30 && this.timeOfDay < 0.65) return 'Day';
-    if (this.timeOfDay >= 0.65 && this.timeOfDay < 0.75) return 'Dusk';
-    return 'Night';
+    if (this.timeOfDay >= 0.21 && this.timeOfDay < 0.34) return 'Dawn · Pagi';
+    if (this.timeOfDay >= 0.34 && this.timeOfDay < 0.69) return 'Day · Siang';
+    if (this.timeOfDay >= 0.69 && this.timeOfDay < 0.78) return 'Dusk · Sore';
+    return 'Night · Malam';
   }
 
   getTimeLabel() {
@@ -117,20 +117,21 @@ class SurvivalSystem {
       }
     }
 
-    // Stamina drain & regen
+    // Stamina drain & regen (Cruising on Mount preserves stamina for 1 km expeditions!)
     if (player.isSprinting && player.isMoving && player.stamina > 0) {
       player.stamina = Math.max(0, player.stamina - 16 * dtSec);
       if (player.stamina <= 0.5) player.isSprinting = false;
     } else {
-      const regenRate = player.hunger > 20 && player.thirst > 20 ? 14 : 6;
+      const baseRegen = player.hunger > 20 && player.thirst > 20 ? 14 : 6;
+      const regenRate = player.mounted && player.isMoving ? baseRegen * 0.5 : baseRegen;
       player.stamina = Math.min(player.maxStamina, player.stamina + regenRate * dtSec);
     }
 
-    // Hunger & Thirst gradual decay
-    const exertion = player.isSprinting && player.isMoving ? 1.8 : 1.0;
-    const heatThirstMult = biomeId === 'desert' ? 1.65 : 1.0;
-    player.hunger = Math.max(0, player.hunger - 0.24 * exertion * dtSec);
-    player.thirst = Math.max(0, player.thirst - 0.30 * exertion * heatThirstMult * dtSec);
+    // Hunger & Thirst gradual decay (balanced for relaxed 24-minute days across 1 km²!)
+    const exertion = player.isSprinting && player.isMoving ? 1.65 : 1.0;
+    const heatThirstMult = biomeId === 'desert' ? 1.55 : 1.0;
+    player.hunger = Math.max(0, player.hunger - 0.14 * exertion * dtSec);
+    player.thirst = Math.max(0, player.thirst - 0.18 * exertion * heatThirstMult * dtSec);
 
     // Rain slightly refreshes thirst outdoors
     if (this.weather === 'rain' && !underRoof) {

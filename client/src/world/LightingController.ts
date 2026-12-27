@@ -34,23 +34,23 @@ export class LightingController {
     this.ambient = new THREE.AmbientLight(0xffffff, 0.58);
     this.hemi = new THREE.HemisphereLight(0xbbe4ff, 0x3a5233, 0.55);
 
-    this.sun = new THREE.DirectionalLight(0xfff5db, 1.25);
+    this.sun = new THREE.DirectionalLight(0xfff5db, 1.28);
     this.sun.castShadow = true;
-    this.sun.shadow.mapSize.width = 1024;
-    this.sun.shadow.mapSize.height = 1024;
+    this.sun.shadow.mapSize.width = 2048;
+    this.sun.shadow.mapSize.height = 2048;
     this.sun.shadow.camera.near = 2;
-    this.sun.shadow.camera.far = 65;
-    const d = 18;
+    this.sun.shadow.camera.far = 68;
+    const d = 20;
     this.sun.shadow.camera.left = -d;
     this.sun.shadow.camera.right = d;
     this.sun.shadow.camera.top = d;
     this.sun.shadow.camera.bottom = -d;
-    this.sun.shadow.bias = -0.0012;
+    this.sun.shadow.bias = -0.0008;
 
-    this.playerLantern = new THREE.PointLight(0xffd27d, 0, 9.5, 1.6);
-    this.playerLantern.position.set(80, 1.8, 80);
+    this.playerLantern = new THREE.PointLight(0xffd27d, 0, 10.5, 1.5);
+    this.playerLantern.position.set(512, 1.8, 512);
 
-    // Dual electric rim lights activated in Neon 64-Bit Mode!
+    // Dual electric rim lights activated in Neon 128-Bit Mode!
     this.neonCyan = new THREE.PointLight(0x22d3ee, 0, 16, 1.3);
     this.neonMagenta = new THREE.PointLight(0xe879f9, 0, 16, 1.3);
 
@@ -184,7 +184,7 @@ export class LightingController {
 
     this.skyColor.lerp(this.targetSkyColor, Math.min(1, dtSec * 3.5));
     this.fog.color.copy(this.skyColor);
-    this.fog.near = this.currentBiome === 'dark_swamp' ? 20 : 28;
-    this.fog.far = this.currentBiome === 'dark_swamp' ? 46 : 64;
+    this.fog.near = this.currentBiome === 'dark_swamp' ? 14 : 28;
+    this.fog.far = this.currentBiome === 'dark_swamp' ? 38 : 64;
   }
 }

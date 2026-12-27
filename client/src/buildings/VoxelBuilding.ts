@@ -160,4 +160,10 @@ export class VoxelBuilding {
       this.turretHead.scale.set(1, 1, 1);
     }
   }
+
+  dispose(): void {
+    const mat = this.hpBar.material as THREE.SpriteMaterial;
+    mat.map?.dispose();
+    mat.dispose();
+  }
 }

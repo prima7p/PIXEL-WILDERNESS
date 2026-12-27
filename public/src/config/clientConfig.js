@@ -2,7 +2,7 @@ export const GAME_WIDTH = 1280;
 export const GAME_HEIGHT = 720;
 export const TILE_SIZE = 32;
 export const CHUNK_TILES = 16;
-export const WORLD_CHUNKS = 10;
+export const WORLD_CHUNKS = 64;
 export const WORLD_TILES = CHUNK_TILES * WORLD_CHUNKS;
 export const WORLD_PIXEL_SIZE = WORLD_TILES * TILE_SIZE;
 

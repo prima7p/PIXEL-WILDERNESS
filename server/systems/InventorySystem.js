@@ -136,14 +136,18 @@ class InventorySystem {
     const def = ITEMS[slot.itemId];
     if (!def) return { ok: false, error: 'Unknown item.' };
 
-    // Equippable item (weapon, armor, tool)
+    // Equippable item (weapon, armor, tool) — safe swap even when backpack is 24/24 full!
     if (def.equipSlot) {
       const prevItemId = player.equipment[def.equipSlot] || null;
+      if (prevItemId && slot.quantity > 1 && slots.every((s) => s !== null)) {
+        return { ok: false, error: 'Make 1 empty backpack slot before swapping stacked gear.' };
+      }
       player.equipment[def.equipSlot] = def.id;
-      slot.quantity -= 1;
-      if (slot.quantity <= 0) slots[slotIndex] = null;
-      if (prevItemId) {
-        this.addItem(player, prevItemId, 1);
+      if (slot.quantity <= 1) {
+        slots[slotIndex] = prevItemId ? { itemId: prevItemId, quantity: 1, metadata: {} } : null;
+      } else {
+        slot.quantity -= 1;
+        if (prevItemId) this.addItem(player, prevItemId, 1);
       }
       this.recalculatePlayerDerivedStats(player);
       this.world.savePlayerAsync(player);

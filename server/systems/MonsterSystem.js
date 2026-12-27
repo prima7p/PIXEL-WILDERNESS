@@ -1,6 +1,9 @@
 const crypto = require('crypto');
-const { MONSTERS, BIOME_MONSTER_POOLS } = require('../config/monsters');
+const { MONSTERS, BIOME_MONSTER_POOLS, DAY_WILDLIFE_POOLS } = require('../config/monsters');
 const { TILE_SIZE, WORLD_TILES, WORLD_PIXEL_SIZE, SOLID_TILES } = require('../config/gameConfig');
+
+const ACTIVE_AI_RADIUS_PX = 55 * TILE_SIZE; // 55m Active-Radius AI Freeze / Hibernation!
+const SNAPSHOT_RADIUS_PX = 70 * TILE_SIZE;  // Send nearby creatures (+ all bosses/pets/raiders) cleanly!
 
 /**
  * Server-authoritative Monster AI State Machine (Idle, Patrol, Chase, Attack, TakeDamage, Flee, Death),
@@ -11,18 +14,38 @@ class MonsterSystem {
     this.world = worldManager;
     this.monsters = new Map(); // uid -> monster
     this.lootDrops = new Map(); // uid -> { uid, x, y, itemId, quantity, createdAt }
+    this.waveHordes = []; // 2-Tier Long-Distance Macro Hordes marching from outer Wave Portals (268m)!
+    this.activeWaveNumber = 0;
+    this.lastWaveNightDay = 0;
     this.lastSpawnCheckAt = 0;
     this.lastNightWaveAt = 0;
     this.maxRegularMonsters = 42;
+    this.maxActiveWaveMonsters = 56;
   }
 
   initializeBossesAndSpawns() {
-    // Load persisted monsters if any
+    // Load persisted monsters & tamed Companion Pets if any
     const saved = this.world.repo.loadWorldMonsters(this.world.worldId);
     for (const row of saved) {
       const def = MONSTERS[row.monster_type];
       if (!def || row.hp <= 0) continue;
-      this.monsters.set(row.uid, this._createMonsterObj(row.uid, def, row.pos_x, row.pos_y, row.home_x, row.home_y, row.hp));
+      const mon = this._createMonsterObj(row.uid, def, row.pos_x, row.pos_y, row.home_x, row.home_y, row.hp);
+      if (typeof row.state === 'string' && row.state.startsWith('tamed:')) {
+        const [, ownerStr, ...nameParts] = row.state.split(':');
+        const ownerId = Number(ownerStr);
+        if (Number.isInteger(ownerId) && ownerId > 0) {
+          mon.disposition = 'tamed';
+          mon.tameable = null;
+          mon.ownerPlayerId = ownerId;
+          mon.name = nameParts.join(':') || 'Companion Wolf';
+          mon.maxHp = Math.max(190, row.max_hp || 190);
+          mon.hp = Math.min(mon.maxHp, row.hp);
+          mon.damage = 20;
+          mon.speed = 165;
+          mon.state = 'idle';
+        }
+      }
+      this.monsters.set(row.uid, mon);
     }
 
     // Ensure all 5 Biome Bosses exist at their shrines
@@ -35,39 +58,56 @@ class MonsterSystem {
       }
     }
 
-    // Seed an initial set of Green Forest slimes & goblins outside the spawn plaza
+    // Seed daytime passive/neutral wildlife & tameables + starter mobs around the 64x64 Base outskirts!
     const center = WORLD_PIXEL_SIZE / 2;
     const starterRing = [
-      ['slime', center + 340, center - 160],
-      ['slime', center - 350, center + 180],
-      ['slime', center + 260, center + 310],
-      ['goblin', center - 420, center - 290],
-      ['goblin', center + 440, center - 310],
-      ['wolf', center - 390, center + 410]
+      ['rabbit', center + 280, center - 120],
+      ['rabbit', center - 260, center + 160],
+      ['deer', center + 360, center + 240],
+      ['wolf_pup', center - 240, center - 220],
+      ['wild_horse', center + 390, center - 260],
+      ['wild_boar', center - 460, center + 340],
+      ['slime', center + 520, center - 220],
+      ['goblin', center - 540, center - 340],
+      ['wolf', center - 480, center + 480]
     ];
     for (const [type, x, y] of starterRing) {
-      if (this._countRegularMonsters() < 12 && !this._isTileBlocked(x, y)) {
+      if (this._countRegularMonsters() < 20 && !this._isTileBlocked(x, y)) {
         this.spawnMonster(type, x, y);
       }
     }
   }
 
   _createMonsterObj(uid, def, x, y, homeX, homeY, hpOverride = null) {
+    // Distance-based Threat Scaling across the 1 km² world (Tier 3: 280-410m, Tier 4: 410-512m!)
+    const centerPx = WORLD_PIXEL_SIZE / 2;
+    const distTiles = Math.hypot(x - centerPx, y - centerPx) / TILE_SIZE;
+    const isHostile = !def.disposition || def.disposition === 'hostile';
+    const tierHpMult = !def.isBoss && isHostile ? (distTiles > 410 ? 1.45 : distTiles > 280 ? 1.2 : 1.0) : 1.0;
+    const tierDmgMult = !def.isBoss && isHostile ? (distTiles > 410 ? 1.3 : distTiles > 280 ? 1.15 : 1.0) : 1.0;
+    const scaledMaxHp = Math.round(def.maxHp * tierHpMult);
+
     return {
       uid,
       type: def.id,
       name: def.name,
       biome: def.biome,
       isBoss: Boolean(def.isBoss),
+      disposition: def.disposition || 'hostile', // 'passive' | 'neutral' | 'hostile' | 'tamed'
+      timid: Boolean(def.timid),
+      tameable: def.tameable || null,
+      ownerPlayerId: null,
+      provokedUntil: 0,
+      sleeping: false,
       x,
       y,
       homeX,
       homeY,
       vx: 0,
       vy: 0,
-      hp: hpOverride != null ? hpOverride : def.maxHp,
-      maxHp: def.maxHp,
-      damage: def.damage,
+      hp: hpOverride != null ? hpOverride : scaledMaxHp,
+      maxHp: scaledMaxHp,
+      damage: Math.round(def.damage * tierDmgMult),
       speed: def.speed,
       aggroRange: def.aggroRange,
       attackRange: def.attackRange,
@@ -88,6 +128,65 @@ class MonsterSystem {
       lastBurnTick: 0,
       isWaveRaider: false
     };
+  }
+
+  /**
+   * [E] Taming System for Wild Wolf Pup (Companion Pet) & Wild Steed (12 m/s Dire Steed Mount Upgrade!)
+   */
+  tameCreature(player, uid, now) {
+    if (!player || !player.alive) return { ok: false, error: 'Cannot tame while defeated.' };
+    const m = this.monsters.get(uid);
+    if (!m || m.hp <= 0) return { ok: false, error: 'Creature not found.' };
+    if (m.disposition === 'tamed') return { ok: false, error: `${m.name} is already tamed!` };
+    if (!m.tameable) return { ok: false, error: `${m.name} cannot be tamed.` };
+
+    const dist = Math.hypot(m.x - player.x, m.y - player.y);
+    if (dist > 135) return { ok: false, error: `Move closer to tame ${m.name}.` };
+
+    const { item, qty, kind } = m.tameable;
+    const inv = this.world.inventorySystem;
+    if (!inv.hasItems(player, { [item]: qty })) {
+      return { ok: false, error: `Need ${qty}× ${item.replace(/_/g, ' ')} to tame ${m.name}!` };
+    }
+
+    if (kind === 'pet') {
+      let existingPets = 0;
+      for (const other of this.monsters.values()) {
+        if (other.disposition === 'tamed' && other.ownerPlayerId === player.id && other.hp > 0) existingPets++;
+      }
+      if (existingPets >= 2) {
+        return { ok: false, error: 'You already have 2 Companion Pets following you!' };
+      }
+      inv.consumeItems(player, { [item]: qty });
+      m.disposition = 'tamed';
+      m.tameable = null;
+      m.ownerPlayerId = player.id;
+      m.name = `${player.name}'s Wolf`;
+      m.maxHp = 190;
+      m.hp = 190;
+      m.damage = 20;
+      m.speed = 165;
+      this.world.emitPlayerInventory(player);
+      this.world.emitRoomEvent('vfx:heal', { x: m.x, y: m.y, amount: 100 });
+      this.world.savePlayerAsync(player);
+      return { ok: true, kind: 'pet', message: `🐺 Tamed ${m.name}! It will follow you & fight hostile monsters!` };
+    }
+
+    if (kind === 'mount_upgrade') {
+      inv.consumeItems(player, { [item]: qty });
+      if (!player.stats) player.stats = {};
+      player.stats.mountTier = 2;
+      player.mounted = true;
+      player.stamina = player.maxStamina;
+      player.hp = Math.min(player.maxHp, player.hp + 40);
+      this.monsters.delete(m.uid);
+      this.world.emitPlayerInventory(player);
+      this.world.emitRoomEvent('vfx:levelup', { x: player.x, y: player.y, level: player.level });
+      this.world.savePlayerAsync(player);
+      return { ok: true, kind: 'mount_upgrade', message: '🐎 Tamed Dire Steed! Mount speed permanently upgraded to 12 m/s!' };
+    }
+
+    return { ok: false, error: 'Unsupported taming type.' };
   }
 
   spawnMonster(type, x, y, opts = {}) {
@@ -136,15 +235,39 @@ class MonsterSystem {
       this._maintainBiomePopulation(isNight);
     }
 
-    // 2. Night Defense Wave Spawner — targets players' bases & towers!
-    if (isNight && now - this.lastNightWaveAt > 14000 && this.world.players.size > 0) {
+    // 2. Long-Distance Wave Portal Assaults (Tier-1 Macro March -> Tier-2 3D Breach!)
+    const dayNum = this.world.survivalSystem.dayNumber;
+    if (isNight && this.world.players.size > 0 && this.lastWaveNightDay !== dayNum) {
+      this.lastWaveNightDay = dayNum;
       this.lastNightWaveAt = now;
-      this._spawnNightWave();
+      this.triggerWaveAssault({ dayNumber: dayNum });
+    } else if (isNight && now - this.lastNightWaveAt > 42000 && this.world.players.size > 0 && this.waveHordes.length === 0) {
+      this.lastNightWaveAt = now;
+      this.triggerWaveAssault({ dayNumber: dayNum, reinforce: true });
     }
+    this._updateWaveHordes(dtSec, now);
 
-    // 3. Update every monster AI + status effects
+    // 3. Update every monster / wildlife AI + 55m Active-Radius AI Freeze!
+    const alivePlayers = Array.from(this.world.players.values()).filter((p) => p.alive);
     for (const m of this.monsters.values()) {
       if (m.hp <= 0) continue;
+
+      // Active-Radius AI Freeze (55m): freeze far-away ambient creatures for silky 60 FPS across 1 km²!
+      if (!m.isWaveRaider && !m.isBoss && m.disposition !== 'tamed') {
+        let nearAny = false;
+        for (const p of alivePlayers) {
+          if (Math.hypot(p.x - m.x, p.y - m.y) <= ACTIVE_AI_RADIUS_PX) {
+            nearAny = true;
+            break;
+          }
+        }
+        if (!nearAny) {
+          m.sleeping = true;
+          m.state = 'idle';
+          continue;
+        }
+      }
+      m.sleeping = false;
 
       // Burn DoT tick
       if (m.burnUntil > now && now - m.lastBurnTick >= 500) {
@@ -159,16 +282,125 @@ class MonsterSystem {
         continue;
       }
 
-      this._stepMonsterAI(m, dtSec, now, isNight, diffMult);
+      if (m.disposition === 'tamed') {
+        this._stepCompanionPetAI(m, dtSec, now);
+      } else if (m.disposition === 'passive') {
+        this._stepPassiveWildlifeAI(m, dtSec, now, alivePlayers);
+      } else {
+        this._stepMonsterAI(m, dtSec, now, isNight, diffMult);
+      }
     }
 
     // 4. Loot drop expiration & automatic pickup proximity check
     this._updateLootDrops(now);
   }
 
+  _stepPassiveWildlifeAI(m, dtSec, now, alivePlayers) {
+    let threat = null;
+    let bestD = Infinity;
+    for (const p of alivePlayers) {
+      const d = Math.hypot(p.x - m.x, p.y - m.y);
+      if (d < bestD) { bestD = d; threat = p; }
+    }
+
+    const spookDist = m.timid ? (m.provokedUntil > now ? 340 : 145) : (m.provokedUntil > now ? 280 : 0);
+    if (threat && spookDist > 0 && bestD < spookDist) {
+      m.state = 'flee';
+      const angle = Math.atan2(m.y - threat.y, m.x - threat.x);
+      this._moveMonster(m, Math.cos(angle) * m.speed * dtSec, Math.sin(angle) * m.speed * dtSec);
+      return;
+    }
+
+    // Peaceful grazing & wandering
+    if (now >= m.stateUntil) {
+      if (m.state === 'patrol') {
+        m.state = 'idle';
+        m.stateUntil = now + 2200 + Math.random() * 2800;
+      } else {
+        m.state = 'patrol';
+        m.stateUntil = now + 2400 + Math.random() * 2400;
+        const a = Math.random() * Math.PI * 2;
+        const r = 55 + Math.random() * 120;
+        m.patrolTargetX = m.homeX + Math.cos(a) * r;
+        m.patrolTargetY = m.homeY + Math.sin(a) * r;
+      }
+    }
+    if (m.state === 'patrol') {
+      const d = Math.hypot(m.patrolTargetX - m.x, m.patrolTargetY - m.y);
+      if (d > 10) {
+        const a = Math.atan2(m.patrolTargetY - m.y, m.patrolTargetX - m.x);
+        this._moveMonster(m, Math.cos(a) * m.speed * 0.45 * dtSec, Math.sin(a) * m.speed * 0.45 * dtSec);
+      } else {
+        m.state = 'idle';
+        m.stateUntil = now + 1800;
+      }
+    }
+  }
+
+  _stepCompanionPetAI(pet, dtSec, now) {
+    const owner = this.world.players.get(pet.ownerPlayerId);
+    if (!owner || !owner.alive) {
+      pet.state = 'idle';
+      return;
+    }
+
+    // Snap pet to owner after Fast Travel!
+    const distOwner = Math.hypot(owner.x - pet.x, owner.y - pet.y);
+    if (distOwner > 28 * TILE_SIZE) {
+      pet.x = owner.x + 36;
+      pet.y = owner.y + 36;
+      return;
+    }
+
+    // Gentle out-of-combat pet regeneration
+    if (pet.hp < pet.maxHp && now - pet.lastAttackAt > 4000) {
+      pet.hp = Math.min(pet.maxHp, pet.hp + 4 * dtSec);
+    }
+
+    // Attack nearest hostile monster within 240px of owner or pet!
+    let target = null;
+    let bestD = 240;
+    for (const enemy of this.monsters.values()) {
+      if (enemy.hp <= 0 || enemy.uid === pet.uid) continue;
+      if (enemy.disposition === 'passive' || enemy.disposition === 'tamed') continue;
+      if (enemy.disposition === 'neutral' && (!enemy.provokedUntil || now > enemy.provokedUntil)) continue;
+      const dToOwner = Math.hypot(enemy.x - owner.x, enemy.y - owner.y);
+      const dToPet = Math.hypot(enemy.x - pet.x, enemy.y - pet.y);
+      const d = Math.min(dToOwner, dToPet);
+      if (d < bestD) { bestD = d; target = enemy; }
+    }
+
+    if (target) {
+      const distT = Math.hypot(target.x - pet.x, target.y - pet.y);
+      if (distT <= pet.attackRange + 8) {
+        pet.state = 'attack';
+        if (now - pet.lastAttackAt >= pet.attackCooldownMs) {
+          pet.lastAttackAt = now;
+          this.damageMonster(target, pet.damage, owner, now, 'player');
+        }
+      } else {
+        pet.state = 'chase';
+        const a = Math.atan2(target.y - pet.y, target.x - pet.x);
+        this._moveMonster(pet, Math.cos(a) * pet.speed * dtSec, Math.sin(a) * pet.speed * dtSec, true);
+      }
+      return;
+    }
+
+    // Follow owner smoothly (match Mount speed if owner is riding!)
+    if (distOwner > 68) {
+      pet.state = 'chase';
+      const followSpeed = owner.mounted ? 310 : Math.max(pet.speed, 175);
+      const a = Math.atan2(owner.y - pet.y, owner.x - pet.x);
+      this._moveMonster(pet, Math.cos(a) * followSpeed * dtSec, Math.sin(a) * followSpeed * dtSec, true);
+    } else {
+      pet.state = 'idle';
+    }
+  }
+
   _stepMonsterAI(m, dtSec, now, isNight, diffMult) {
     const def = MONSTERS[m.type];
-    const effectiveAggro = m.isWaveRaider ? 950 : isNight ? m.aggroRange * 1.45 : m.aggroRange;
+    const isNeutralUnprovoked = m.disposition === 'neutral' && (!m.provokedUntil || now > m.provokedUntil);
+    const effectiveAggro = isNeutralUnprovoked ? 0 : m.isWaveRaider ? 950 : isNight ? m.aggroRange * 1.45 : m.aggroRange;
     const speedMult = m.slowUntil > now ? 1 - (m.slowFactor || 0.4) : 1.0;
     const moveSpeed = m.speed * speedMult * (isNight ? 1.12 : 1.0);
 
@@ -263,6 +495,28 @@ class MonsterSystem {
       return;
     }
 
+    // O(1) Flow Field Guidance for Long-Distance Wave Raiders marching toward the 64x64 Central Base!
+    if (m.isWaveRaider && this.world.flowField) {
+      const centerPx = WORLD_PIXEL_SIZE / 2;
+      const distBase = Math.hypot(centerPx - m.x, centerPx - m.y);
+      if (distBase > TILE_SIZE * 4) {
+        m.state = 'chase';
+        const dir = this.world.flowField.getDirection(m.x, m.y);
+        const movedBeforeX = m.x;
+        const movedBeforeY = m.y;
+        this._moveMonster(m, dir.dx * moveSpeed * dtSec, dir.dy * moveSpeed * dtSec, false);
+        // If blocked by a player wall/tower directly ahead, immediately aggro & attack it!
+        if (Math.hypot(m.x - movedBeforeX, m.y - movedBeforeY) < 0.25 && nearestBuilding && nearestBuildingDist < 120) {
+          if (now - m.lastAttackAt >= m.attackCooldownMs) {
+            m.lastAttackAt = now;
+            m.state = 'attack';
+            this.world.buildingSystem.damageBuilding(nearestBuilding, Math.round(m.damage * diffMult));
+          }
+        }
+        return;
+      }
+    }
+
     // Idle <-> Patrol around home
     if (now >= m.stateUntil) {
       if (m.state === 'patrol') {
@@ -344,6 +598,9 @@ class MonsterSystem {
     if (!monster || monster.hp <= 0) return false;
     monster.hp = Math.max(0, monster.hp - damage);
     monster.hurtUntil = now + 140;
+    if (monster.disposition === 'neutral' || monster.disposition === 'passive') {
+      monster.provokedUntil = now + 22000;
+    }
 
     this.world.emitRoomEvent('vfx:hit', {
       x: monster.x,
@@ -446,49 +703,214 @@ class MonsterSystem {
   }
 
   _maintainBiomePopulation(isNight) {
-    const cap = isNight ? this.maxRegularMonsters : Math.floor(this.maxRegularMonsters * 0.72);
-    if (this._countRegularMonsters() >= cap) return;
+    const cap = isNight ? this.maxRegularMonsters + 12 : this.maxRegularMonsters + 18;
+    if (this._countRegularMonsters() >= cap) {
+      // Gently recycle far-away (>75m) sleeping ambient creatures so new zones populate naturally!
+      const players = Array.from(this.world.players.values());
+      for (const [uid, m] of this.monsters.entries()) {
+        if (m.isBoss || m.isWaveRaider || m.disposition === 'tamed') continue;
+        if (players.every((p) => Math.hypot(p.x - m.x, p.y - m.y) > 78 * TILE_SIZE)) {
+          this.monsters.delete(uid);
+          break;
+        }
+      }
+      if (this._countRegularMonsters() >= cap) return;
+    }
 
     const players = Array.from(this.world.players.values()).filter((p) => p.alive);
     if (players.length === 0) return;
 
     const anchor = players[Math.floor(Math.random() * players.length)];
     const angle = Math.random() * Math.PI * 2;
-    const dist = 360 + Math.random() * 340;
+    const dist = 360 + Math.random() * 540;
     const sx = anchor.x + Math.cos(angle) * dist;
     const sy = anchor.y + Math.sin(angle) * dist;
 
-    // Keep exact spawn plaza peaceful during daytime
-    const center = WORLD_PIXEL_SIZE / 2;
-    if (!isNight && Math.hypot(sx - center, sy - center) < 250) return;
     if (this._isTileBlocked(sx, sy)) return;
 
     const biome = this.world.generator.getBiomeAtPixel(sx, sy);
-    const pool = BIOME_MONSTER_POOLS[biome] || BIOME_MONSTER_POOLS.green_forest;
+    const center = WORLD_PIXEL_SIZE / 2;
+    const insideBase = Math.hypot(sx - center, sy - center) < 34 * TILE_SIZE;
+
+    // Daytime -> ~68% Passive/Neutral/Tameable Wildlife (100% safe wildlife inside/near base!); Night -> ~85% Aggressive Monsters!
+    const spawnWildlife = insideBase ? !isNight : (isNight ? Math.random() < 0.15 : Math.random() < 0.68);
+    if (insideBase && isNight) return;
+
+    const pool = spawnWildlife
+      ? (DAY_WILDLIFE_POOLS[biome] || DAY_WILDLIFE_POOLS.green_forest)
+      : (BIOME_MONSTER_POOLS[biome] || BIOME_MONSTER_POOLS.green_forest);
     const monsterType = pool[Math.floor(Math.random() * pool.length)];
     this.spawnMonster(monsterType, sx, sy);
   }
 
-  _spawnNightWave() {
-    if (this._countRegularMonsters() >= this.maxRegularMonsters + 10) return;
-    const players = Array.from(this.world.players.values()).filter((p) => p.alive);
-    if (players.length === 0) return;
+  /**
+   * Launches a coordinated Long-Distance Wave Portal Assault (268 tiles away!)
+   * Scaling from 1 Portal (Day 1) up to all 4 Cardinal Portals (Day 4+: 140–220 raiders total!).
+   */
+  triggerWaveAssault({ dayNumber = null, portalCount = null, reinforce = false } = {}) {
+    const portals = this.world.generator.wavePortals || [];
+    if (portals.length === 0) return { ok: false, error: 'No wave portals defined.' };
 
-    const target = players[Math.floor(Math.random() * players.length)];
-    const day = this.world.survivalSystem.dayNumber;
-    const count = Math.min(5, 2 + Math.floor(day * 0.6));
-    const biome = this.world.generator.getBiomeAtPixel(target.x, target.y);
-    const pool = BIOME_MONSTER_POOLS[biome] || BIOME_MONSTER_POOLS.green_forest;
+    const day = dayNumber || this.world.survivalSystem.dayNumber || 1;
+    this.activeWaveNumber += 1;
 
-    for (let i = 0; i < count; i++) {
-      const angle = Math.random() * Math.PI * 2;
-      const dist = 420 + Math.random() * 140;
-      const sx = target.x + Math.cos(angle) * dist;
-      const sy = target.y + Math.sin(angle) * dist;
-      if (this._isTileBlocked(sx, sy)) continue;
-      const type = pool[Math.floor(Math.random() * pool.length)];
-      this.spawnMonster(type, sx, sy, { isWaveRaider: true });
+    const lanesCount = portalCount
+      ? Math.max(1, Math.min(portals.length, portalCount))
+      : reinforce
+        ? Math.min(portals.length, 1 + Math.floor(day / 2))
+        : Math.min(portals.length, Math.max(1, day));
+
+    // Rotate starting portal deterministically per wave so all 4 cardinal directions see action
+    const selected = [];
+    const startIdx = (this.activeWaveNumber - 1) % portals.length;
+    for (let i = 0; i < lanesCount; i++) {
+      selected.push(portals[(startIdx + i) % portals.length]);
     }
+
+    const perPortalCount = Math.min(60, 24 + day * 8);
+    let totalIncoming = 0;
+    const laneNames = [];
+
+    for (const p of selected) {
+      const startX = p.tileX * TILE_SIZE + TILE_SIZE / 2;
+      const startY = p.tileY * TILE_SIZE + TILE_SIZE / 2;
+      const wps = (p.waypoints || []).map(([tx, ty]) => ({
+        x: tx * TILE_SIZE + TILE_SIZE / 2,
+        y: ty * TILE_SIZE + TILE_SIZE / 2
+      }));
+      const count = reinforce ? Math.ceil(perPortalCount * 0.6) : perPortalCount;
+      totalIncoming += count;
+      laneNames.push(`${p.lane} (${p.name.replace('Portal Wave ', '')})`);
+
+      this.waveHordes.push({
+        id: `horde_${crypto.randomBytes(4).toString('hex')}`,
+        waveNumber: this.activeWaveNumber,
+        portalId: p.id,
+        lane: p.lane,
+        biome: p.biome,
+        name: p.name,
+        x: startX,
+        y: startY,
+        waypoints: wps,
+        wpIndex: 1,
+        speedPx: 145 + Math.min(45, day * 6),
+        remaining: count,
+        maxCount: count,
+        state: 'marching', // 'marching' (Tier-1 Macro) -> 'breaching' (Tier-2 Micro 3D!)
+        lastSpawnAt: 0
+      });
+    }
+
+    const etaSec = Math.round((195 * TILE_SIZE) / (145 + Math.min(45, day * 6)));
+    this.world.emitRoomEvent('world:announcement', {
+      text: `⚠ WAVE #${this.activeWaveNumber}: ${totalIncoming} musuh keluar dari Portal ${laneNames.join(' + ')} (195m)! ETA ~${etaSec} dtk — Cek Peta [M]!`,
+      type: 'danger'
+    });
+
+    return { ok: true, waveNumber: this.activeWaveNumber, totalIncoming, lanes: laneNames, etaSec };
+  }
+
+  /**
+   * 2-Tier Horde Simulation:
+   * - Tier 1 (Macro March): Advances hordes seamlessly across 268+ tiles at ~0 CPU cost while visible on Radar & [M].
+   * - Tier 2 (Micro 3D Breach): Once within 72 tiles of Base Core or 65 tiles of any player, streams real 3D raiders
+   *   guided by O(1) FlowField vectors while capping concurrent 3D entities for silky 60 FPS!
+   */
+  _updateWaveHordes(dtSec, now) {
+    if (this.waveHordes.length === 0) return;
+
+    const centerPx = WORLD_PIXEL_SIZE / 2;
+    const breachBasePx = 74 * TILE_SIZE;
+    const breachPlayerPx = 64 * TILE_SIZE;
+
+    let activeRaiders = 0;
+    for (const m of this.monsters.values()) {
+      if (m.isWaveRaider && m.hp > 0) activeRaiders++;
+    }
+
+    for (let i = this.waveHordes.length - 1; i >= 0; i--) {
+      const h = this.waveHordes[i];
+      if (h.remaining <= 0) {
+        this.waveHordes.splice(i, 1);
+        continue;
+      }
+
+      // Advance along cardinal lane waypoints toward the 64x64 Central Base Gate
+      const targetWp = h.waypoints[h.wpIndex] || { x: centerPx, y: centerPx };
+      const dx = targetWp.x - h.x;
+      const dy = targetWp.y - h.y;
+      const distWp = Math.hypot(dx, dy);
+
+      const moveSpeed = h.state === 'breaching' ? h.speedPx * 0.42 : h.speedPx;
+      if (distWp > 18) {
+        const step = Math.min(distWp, moveSpeed * dtSec);
+        h.x += (dx / distWp) * step;
+        h.y += (dy / distWp) * step;
+      } else if (h.wpIndex < h.waypoints.length - 1) {
+        h.wpIndex += 1;
+      }
+
+      // Check Tier-2 activation distance (near Central Base Chokepoints OR near any explorer!)
+      let nearContact = Math.hypot(centerPx - h.x, centerPx - h.y) <= breachBasePx;
+      if (!nearContact) {
+        for (const p of this.world.players.values()) {
+          if (p.alive && Math.hypot(p.x - h.x, p.y - h.y) <= breachPlayerPx) {
+            nearContact = true;
+            break;
+          }
+        }
+      }
+
+      if (nearContact) {
+        if (h.state !== 'breaching') {
+          h.state = 'breaching';
+          this.world.emitRoomEvent('world:announcement', {
+            text: `🔥 HORDE JALUR ${h.lane} (${h.remaining} musuh) MENEMBUS GARIS PERTAHANAN!`,
+            type: 'danger'
+          });
+        }
+
+        // Stream live 3D raiders steadily without exceeding active 3D entity budget
+        if (now - h.lastSpawnAt >= 750 && activeRaiders < this.maxActiveWaveMonsters) {
+          h.lastSpawnAt = now;
+          const batch = Math.min(3, h.remaining, this.maxActiveWaveMonsters - activeRaiders);
+          const pool = BIOME_MONSTER_POOLS[h.biome] || BIOME_MONSTER_POOLS.green_forest;
+          for (let k = 0; k < batch; k++) {
+            const angle = Math.random() * Math.PI * 2;
+            const spread = 24 + Math.random() * 72;
+            const sx = h.x + Math.cos(angle) * spread;
+            const sy = h.y + Math.sin(angle) * spread;
+            const spawnX = this._isTileBlocked(sx, sy) ? h.x : sx;
+            const spawnY = this._isTileBlocked(sx, sy) ? h.y : sy;
+            const type = pool[Math.floor(Math.random() * pool.length)];
+            this.spawnMonster(type, spawnX, spawnY, { isWaveRaider: true });
+            h.remaining -= 1;
+            activeRaiders += 1;
+          }
+        }
+      }
+    }
+  }
+
+  serializeHordes() {
+    const centerPx = WORLD_PIXEL_SIZE / 2;
+    return this.waveHordes.map((h) => {
+      const distPx = Math.hypot(centerPx - h.x, centerPx - h.y);
+      return {
+        id: h.id,
+        waveNumber: h.waveNumber,
+        portalId: h.portalId,
+        lane: h.lane,
+        biome: h.biome,
+        name: h.name,
+        x: Math.round(h.x),
+        y: Math.round(h.y),
+        remaining: h.remaining,
+        maxCount: h.maxCount,
+        state: h.state,
+        etaSec: Math.max(0, Math.round(distPx / Math.max(60, h.speedPx)))
+      };
+    });
   }
 
   _countRegularMonsters() {
@@ -501,19 +923,32 @@ class MonsterSystem {
 
   serializeAll() {
     const out = [];
+    const now = Date.now();
+    const players = Array.from(this.world.players.values());
     for (const m of this.monsters.values()) {
+      // Only stream creatures within 70m of any online player (+ always stream Bosses, Pets, & Wave Raiders!)
+      if (!m.isBoss && !m.isWaveRaider && m.disposition !== 'tamed' && players.length > 0) {
+        let visible = false;
+        for (const p of players) {
+          if (Math.hypot(p.x - m.x, p.y - m.y) <= SNAPSHOT_RADIUS_PX) { visible = true; break; }
+        }
+        if (!visible) continue;
+      }
       out.push({
         uid: m.uid,
         type: m.type,
         name: m.name,
         isBoss: m.isBoss,
+        disposition: m.disposition || 'hostile',
+        tameLabel: m.tameable?.label || null,
+        ownerPlayerId: m.ownerPlayerId || null,
         x: Math.round(m.x),
         y: Math.round(m.y),
         hp: Math.round(m.hp),
         maxHp: m.maxHp,
         state: m.state,
-        slowed: m.slowUntil > Date.now(),
-        burning: m.burnUntil > Date.now()
+        slowed: m.slowUntil > now,
+        burning: m.burnUntil > now
       });
     }
     return out;

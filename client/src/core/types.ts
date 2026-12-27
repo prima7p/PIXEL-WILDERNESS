@@ -109,6 +109,8 @@ export interface PlayerState {
   facing: string;
   anim: string;
   alive: boolean;
+  mounted?: boolean;
+  mountTier?: number;
   biome: string;
   poisoned: boolean;
   equipment: EquipmentState;
@@ -118,6 +120,7 @@ export interface PlayerState {
     bossesKilled?: number;
     built?: number;
     visitedBiomes?: string[];
+    discoveredWaystones?: string[];
   };
 }
 
@@ -126,6 +129,9 @@ export interface MonsterState {
   type: string;
   name: string;
   isBoss: boolean;
+  disposition?: 'passive' | 'neutral' | 'hostile' | 'tamed';
+  tameLabel?: string | null;
+  ownerPlayerId?: number | null;
   x: number;
   y: number;
   hp: number;
@@ -184,13 +190,43 @@ export interface SurvivalState {
   weather: string;
 }
 
+export interface WaveHordeState {
+  id: string;
+  waveNumber: number;
+  portalId: string;
+  lane: string;
+  biome: string;
+  name: string;
+  x: number;
+  y: number;
+  remaining: number;
+  maxCount: number;
+  state: 'marching' | 'breaching';
+  etaSec: number;
+}
+
 export interface OverviewMapData {
   size: number;
   step: number;
   biomes: string[];
   mapTiles?: number;
+  terrainSize?: number;
   tilesEncoded?: string;
+  baseHalfTiles?: number;
+  concentricRings?: Array<{ id: string; name: string; minR: number; maxR: number; color: string }>;
+  regions?: Array<{ id: string; gx: number; gy: number; name: string; biome: string; lv: string; x: number; y: number }>;
   spawn?: { x: number; y: number };
+  chokepoints?: Array<{ id: string; lane: string; name: string; x: number; y: number }>;
+  wavePortals?: Array<{
+    id: string;
+    lane: string;
+    name: string;
+    biome: string;
+    x: number;
+    y: number;
+    waypoints?: Array<{ x: number; y: number }>;
+  }>;
+  waystones?: Array<{ id: string; name: string; biome: string; kind: string; x: number; y: number }>;
   bossShrines: Array<{ bossType: string; biome: string; name: string; x: number; y: number }>;
 }
 
@@ -220,6 +256,7 @@ export interface WorldSnapshotPayload {
   players: PlayerState[];
   monsters: MonsterState[];
   bosses: Array<{ uid: string; type: string; name: string; x: number; y: number; hp: number; maxHp: number }>;
+  hordes?: WaveHordeState[];
 }
 
 export interface QuestProgress {

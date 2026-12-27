@@ -13,6 +13,9 @@ export class VoxelMonster {
   public readonly uid: string;
   public readonly type: string;
   public readonly isBoss: boolean;
+  public disposition: 'passive' | 'neutral' | 'hostile' | 'tamed' = 'hostile';
+  public tameLabel: string | null = null;
+  public ownerPlayerId: number | null = null;
   public readonly root = new THREE.Group();
   private readonly body = new THREE.Group();
   private readonly models: VoxelModels;
@@ -22,7 +25,7 @@ export class VoxelMonster {
   private wings: THREE.Object3D[] = [];
   private unitPlate: THREE.Sprite;
   private displayName: string;
-  private lastHpPct = -1;
+  private lastPlateSig = '';
   private auraRing?: THREE.Mesh;
 
   public targetPos = new THREE.Vector3();
@@ -37,17 +40,21 @@ export class VoxelMonster {
     this.uid = data.uid;
     this.type = data.type;
     this.isBoss = Boolean(data.isBoss);
+    this.disposition = data.disposition || 'hostile';
+    this.tameLabel = data.tameLabel || null;
+    this.ownerPlayerId = data.ownerPlayerId || null;
     this.root.userData.monsterUid = data.uid;
 
     this.root.add(this.body);
     this._buildMonster64();
 
-    const plateY = this.isBoss ? 4.05 : 1.95;
+    const plateY = this.isBoss ? 4.05 : this.type === 'wild_horse' ? 2.35 : this.type === 'rabbit' ? 1.35 : 1.95;
     this.displayName = data.name;
+    const [textCol, barCol] = this._plateColors();
     this.unitPlate = models.createUnitPlate(
-      data.name,
-      this.isBoss ? '#fde047' : '#fca5a5',
-      this.isBoss ? '#f59e0b' : '#ef4444',
+      this._plateLabel(),
+      textCol,
+      barCol,
       data.hp / Math.max(1, data.maxHp),
       this.isBoss
     );
@@ -66,6 +73,20 @@ export class VoxelMonster {
     this.sync(data, true);
   }
 
+  private _plateColors(): [string, string] {
+    if (this.isBoss) return ['#fde047', '#f59e0b'];
+    if (this.disposition === 'tamed') return ['#67e8f9', '#22d3ee'];
+    if (this.disposition === 'passive') return ['#bbf7d0', '#4ade80'];
+    if (this.disposition === 'neutral') return ['#fde68a', '#f59e0b'];
+    return ['#fca5a5', '#ef4444'];
+  }
+
+  private _plateLabel(): string {
+    if (this.disposition === 'tamed') return `🐺 ${this.displayName}`;
+    if (this.tameLabel) return `🐾 ${this.displayName}`;
+    return this.displayName;
+  }
+
   private _buildMonster64(): void {
     const custom = this.models.assets.instantiateModel([`monster_${this.type}`, this.type]);
     if (custom) {
@@ -76,6 +97,19 @@ export class VoxelMonster {
 
     const m = this.models;
     const styles: Record<string, { color: number; hi: number; eye: number; kind: string }> = {
+      // Passive / Neutral / Tameable Wildlife (8 species)
+      rabbit: { color: 0xf5f5f4, hi: 0xfecdd3, eye: 0x111827, kind: 'rabbit' },
+      deer: { color: 0xa16207, hi: 0xfef3c7, eye: 0x111827, kind: 'deer' },
+      wild_boar: { color: 0x5c3a21, hi: 0x92400e, eye: 0xf97316, kind: 'boar' },
+      wolf_pup: { color: 0x94a3b8, hi: 0xe2e8f0, eye: 0x38bdf8, kind: 'pup' },
+      wild_horse: { color: 0x9a5b32, hi: 0xfef3c7, eye: 0x111827, kind: 'horse' },
+      frost_bear: { color: 0xe2e8f0, hi: 0xbae6fd, eye: 0x0284c7, kind: 'bear' },
+      crystal_lizard: { color: 0x06b6d4, hi: 0x67e8f9, eye: 0xfde047, kind: 'lizard' },
+      crystal_wisp: { color: 0x38bdf8, hi: 0xc084fc, eye: 0xffffff, kind: 'wisp' },
+      // Aggressive Monsters + 3 New Elites
+      forest_spider: { color: 0x1e293b, hi: 0x475569, eye: 0xef4444, kind: 'spider' },
+      dark_mage: { color: 0x3b0764, hi: 0x7e22ce, eye: 0xe879f9, kind: 'mage' },
+      young_wyvern: { color: 0x334155, hi: 0x38bdf8, eye: 0xfde047, kind: 'wyvern' },
       slime: { color: 0x22c55e, hi: 0x86efac, eye: 0x052e16, kind: 'slime' },
       ice_slime: { color: 0x38bdf8, hi: 0xbae6fd, eye: 0x0c4a6e, kind: 'slime' },
       poison_slime: { color: 0x84cc16, hi: 0xd9f99d, eye: 0x1a2e05, kind: 'slime' },
@@ -209,6 +243,113 @@ export class VoxelMonster {
       rightWing.add(m.cone(0.42, 1.4, 4, m.mat(0x450a0a), 1.75, 0.15, -0.2));
       this.body.add(leftWing, rightWing);
       this.wings = [leftWing, rightWing];
+    } else if (s.kind === 'rabbit') {
+      this.body.add(m.box(0.38, 0.30, 0.48, bodyMat, 0, 0.22, 0));
+      this.body.add(m.box(0.26, 0.24, 0.26, bodyMat, 0, 0.38, 0.24));
+      this.body.add(m.box(0.08, 0.30, 0.08, bodyMat, -0.09, 0.62, 0.22));
+      this.body.add(m.box(0.08, 0.30, 0.08, bodyMat, 0.09, 0.62, 0.22));
+      this.body.add(m.box(0.14, 0.14, 0.14, hiMat, 0, 0.26, -0.28, false));
+      this.body.add(m.box(0.05, 0.05, 0.04, eyeMat, -0.08, 0.42, 0.38, false));
+      this.body.add(m.box(0.05, 0.05, 0.04, eyeMat, 0.08, 0.42, 0.38, false));
+    } else if (s.kind === 'deer') {
+      this.body.add(m.box(0.46, 0.42, 0.96, bodyMat, 0, 0.72, 0));
+      this.body.add(m.box(0.24, 0.46, 0.24, bodyMat, 0, 1.06, 0.44));
+      this.body.add(m.box(0.24, 0.22, 0.38, bodyMat, 0, 1.24, 0.58));
+      const antlerMat = m.mat(0xfbbf24);
+      this.body.add(m.box(0.06, 0.34, 0.06, antlerMat, -0.14, 1.48, 0.46));
+      this.body.add(m.box(0.06, 0.34, 0.06, antlerMat, 0.14, 1.48, 0.46));
+      this.body.add(m.box(0.20, 0.06, 0.06, antlerMat, -0.22, 1.56, 0.46));
+      this.body.add(m.box(0.20, 0.06, 0.06, antlerMat, 0.22, 1.56, 0.46));
+      for (const [lx, lz] of [[-0.16, -0.34], [0.16, -0.34], [-0.16, 0.34], [0.16, 0.34]]) {
+        this.body.add(m.box(0.10, 0.54, 0.10, hiMat, lx, 0.27, lz));
+      }
+    } else if (s.kind === 'boar') {
+      this.body.add(m.box(0.58, 0.48, 0.86, bodyMat, 0, 0.44, 0));
+      this.body.add(m.box(0.42, 0.36, 0.36, hiMat, 0, 0.48, 0.48));
+      const tuskMat = m.mat(0xfef3c7);
+      this.body.add(m.cone(0.05, 0.22, 4, tuskMat, -0.18, 0.48, 0.68));
+      this.body.add(m.cone(0.05, 0.22, 4, tuskMat, 0.18, 0.48, 0.68));
+      for (const [lx, lz] of [[-0.20, -0.28], [0.20, -0.28], [-0.20, 0.28], [0.20, 0.28]]) {
+        this.body.add(m.box(0.13, 0.28, 0.13, m.mat(0x29180d), lx, 0.14, lz));
+      }
+    } else if (s.kind === 'pup') {
+      this.body.add(m.box(0.38, 0.32, 0.68, bodyMat, 0, 0.36, 0));
+      this.body.add(m.box(0.32, 0.28, 0.32, hiMat, 0, 0.56, 0.36));
+      this.body.add(m.box(0.16, 0.14, 0.18, hiMat, 0, 0.50, 0.56));
+      this.body.add(m.cone(0.07, 0.18, 4, bodyMat, -0.11, 0.78, 0.34));
+      this.body.add(m.cone(0.07, 0.18, 4, bodyMat, 0.11, 0.78, 0.34));
+      this.body.add(m.box(0.36, 0.08, 0.08, m.mat(0x22d3ee, 0x0ea5e9), 0, 0.48, 0.22, false));
+      this.body.add(m.box(0.06, 0.06, 0.04, eyeMat, -0.09, 0.60, 0.53, false));
+      this.body.add(m.box(0.06, 0.06, 0.04, eyeMat, 0.09, 0.60, 0.53, false));
+      for (const [lx, lz] of [[-0.13, -0.22], [0.13, -0.22], [-0.13, 0.22], [0.13, 0.22]]) {
+        this.body.add(m.box(0.09, 0.26, 0.09, hiMat, lx, 0.13, lz));
+      }
+    } else if (s.kind === 'horse') {
+      this.body.add(m.box(0.64, 0.54, 1.28, bodyMat, 0, 0.74, 0));
+      const neck = m.box(0.30, 0.56, 0.32, bodyMat, 0, 1.14, 0.54);
+      neck.rotation.x = 0.24;
+      this.body.add(neck);
+      this.body.add(m.box(0.28, 0.26, 0.50, bodyMat, 0, 1.36, 0.78));
+      this.body.add(m.box(0.12, 0.52, 0.14, hiMat, 0, 1.22, 0.40));
+      for (const [lx, lz] of [[-0.22, -0.44], [0.22, -0.44], [-0.22, 0.44], [0.22, 0.44]]) {
+        this.body.add(m.box(0.15, 0.54, 0.15, m.mat(0x452613), lx, 0.27, lz));
+      }
+    } else if (s.kind === 'bear') {
+      this.body.add(m.box(0.86, 0.76, 1.24, bodyMat, 0, 0.72, 0));
+      this.body.add(m.box(0.56, 0.50, 0.52, hiMat, 0, 0.92, 0.74));
+      this.body.add(m.box(0.10, 0.10, 0.06, eyeMat, -0.16, 0.98, 1.0, false));
+      this.body.add(m.box(0.10, 0.10, 0.06, eyeMat, 0.16, 0.98, 1.0, false));
+      for (const [lx, lz] of [[-0.30, -0.40], [0.30, -0.40], [-0.30, 0.40], [0.30, 0.40]]) {
+        this.body.add(m.box(0.24, 0.44, 0.24, bodyMat, lx, 0.22, lz));
+      }
+    } else if (s.kind === 'lizard') {
+      this.body.add(m.box(0.42, 0.22, 0.88, bodyMat, 0, 0.20, 0));
+      this.body.add(m.cone(0.14, 0.58, 5, bodyMat, 0, 0.18, -0.68));
+      this.body.children[this.body.children.length - 1].rotation.x = -Math.PI / 2;
+      for (let i = -1; i <= 1; i++) {
+        this.body.add(m.octa(0.15, m.mat(s.hi, s.color), 0, 0.40, i * 0.26, false));
+      }
+      this.body.add(m.box(0.07, 0.07, 0.05, eyeMat, -0.14, 0.26, 0.44, false));
+      this.body.add(m.box(0.07, 0.07, 0.05, eyeMat, 0.14, 0.26, 0.44, false));
+    } else if (s.kind === 'wisp') {
+      this.body.add(m.octa(0.36, m.mat(s.color, s.color), 0, 1.05, 0, false));
+      this.body.add(m.octa(0.18, m.mat(s.hi, s.hi), 0.44, 1.25, 0, false));
+      this.body.add(m.octa(0.16, m.mat(0xffffff, s.color), -0.40, 0.88, 0.15, false));
+    } else if (s.kind === 'spider') {
+      this.body.add(m.dodec(0.36, bodyMat, 0, 0.36, -0.22));
+      this.body.add(m.dodec(0.24, hiMat, 0, 0.32, 0.28));
+      this.body.add(m.box(0.07, 0.07, 0.05, eyeMat, -0.09, 0.36, 0.49, false));
+      this.body.add(m.box(0.07, 0.07, 0.05, eyeMat, 0.09, 0.36, 0.49, false));
+      for (const side of [-1, 1]) {
+        for (const zOff of [-0.30, -0.10, 0.10, 0.28]) {
+          const leg = m.box(0.54, 0.07, 0.07, bodyMat, side * 0.44, 0.22, zOff);
+          leg.rotation.z = side * -0.45;
+          this.body.add(leg);
+        }
+      }
+    } else if (s.kind === 'mage') {
+      this.body.add(m.cone(0.36, 1.05, 7, bodyMat, 0, 0.55, 0));
+      this.body.add(m.dodec(0.22, m.mat(0x0f172a), 0, 1.22, 0));
+      this.body.add(m.cone(0.34, 0.56, 7, hiMat, 0, 1.56, 0));
+      this.body.add(m.box(0.08, 0.06, 0.05, eyeMat, -0.08, 1.24, 0.20, false));
+      this.body.add(m.box(0.08, 0.06, 0.05, eyeMat, 0.08, 1.24, 0.20, false));
+      this.body.add(m.cyl(0.04, 0.04, 1.45, 5, m.mat(0x451a03), 0.40, 0.85, 0.16));
+      this.body.add(m.octa(0.16, m.mat(0xe879f9, 0xa855f7), 0.40, 1.65, 0.16, false));
+    } else if (s.kind === 'wyvern') {
+      const torso = m.cyl(0.34, 0.40, 1.15, 7, bodyMat, 0, 1.10, 0);
+      torso.rotation.x = Math.PI / 2 - 0.15;
+      this.body.add(torso);
+      this.body.add(m.dodec(0.32, bodyMat, 0, 1.52, 0.56));
+      this.body.add(m.box(0.10, 0.08, 0.06, eyeMat, -0.14, 1.58, 0.82, false));
+      this.body.add(m.box(0.10, 0.08, 0.06, eyeMat, 0.14, 1.58, 0.82, false));
+      const lw = new THREE.Group();
+      lw.position.set(-0.38, 1.24, 0);
+      lw.add(m.box(1.15, 0.07, 0.82, hiMat, -0.58, 0, 0));
+      const rw = new THREE.Group();
+      rw.position.set(0.38, 1.24, 0);
+      rw.add(m.box(1.15, 0.07, 0.82, hiMat, 0.58, 0, 0));
+      this.body.add(lw, rw);
+      this.wings = [lw, rw];
     }
   }
 
@@ -223,16 +364,22 @@ export class VoxelMonster {
     this.targetPos.set(wx, 0, wz);
     if (snap) this.root.position.copy(this.targetPos);
     this.state = data.state || 'idle';
+    this.disposition = data.disposition || 'hostile';
+    this.tameLabel = data.tameLabel || null;
+    this.ownerPlayerId = data.ownerPlayerId || null;
+    this.displayName = data.name || this.displayName;
 
     const ratio = Math.max(0, Math.min(1, data.hp / Math.max(1, data.maxHp)));
     const hpPct = Math.round(ratio * 100);
-    if (hpPct !== this.lastHpPct) {
-      this.lastHpPct = hpPct;
+    const sig = `${this.displayName}:${this.disposition}:${Boolean(this.tameLabel)}:${hpPct}`;
+    if (sig !== this.lastPlateSig) {
+      this.lastPlateSig = sig;
+      const [textCol, barCol] = this._plateColors();
       this.models.updateUnitPlate(
         this.unitPlate,
-        this.displayName,
-        this.isBoss ? '#fde047' : '#fca5a5',
-        this.isBoss ? '#f59e0b' : '#ef4444',
+        this._plateLabel(),
+        textCol,
+        barCol,
         ratio
       );
     }
@@ -337,6 +484,16 @@ export class VoxelMonster {
     if (this.auraRing) {
       const pulse = 1 + Math.sin(this.phase * 0.5) * 0.08;
       this.auraRing.scale.set(pulse, pulse, 1);
+    }
+  }
+
+  dispose(): void {
+    const mat = this.unitPlate.material as THREE.SpriteMaterial;
+    mat.map?.dispose();
+    mat.dispose();
+    if (this.auraRing) {
+      this.auraRing.geometry.dispose();
+      (this.auraRing.material as THREE.Material).dispose();
     }
   }
 }

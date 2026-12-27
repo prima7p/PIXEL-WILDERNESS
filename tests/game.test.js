@@ -119,8 +119,49 @@ test('Pixel Wilderness Full End-to-End, Frontend Integrity & 4-Player Multiplaye
       assert.ok(uniqueBiomes.has(expected), `World should include biome ${expected}`);
     }
     assert.equal(genA.bossShrines.length, 5, 'Should define all 5 Biome Boss shrines');
-    assert.equal(genA.getBiomeAtTile(80, 80), 'green_forest', 'Center spawn must be Green Forest');
-    assert.equal(genA.isSolidTile(80, 80), false, 'Center spawn plaza must be walkable');
+    assert.equal(overviewA.mapTiles, 1024, '1 km² Open World should be 1,024×1,024 tiles (64×64 chunks)');
+    assert.equal(overviewA.terrainSize, 128, 'Overview terrain encoding should be ultra-light 128×128 (step=8, ~16KB)');
+    assert.equal(overviewA.regions.length, 9, 'Should divide 1 km² continent into 9 (3×3) Regions');
+    assert.equal(overviewA.waystones.length, 9, 'Should define 9 Regional Fast-Travel Waystones (1 per Region)');
+    assert.equal(overviewA.wavePortals.length, 4, 'Should define 4 Inner Wave Portals at 195m radius');
+    assert.equal(overviewA.chokepoints.length, 4, 'Should define 4 Ring-River Bridge Chokepoints');
+    assert.equal(genA.getBiomeAtTile(genA.centerTile, genA.centerTile), 'green_forest', 'Center spawn must be Green Forest');
+    assert.equal(genA.isSolidTile(genA.centerTile, genA.centerTile), false, 'Center spawn plaza must be walkable');
+
+    // Verify Local O(1) Flow Field guides raiders from every 195m Wave Portal toward Central Base Core
+    const FlowField = require('../server/systems/FlowField');
+    const ff = new FlowField({ generator: genA, buildingSystem: null });
+    for (const p of overviewA.wavePortals) {
+      const dir = ff.getDirection(p.x, p.y);
+      assert.ok(Number.isFinite(dir.dx) && Number.isFinite(dir.dy), `FlowField vector valid at ${p.id}`);
+      assert.ok(dir.dist < 1e8, `Portal ${p.id} must have a reachable FlowField path to Central Base Core`);
+    }
+
+    // Verify 1 km² Ecosystem: Wildlife (passive/neutral/tameable), Elite Monsters, & Tower Safety
+    const { MONSTERS, DAY_WILDLIFE_POOLS } = require('../server/config/monsters');
+    const TowerSystem = require('../server/systems/TowerSystem');
+    for (const key of ['rabbit', 'deer', 'wild_boar', 'wolf_pup', 'wild_horse', 'frost_bear', 'crystal_lizard', 'crystal_wisp', 'forest_spider', 'dark_mage', 'young_wyvern']) {
+      assert.ok(MONSTERS[key], `Ecosystem creature ${key} must be defined`);
+    }
+    assert.ok(DAY_WILDLIFE_POOLS.green_forest.includes('rabbit'), 'Daytime forest wildlife pool should include rabbits');
+    const ts = new TowerSystem({});
+    assert.equal(ts._isHostileToTowers({ hp: 50, disposition: 'passive' }), false, 'Towers must never shoot passive wildlife');
+    assert.equal(ts._isHostileToTowers({ hp: 50, disposition: 'tamed' }), false, 'Towers must never shoot tamed companion pets');
+    assert.equal(ts._isHostileToTowers({ hp: 50, disposition: 'neutral', provokedUntil: 0 }), false, 'Towers must ignore unprovoked neutral animals');
+    assert.equal(ts._isHostileToTowers({ hp: 50, disposition: 'hostile' }), true, 'Towers must target hostile monsters');
+
+    // Verify WorldGenerator ONLY emits resource node types recognized by ResourceSystem (prevents silent rock/tree drop bug!)
+    const ResourceSystem = require('../server/systems/ResourceSystem');
+    const dummyRes = new ResourceSystem({});
+    const sampleChunks = [[32, 32], [32, 16], [16, 32], [48, 32], [52, 10]];
+    let generatedTotal = 0;
+    for (const [cx, cy] of sampleChunks) {
+      const ch = genA.generateChunk(cx, cy);
+      generatedTotal += ch.resourceNodes.length;
+      dummyRes.registerChunkNodes(ch.resourceNodes);
+    }
+    assert.equal(dummyRes.nodes.size, generatedTotal, 'Every WorldGenerator resource node type must register in ResourceSystem without silent drops');
+    assert.ok(generatedTotal > 20, 'Sample biome chunks must populate rich gatherable resource nodes');
   });
 
   let tokens = [];

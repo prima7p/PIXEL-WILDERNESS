@@ -45,12 +45,20 @@ class TowerSystem {
     }
   }
 
+  _isHostileToTowers(m, now = Date.now()) {
+    if (!m || m.hp <= 0) return false;
+    if (m.disposition === 'passive' || m.disposition === 'tamed') return false;
+    if (m.disposition === 'neutral' && (!m.provokedUntil || now > m.provokedUntil)) return false;
+    return true;
+  }
+
   _selectTarget(tower, range, monsters) {
     let best = null;
     let bestScore = Infinity;
+    const now = Date.now();
 
     for (const m of monsters.values()) {
-      if (m.hp <= 0) continue;
+      if (!this._isHostileToTowers(m, now)) continue;
       const dist = Math.hypot(m.x - tower.x, m.y - tower.y);
       if (dist > range) continue;
 
@@ -85,7 +93,7 @@ class TowerSystem {
         let nextMonster = null;
         let minDist = stats.chainRadius;
         for (const m of this.world.monsterSystem.monsters.values()) {
-          if (m.hp <= 0 || visited.has(m.uid)) continue;
+          if (!this._isHostileToTowers(m, now) || visited.has(m.uid)) continue;
           const d = Math.hypot(m.x - curr.x, m.y - curr.y);
           if (d <= minDist) {
             minDist = d;
@@ -117,7 +125,7 @@ class TowerSystem {
     if (stats.splashRadius > 0) {
       // Cannon Tower or Fire Tower AoE splash
       for (const m of this.world.monsterSystem.monsters.values()) {
-        if (m.hp <= 0) continue;
+        if (!this._isHostileToTowers(m, now)) continue;
         const d = Math.hypot(m.x - primaryTarget.x, m.y - primaryTarget.y);
         if (d <= stats.splashRadius) {
           const falloff = d < 20 ? 1.0 : 0.78;

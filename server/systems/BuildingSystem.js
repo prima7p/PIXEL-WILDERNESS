@@ -144,6 +144,7 @@ class BuildingSystem {
 
     this.buildings.set(building.uid, building);
     this.gridIndex.set(this._slotKey(type, gridX, gridY), building.uid);
+    this.world.flowField?.markDirty();
     this.world.repo.saveBuilding(this.world.worldId, building);
 
     player.actionAnim = 'build';
@@ -272,6 +273,7 @@ class BuildingSystem {
   _removeBuildingInternal(b) {
     this.buildings.delete(b.uid);
     this.gridIndex.delete(this._slotKey(b.type, b.gridX, b.gridY));
+    this.world.flowField?.markDirty();
     this.world.repo.deleteBuilding(b.uid);
     this.world.emitRoomEvent('building:removed', { uid: b.uid, x: b.x, y: b.y });
   }

@@ -169,9 +169,19 @@ export class AssetLoader {
         if (opts.flatShading && 'flatShading' in m) {
           m.flatShading = true;
         }
-        // Keep retro matte voxel feel instead of shiny plastic default PBR
+        // Inject 128-Bit handcrafted pixel grain + subtle relief bump onto untextured solid-color .glb meshes!
+        const hasEmissive = Boolean(m.emissive && m.emissive.getHex() !== 0);
+        if (!m.map && !hasEmissive && 'roughness' in m) {
+          m.map = this.textures.getPixelGrainTexture();
+          if (!m.bumpMap) {
+            m.bumpMap = this.textures.getPixelGrainBump();
+            m.bumpScale = 0.025;
+          }
+          m.needsUpdate = true;
+        }
+        // Keep retro matte 128-Bit voxel feel instead of shiny plastic default PBR
         if (typeof m.roughness === 'number' && m.roughness < 0.75 && !m.roughnessMap) {
-          m.roughness = 0.88;
+          m.roughness = 0.84;
         }
         if (typeof m.metalness === 'number' && m.metalness > 0.2 && !m.metalnessMap) {
           m.metalness = 0.08;

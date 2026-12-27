@@ -81,10 +81,26 @@ function registerSocketHandlers(io, roomManager, repo) {
       ctx.world.setPlayerInput(ctx.player, payload);
     });
 
+    socket.on('player:toggleMount', (payload, cb) => {
+      const ctx = activeContext();
+      if (!ctx) return typeof cb === 'function' && cb({ ok: false, error: 'Not in world.' });
+      const force = typeof payload?.mounted === 'boolean' ? payload.mounted : null;
+      const res = ctx.world.toggleMount(ctx.player, force);
+      if (typeof cb === 'function') cb(res);
+    });
+
+    socket.on('creature:tame', (payload, cb) => {
+      const ctx = activeContext();
+      if (!ctx) return typeof cb === 'function' && cb({ ok: false, error: 'Not in world.' });
+      const res = ctx.world.monsterSystem.tameCreature(ctx.player, String(payload?.uid || ''), Date.now());
+      if (typeof cb === 'function') cb(res);
+    });
+
     // === COMBAT & RESOURCE GATHERING ===
     socket.on('player:attack', (payload, cb) => {
       const ctx = activeContext();
       if (!ctx) return typeof cb === 'function' && cb({ ok: false, error: 'Not in world.' });
+      if (ctx.player.mounted) ctx.player.mounted = false;
       const res = ctx.world.combatSystem.playerAttack(ctx.player, payload || {}, Date.now());
       if (typeof cb === 'function') cb(res);
     });
@@ -92,6 +108,7 @@ function registerSocketHandlers(io, roomManager, repo) {
     socket.on('resource:gather', (payload, cb) => {
       const ctx = activeContext();
       if (!ctx) return typeof cb === 'function' && cb({ ok: false, error: 'Not in world.' });
+      if (ctx.player.mounted) ctx.player.mounted = false;
       const res = ctx.world.resourceSystem.gatherNode(ctx.player, payload?.nodeUid, Date.now());
       if (typeof cb === 'function') cb(res);
     });
@@ -198,6 +215,7 @@ function registerSocketHandlers(io, roomManager, repo) {
     socket.on('building:place', (payload, cb) => {
       const ctx = activeContext();
       if (!ctx) return typeof cb === 'function' && cb({ ok: false, error: 'Not in world.' });
+      if (ctx.player.mounted) ctx.player.mounted = false;
       const res = ctx.world.buildingSystem.placeBuilding(ctx.player, payload || {}, Date.now());
       if (typeof cb === 'function') cb(res);
     });
@@ -260,6 +278,13 @@ function registerSocketHandlers(io, roomManager, repo) {
       if (typeof cb === 'function') cb({ ok: true, message: 'World & character progress saved!' });
     });
 
+    socket.on('world:fastTravel', (payload, cb) => {
+      const ctx = activeContext();
+      if (!ctx) return typeof cb === 'function' && cb({ ok: false, error: 'Not in world.' });
+      const res = ctx.world.fastTravelPlayer(ctx.player, String(payload?.waystoneId || ''));
+      if (typeof cb === 'function') cb(res);
+    });
+
     // === MULTIPLAYER CHAT & UTILITY COMMANDS ===
     socket.on('chat:send', (payload, cb) => {
       const now = Date.now();
@@ -284,14 +309,33 @@ function registerSocketHandlers(io, roomManager, repo) {
         if (cmd === '/help') {
           socket.emit('chat:message', {
             system: true,
-            text: 'Commands: /unstuck, /save, /time day|night (host), /weather clear|rain|snow|fog (host), /boss (host)'
+            text: 'Commands: /mount, /unstuck, /save, /wave [1-4], /time pagi|siang|sore|malam, /dayspeed [sec], /weather clear|rain|snow|fog, /boss (host)'
+          });
+          return typeof cb === 'function' && cb({ ok: true });
+        }
+        if (cmd === '/mount' && player) {
+          const res = room.world.toggleMount(player);
+          socket.emit('chat:message', { system: true, text: res.ok ? res.message : res.error });
+          return typeof cb === 'function' && cb({ ok: true });
+        }
+        if (cmd === '/wave' && room.hostUserId === user.id) {
+          const lanes = arg ? Math.max(1, Math.min(4, Number(arg) || 1)) : null;
+          const res = room.world.monsterSystem.triggerWaveAssault({ portalCount: lanes });
+          socket.emit('chat:message', {
+            system: true,
+            text: res.ok
+              ? `Triggered Wave #${res.waveNumber} (${res.totalIncoming} raiders from ${res.lanes.join(', ')})!`
+              : res.error
           });
           return typeof cb === 'function' && cb({ ok: true });
         }
         if (cmd === '/unstuck' && player) {
           player.x = WORLD_PIXEL_SIZE / 2;
           player.y = WORLD_PIXEL_SIZE / 2;
-          socket.emit('chat:message', { system: true, text: 'Returned safely to the Green Forest spawn plaza.' });
+          player.mounted = false;
+          player.currentBiome = 'green_forest';
+          room.world._streamNearbyChunksForPlayer(player);
+          socket.emit('chat:message', { system: true, text: 'Returned safely to the Central Base (512, 512).' });
           return typeof cb === 'function' && cb({ ok: true });
         }
         if (cmd === '/save') {
@@ -300,9 +344,20 @@ function registerSocketHandlers(io, roomManager, repo) {
           return typeof cb === 'function' && cb({ ok: true });
         }
         if (cmd === '/time' && room.hostUserId === user.id) {
-          if (arg === 'night') room.world.survivalSystem.timeOfDay = 0.76;
-          else if (arg === 'day') room.world.survivalSystem.timeOfDay = 0.32;
-          io.to(room.code).emit('chat:message', { system: true, text: `Host changed time to ${arg || 'day'}.` });
+          const t = String(arg || '').toLowerCase();
+          if (t === 'pagi' || t === 'dawn' || t === 'morning') room.world.survivalSystem.timeOfDay = 0.25;
+          else if (t === 'siang' || t === 'day') room.world.survivalSystem.timeOfDay = 0.46;
+          else if (t === 'sore' || t === 'dusk') room.world.survivalSystem.timeOfDay = 0.72;
+          else if (t === 'malam' || t === 'night') room.world.survivalSystem.timeOfDay = 0.84;
+          io.to(room.code).emit('chat:message', { system: true, text: `Host changed time to ${t || 'siang'} (${room.world.survivalSystem.getTimeLabel()}).` });
+          return typeof cb === 'function' && cb({ ok: true });
+        }
+        if (cmd === '/dayspeed' && room.hostUserId === user.id) {
+          const sec = Math.max(120, Math.min(3600, Number(arg) || 1440));
+          room.settings.dayLengthSec = sec;
+          room.world.survivalSystem.dayLengthSec = sec;
+          const mins = Math.round(sec / 60);
+          io.to(room.code).emit('chat:message', { system: true, text: `Host set day duration to ${sec}s (~${mins} menit per hari).` });
           return typeof cb === 'function' && cb({ ok: true });
         }
         if (cmd === '/weather' && room.hostUserId === user.id) {

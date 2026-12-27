@@ -4,12 +4,22 @@ import type { ChunkData } from '../core/types.ts';
 import type { TextureFactory } from '../core/TextureFactory.ts';
 
 /**
- * 128-Bit HD Voxel Chunk Manager using THREE.InstancedMesh per tile & prop type.
- * Renders:
- * - 128x128 PBR relief terrain with anti-repetition organic tint & rotation variance
- * - 3-Layer Shoreline Foam strips automatically hugging water-to-land borders
- * - Environmental storytelling landmarks: glowing roadside wooden lanterns along stone roads,
- *   bioluminescent swamp mushrooms, glacial frost crystals, and multi-tone grass & wildflowers.
+ * 128-Bit HD Living Environment & Autotile Chunk Manager (THREE.InstancedMesh per layer).
+ *
+ * Delivers dense, handcrafted 3D visual richness across EVERY biome & tileset at 60 FPS:
+ * - Organic 128×128 PBR relief terrain with anti-repetition tinting, rotation & subtle micro-elevation
+ * - Automatic 3D Wooden Bridge Guardrails & Posts wherever stone roads cross water/moats
+ * - Automatic 3D Cobblestone Road Curbs along road-to-land borders
+ * - 3D Sculpted Castle Battlements / Crown Merlons on Ruined City & Citadel Walls (`tile_10`)
+ * - 3D Physical Metallic Iron Spikes on Dungeon Trap tiles (`tile_11`)
+ * - 3-Layer Animated Shoreline Foam + Floating Water Lily Pads + Pink Lotus + Cattail Reeds
+ * - Rich Biome Props across ALL 5 Biomes:
+ *     • Meadow (`tile_0`): Multi-tone grass tufts, 4-color wildflowers & smooth pebbles
+ *     • Forest (`tile_1`): Lush 3D woodland ferns, fallen mossy logs & glowing toadstools
+ *     • Desert / Ruined City (`tile_3`): Sandstone boulders, dry desert scrub & broken pillars
+ *     • Snow Mountain (`tile_5/6`): Glacial crystal clusters, frost boulders & snowdrifts
+ *     • Misty Swamp (`tile_7/8`): Bioluminescent mushrooms, cattails & toxic shoreline foam
+ *     • Ancient Dungeon (`tile_9`): Flickering Arcane Purple Braziers & carved stone rubble
  */
 export class ChunkManager {
   private readonly scene: THREE.Scene;
@@ -18,19 +28,45 @@ export class ChunkManager {
   private readonly chunkTiles = new Map<string, number[]>();
   private clock = 0;
 
+  // Shared lightweight geometries (instanced across every chunk -> minimal draw calls!)
   private readonly unitBoxGeo = new THREE.BoxGeometry(1, 1, 1);
   private readonly wallBoxGeo = new THREE.BoxGeometry(1, 2.2, 1);
-  private readonly tuftGeo = new THREE.BoxGeometry(0.15, 0.24, 0.15);
-  private readonly foamStripGeo = new THREE.BoxGeometry(0.98, 0.04, 0.14);
+  private readonly merlonGeo = new THREE.BoxGeometry(0.42, 0.34, 0.42);
+  private readonly curbGeo = new THREE.BoxGeometry(0.98, 0.11, 0.14);
+  private readonly railBarGeo = new THREE.BoxGeometry(1.02, 0.10, 0.10);
+  private readonly railPostGeo = new THREE.BoxGeometry(0.14, 0.68, 0.14);
+  private readonly tuftGeo = new THREE.BoxGeometry(0.15, 0.26, 0.15);
+  private readonly fernGeo = new THREE.BoxGeometry(0.46, 0.16, 0.14);
+  private readonly logGeo = new THREE.CylinderGeometry(0.13, 0.15, 0.86, 6);
+  private readonly pebbleGeo = new THREE.DodecahedronGeometry(0.14, 0);
+  private readonly pillarGeo = new THREE.CylinderGeometry(0.18, 0.22, 0.95, 6);
+  private readonly reedGeo = new THREE.CylinderGeometry(0.035, 0.045, 0.72, 5);
+  private readonly lilyGeo = new THREE.CylinderGeometry(0.28, 0.28, 0.035, 7);
+  private readonly spikeGeo = new THREE.ConeGeometry(0.09, 0.36, 4);
+  private readonly foamStripGeo = new THREE.BoxGeometry(0.98, 0.04, 0.15);
   private readonly postGeo = new THREE.BoxGeometry(0.14, 1.35, 0.14);
   private readonly lampGeo = new THREE.BoxGeometry(0.24, 0.24, 0.24);
-  private readonly crystalGeo = new THREE.OctahedronGeometry(0.18, 0);
+  private readonly crystalGeo = new THREE.OctahedronGeometry(0.19, 0);
+  private readonly brazierBaseGeo = new THREE.CylinderGeometry(0.24, 0.30, 0.56, 6);
 
+  // Shared PBR Materials
   private readonly grassTuftMat = new THREE.MeshStandardMaterial({ color: 0x4ca647, roughness: 0.9 });
-  private readonly flowerMat = new THREE.MeshStandardMaterial({ color: 0xfde047, roughness: 0.85 });
+  private readonly fernMat = new THREE.MeshStandardMaterial({ color: 0x2f8540, roughness: 0.88 });
+  private readonly flowerMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.82 });
   private readonly foamMat = new THREE.MeshBasicMaterial({ color: 0xdff8ff, transparent: true, opacity: 0.62 });
   private readonly poisonFoamMat = new THREE.MeshBasicMaterial({ color: 0xd9f99d, transparent: true, opacity: 0.58 });
-  private readonly postMat = new THREE.MeshStandardMaterial({ color: 0x5c381c, roughness: 0.9 });
+  private readonly postMat = new THREE.MeshStandardMaterial({ color: 0x6b4122, roughness: 0.88 });
+  private readonly curbMat = new THREE.MeshStandardMaterial({ color: 0x878379, roughness: 0.9 });
+  private readonly wallCapMat = new THREE.MeshStandardMaterial({ color: 0x3b334a, roughness: 0.84, metalness: 0.08 });
+  private readonly mossyLogMat = new THREE.MeshStandardMaterial({ color: 0x5c3e26, roughness: 0.92 });
+  private readonly pebbleMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.88 });
+  private readonly scrubMat = new THREE.MeshStandardMaterial({ color: 0xa17e3c, roughness: 0.92 });
+  private readonly ruinPillarMat = new THREE.MeshStandardMaterial({ color: 0xc9b081, roughness: 0.86 });
+  private readonly reedMat = new THREE.MeshStandardMaterial({ color: 0x4d7c3f, roughness: 0.88 });
+  private readonly lilyMat = new THREE.MeshStandardMaterial({ color: 0x2d8a42, roughness: 0.78 });
+  private readonly lotusMat = new THREE.MeshStandardMaterial({ color: 0xf472b6, emissive: 0x9d174d, emissiveIntensity: 0.25, roughness: 0.6 });
+  private readonly spikeMat = new THREE.MeshStandardMaterial({ color: 0xcbd5e1, roughness: 0.35, metalness: 0.65 });
+  private readonly brazierStoneMat = new THREE.MeshStandardMaterial({ color: 0x312a3d, roughness: 0.82 });
   private readonly lampGlowMat = new THREE.MeshStandardMaterial({
     color: 0xfef08a,
     emissive: 0xf59e0b,
@@ -42,6 +78,12 @@ export class ChunkManager {
     emissive: 0x84cc16,
     emissiveIntensity: 1.2,
     roughness: 0.5
+  });
+  private readonly arcaneGlowMat = new THREE.MeshStandardMaterial({
+    color: 0xe879f9,
+    emissive: 0x9333ea,
+    emissiveIntensity: 1.35,
+    roughness: 0.35
   });
   private readonly frostCrystalMat = new THREE.MeshStandardMaterial({
     color: 0xbae6fd,
@@ -72,11 +114,23 @@ export class ChunkManager {
     const buckets = new Map<number, Array<{ x: number; z: number; gx: number; gz: number }>>();
     const tufts: Array<{ x: number; z: number; h: number }> = [];
     const flowers: Array<{ x: number; z: number; h: number }> = [];
+    const ferns: Array<{ x: number; z: number; h: number }> = [];
+    const logs: Array<{ x: number; z: number; h: number }> = [];
+    const pebbles: Array<{ x: number; z: number; h: number; colorHex: number }> = [];
+    const scrubs: Array<{ x: number; z: number; h: number }> = [];
+    const ruinPillars: Array<{ x: number; z: number; h: number }> = [];
+    const reeds: Array<{ x: number; z: number; h: number }> = [];
+    const lilies: Array<{ x: number; z: number; h: number; hasLotus: boolean }> = [];
+    const wallCaps: Array<{ x: number; z: number; h: number }> = [];
+    const roadCurbs: Array<{ x: number; z: number; rotY: number }> = [];
+    const bridgeRails: Array<{ x: number; z: number; rotY: number }> = [];
+    const trapSpikes: Array<{ x: number; z: number }> = [];
     const waterFoams: Array<{ x: number; z: number; rotY: number }> = [];
     const poisonFoams: Array<{ x: number; z: number; rotY: number }> = [];
     const roadLanterns: Array<{ x: number; z: number }> = [];
     const swampMushrooms: Array<{ x: number; z: number; s: number }> = [];
     const frostShards: Array<{ x: number; z: number; s: number }> = [];
+    const dungeonBraziers: Array<{ x: number; z: number }> = [];
 
     const startX = chunk.chunkX * CHUNK_TILES;
     const startZ = chunk.chunkY * CHUNK_TILES;
@@ -86,6 +140,13 @@ export class ChunkManager {
       return chunk.tiles[lz * CHUNK_TILES + lx] ?? 0;
     };
     const isLiquid = (id: number): boolean => id === 2 || id === 4 || id === 8;
+
+    const dirs4: Array<[number, number, number, number, number]> = [
+      [0, -1, 0, -0.44, 0],
+      [0, 1, 0, 0.44, 0],
+      [-1, 0, -0.44, 0, Math.PI / 2],
+      [1, 0, 0.44, 0, Math.PI / 2]
+    ];
 
     for (let lz = 0; lz < CHUNK_TILES; lz++) {
       for (let lx = 0; lx < CHUNK_TILES; lx++) {
@@ -103,42 +164,115 @@ export class ChunkManager {
         }
         arr.push({ x: wx, z: wz, gx, gz });
 
-        // 3-Layer Shoreline Foam detection where water meets solid land
+        // 1. Shoreline Foam + Cattail Reeds + Floating Lily Pads on Water/Oasis/Swamp Poison
         if (isLiquid(tileId)) {
           const target = tileId === 8 ? poisonFoams : waterFoams;
-          const dirs: Array<[number, number, number, number, number]> = [
-            [0, -1, 0, -0.43, 0],
-            [0, 1, 0, 0.43, 0],
-            [-1, 0, -0.43, 0, Math.PI / 2],
-            [1, 0, 0.43, 0, Math.PI / 2]
-          ];
-          for (const [dx, dz, ox, oz, rotY] of dirs) {
+          let touchesLand = false;
+          for (const [dx, dz, ox, oz, rotY] of dirs4) {
             const nb = tileAt(lx + dx, lz + dz);
             if (nb !== -1 && !isLiquid(nb)) {
+              touchesLand = true;
               target.push({ x: wx + ox, z: wz + oz, rotY });
+              // Tall aquatic cattail reeds on natural grassy/muddy shorelines
+              if ((nb === 0 || nb === 1 || nb === 7 || nb === 3) && h % 7 === 2) {
+                reeds.push({ x: wx + ox * 1.15, z: wz + oz * 1.15, h });
+              }
             }
+          }
+          if (!touchesLand && (tileId === 2 || tileId === 4) && h % 27 === 4) {
+            lilies.push({ x: wx + ((h % 5) - 2) * 0.08, z: wz + (((h >> 3) % 5) - 2) * 0.08, h, hasLotus: h % 54 === 4 });
           }
         }
 
-        // Lush Meadow Grass tufts & multi-colored tiny wildflowers
+        // 2. Meadow Grass (`tile_0`): Lush tufts, multi-colored wildflowers & scattered stones
         if (tileId === 0) {
-          if (h % 14 === 1 || h % 14 === 2) tufts.push({ x: wx + ((h % 7) - 3) * 0.08, z: wz + (((h >> 3) % 7) - 3) * 0.08, h });
-          else if (h % 26 === 3) flowers.push({ x: wx - 0.18, z: wz + 0.14, h });
+          if (h % 11 === 1 || h % 11 === 2) {
+            tufts.push({ x: wx + ((h % 7) - 3) * 0.08, z: wz + (((h >> 3) % 7) - 3) * 0.08, h });
+          } else if (h % 21 === 3) {
+            flowers.push({ x: wx - 0.16, z: wz + 0.14, h });
+          } else if (h % 47 === 11) {
+            pebbles.push({ x: wx + 0.14, z: wz - 0.12, h, colorHex: 0x9ca3af });
+          }
         }
-        // Roadside Warm Wooden Lanterns along Flagstone Roads (only on road edges!)
-        else if (tileId === 12 && h % 29 === 5) {
-          const edgeL = tileAt(lx - 1, lz) !== 12 && tileAt(lx - 1, lz) !== -1 && !isLiquid(tileAt(lx - 1, lz));
-          const edgeR = tileAt(lx + 1, lz) !== 12 && tileAt(lx + 1, lz) !== -1 && !isLiquid(tileAt(lx + 1, lz));
-          if (edgeL) roadLanterns.push({ x: wx - 0.46, z: wz });
-          else if (edgeR) roadLanterns.push({ x: wx + 0.46, z: wz });
+        // 3. Deep Forest Floor (`tile_1`): Lush 3D Ferns, Fallen Mossy Logs & Woodland Pebbles!
+        else if (tileId === 1) {
+          if (h % 13 === 2 || h % 13 === 5) {
+            ferns.push({ x: wx + ((h % 5) - 2) * 0.09, z: wz + (((h >> 2) % 5) - 2) * 0.09, h });
+          } else if (h % 43 === 9) {
+            logs.push({ x: wx, z: wz, h });
+          } else if (h % 31 === 4) {
+            pebbles.push({ x: wx - 0.15, z: wz + 0.15, h, colorHex: 0x6b7280 });
+          } else if (h % 37 === 7) {
+            flowers.push({ x: wx + 0.15, z: wz + 0.1, h });
+          }
         }
-        // Bioluminescent Swamp Mushrooms
-        else if (tileId === 7 && h % 22 === 7) {
-          swampMushrooms.push({ x: wx + 0.16, z: wz - 0.14, s: 0.75 + (h % 5) * 0.12 });
+        // 4. Desert & Abandoned City (`tile_3`): Sandstone Boulders, Dry Scrub & Broken Ruin Pillars!
+        else if (tileId === 3) {
+          if (h % 24 === 6) {
+            scrubs.push({ x: wx + ((h % 5) - 2) * 0.08, z: wz - 0.1, h });
+          } else if (h % 29 === 12) {
+            pebbles.push({ x: wx + 0.12, z: wz + 0.14, h, colorHex: 0xd4a86a });
+          } else if (h % 89 === 17) {
+            ruinPillars.push({ x: wx, z: wz, h });
+          }
         }
-        // Glacial Snow & Ice Shards
-        else if ((tileId === 5 || tileId === 6) && h % 28 === 9) {
-          frostShards.push({ x: wx - 0.15, z: wz + 0.15, s: 0.75 + (h % 5) * 0.14 });
+        // 5. Snow Mountain & Ice (`tile_5`, `tile_6`): Glacial Crystals & Frosted Mountain Stones
+        else if (tileId === 5 || tileId === 6) {
+          if (h % 23 === 9) {
+            frostShards.push({ x: wx - 0.15, z: wz + 0.15, s: 0.78 + (h % 5) * 0.14 });
+          } else if (tileId === 5 && h % 31 === 14) {
+            pebbles.push({ x: wx + 0.16, z: wz - 0.14, h, colorHex: 0xcbd5e1 });
+          }
+        }
+        // 6. Misty Swamp Mud (`tile_7`): Bioluminescent Mushrooms, Ferns & Mossy Driftwood
+        else if (tileId === 7) {
+          if (h % 18 === 7) {
+            swampMushrooms.push({ x: wx + 0.16, z: wz - 0.14, s: 0.78 + (h % 5) * 0.13 });
+          } else if (h % 27 === 3) {
+            ferns.push({ x: wx - 0.12, z: wz + 0.12, h });
+          } else if (h % 61 === 11) {
+            logs.push({ x: wx, z: wz, h });
+          }
+        }
+        // 7. Ancient Dungeon Floor (`tile_9`): Flickering Arcane Purple Braziers & Carved Stone Rubble
+        else if (tileId === 9) {
+          if (h % 47 === 13) {
+            // Place glowing braziers near dungeon walls or along open hallways cleanly
+            const nearWall = dirs4.some(([dx, dz]) => tileAt(lx + dx, lz + dz) === 10);
+            if (nearWall || h % 94 === 13) dungeonBraziers.push({ x: wx, z: wz });
+          } else if (h % 33 === 5) {
+            pebbles.push({ x: wx - 0.14, z: wz + 0.16, h, colorHex: 0x5b5270 });
+          }
+        }
+        // 8. Dungeon & Ruined City Walls (`tile_10`): Sculpted Battlement Merlons on Top!
+        else if (tileId === 10) {
+          if ((gx + gz) % 2 === 0) {
+            wallCaps.push({ x: wx, z: wz, h });
+          }
+        }
+        // 9. Dungeon Spike Traps (`tile_11`): 4 Physical 3D Gleaming Iron Spikes!
+        else if (tileId === 11) {
+          trapSpikes.push({ x: wx, z: wz });
+        }
+        // 10. Stone Roads & Bridges (`tile_12`): Automatic Bridge Guardrails + Road Curbs + Lanterns!
+        else if (tileId === 12) {
+          for (const [dx, dz, ox, oz, rotY] of dirs4) {
+            const nb = tileAt(lx + dx, lz + dz);
+            if (nb === -1 || nb === 12) continue;
+            if (isLiquid(nb)) {
+              // Stone highway crossing water -> automatic 3D Wooden Bridge Railing!
+              bridgeRails.push({ x: wx + ox, z: wz + oz, rotY });
+            } else if (nb !== 10) {
+              // Road bordering natural terrain -> crisp 3D Cobblestone Curbstone!
+              roadCurbs.push({ x: wx + ox * 1.02, z: wz + oz * 1.02, rotY });
+            }
+          }
+          if (h % 24 === 5) {
+            const edgeL = tileAt(lx - 1, lz) !== 12 && tileAt(lx - 1, lz) !== -1 && !isLiquid(tileAt(lx - 1, lz));
+            const edgeR = tileAt(lx + 1, lz) !== 12 && tileAt(lx + 1, lz) !== -1 && !isLiquid(tileAt(lx + 1, lz));
+            if (edgeL) roadLanterns.push({ x: wx - 0.46, z: wz });
+            else if (edgeR) roadLanterns.push({ x: wx + 0.46, z: wz });
+          }
         }
       }
     }
@@ -148,9 +282,11 @@ export class ChunkManager {
     const organicRotateTiles = new Set([0, 1, 3, 5, 7]);
     const tintedTerrainTiles = new Set([0, 1, 3, 5, 7, 9, 12]);
 
+    // === BASE TERRAIN & WALL VOXEL INSTANCES ===
     for (const [tileId, positions] of buckets.entries()) {
       const isWall = tileId === 10;
       const isWater = isLiquid(tileId);
+      const isRoad = tileId === 12;
       const geo = isWall ? this.wallBoxGeo : this.unitBoxGeo;
       const mat = this.textures.getVoxelMaterial(`tile_${tileId}`);
 
@@ -165,7 +301,9 @@ export class ChunkManager {
       for (let i = 0; i < positions.length; i++) {
         const { x, z, gx, gz } = positions[i];
         const h = this._tileHash(gx, gz);
-        const y = isWall ? 0.6 : isWater ? -0.68 : -0.5;
+        // Subtle organic micro-elevation (±0.025 on natural ground, +0.025 crisp flagstone roads!)
+        const microY = isWall || isWater || isRoad || tileId === 9 || tileId === 11 ? 0 : ((h % 11) - 5) * 0.005;
+        const y = isWall ? 0.6 : isWater ? -0.68 : isRoad ? -0.475 : -0.5 + microY;
         dummy.position.set(x, y, z);
         dummy.rotation.set(0, doRot ? (h % 4) * (Math.PI / 2) : 0, 0);
         dummy.scale.set(1, 1, 1);
@@ -173,8 +311,7 @@ export class ChunkManager {
         inst.setMatrixAt(i, dummy.matrix);
 
         if (doTint) {
-          // Subtle anti-repetition organic value variation (±4.5%) so large meadows look handcrafted!
-          const shade = 0.955 + (h % 100) * 0.0009;
+          const shade = 0.948 + (h % 100) * 0.00105;
           tmpColor.setRGB(shade, shade, shade);
           inst.setColorAt(i, tmpColor);
         }
@@ -185,7 +322,85 @@ export class ChunkManager {
       group.add(inst);
     }
 
-    // 3-Layer Shoreline Foam Strips
+    // === 3D SCULPTED WALL BATTLEMENTS / MERLONS (Abandoned City & Citadel Fortress) ===
+    if (wallCaps.length > 0) {
+      const caps = new THREE.InstancedMesh(this.merlonGeo, this.wallCapMat, wallCaps.length);
+      caps.castShadow = true;
+      caps.receiveShadow = true;
+      for (let i = 0; i < wallCaps.length; i++) {
+        dummy.position.set(wallCaps[i].x, 1.85, wallCaps[i].z);
+        dummy.rotation.set(0, 0, 0);
+        dummy.scale.set(1.2, 0.9 + (wallCaps[i].h % 3) * 0.12, 1.2);
+        dummy.updateMatrix();
+        caps.setMatrixAt(i, dummy.matrix);
+      }
+      caps.instanceMatrix.needsUpdate = true;
+      caps.computeBoundingSphere();
+      group.add(caps);
+    }
+
+    // === 3D AUTOMATIC WOODEN BRIDGE GUARDRAILS & POSTS ===
+    if (bridgeRails.length > 0) {
+      const bars = new THREE.InstancedMesh(this.railBarGeo, this.postMat, bridgeRails.length);
+      const posts = new THREE.InstancedMesh(this.railPostGeo, this.postMat, bridgeRails.length);
+      bars.castShadow = true;
+      posts.castShadow = true;
+      for (let i = 0; i < bridgeRails.length; i++) {
+        const br = bridgeRails[i];
+        dummy.position.set(br.x, 0.54, br.z);
+        dummy.rotation.set(0, br.rotY, 0);
+        dummy.scale.set(1, 1, 1);
+        dummy.updateMatrix();
+        bars.setMatrixAt(i, dummy.matrix);
+
+        dummy.position.set(br.x, 0.34, br.z);
+        dummy.updateMatrix();
+        posts.setMatrixAt(i, dummy.matrix);
+      }
+      bars.instanceMatrix.needsUpdate = true;
+      posts.instanceMatrix.needsUpdate = true;
+      bars.computeBoundingSphere();
+      posts.computeBoundingSphere();
+      group.add(bars, posts);
+    }
+
+    // === 3D COBBLESTONE ROAD CURBSTONES ===
+    if (roadCurbs.length > 0) {
+      const curbs = new THREE.InstancedMesh(this.curbGeo, this.curbMat, roadCurbs.length);
+      curbs.receiveShadow = true;
+      for (let i = 0; i < roadCurbs.length; i++) {
+        const c = roadCurbs[i];
+        dummy.position.set(c.x, 0.025, c.z);
+        dummy.rotation.set(0, c.rotY, 0);
+        dummy.scale.set(1, 1, 1);
+        dummy.updateMatrix();
+        curbs.setMatrixAt(i, dummy.matrix);
+      }
+      curbs.instanceMatrix.needsUpdate = true;
+      curbs.computeBoundingSphere();
+      group.add(curbs);
+    }
+
+    // === 3D PHYSICAL DUNGEON SPIKE TRAPS (`tile_11`) ===
+    if (trapSpikes.length > 0) {
+      const spikes = new THREE.InstancedMesh(this.spikeGeo, this.spikeMat, trapSpikes.length * 4);
+      const offsets: Array<[number, number]> = [[-0.22, -0.22], [0.22, -0.22], [-0.22, 0.22], [0.22, 0.22]];
+      let idx = 0;
+      for (const tp of trapSpikes) {
+        for (const [ox, oz] of offsets) {
+          dummy.position.set(tp.x + ox, 0.16, tp.z + oz);
+          dummy.rotation.set(0, 0, 0);
+          dummy.scale.set(1, 1, 1);
+          dummy.updateMatrix();
+          spikes.setMatrixAt(idx++, dummy.matrix);
+        }
+      }
+      spikes.instanceMatrix.needsUpdate = true;
+      spikes.computeBoundingSphere();
+      group.add(spikes);
+    }
+
+    // === 3-LAYER SHORELINE FOAM STRIPS ===
     const addFoams = (list: Array<{ x: number; z: number; rotY: number }>, mat: THREE.Material) => {
       if (list.length === 0) return;
       const mesh = new THREE.InstancedMesh(this.foamStripGeo, mat, list.length);
@@ -203,7 +418,57 @@ export class ChunkManager {
     addFoams(waterFoams, this.foamMat);
     addFoams(poisonFoams, this.poisonFoamMat);
 
-    // Roadside Glowing Wooden Lantern Posts
+    // === FLOATING WATER LILY PADS & PINK LOTUS BLOSSOMS ===
+    if (lilies.length > 0) {
+      const padMesh = new THREE.InstancedMesh(this.lilyGeo, this.lilyMat, lilies.length);
+      const lotuses = lilies.filter((l) => l.hasLotus);
+      for (let i = 0; i < lilies.length; i++) {
+        const l = lilies[i];
+        dummy.position.set(l.x, -0.16, l.z);
+        dummy.rotation.set(0, (l.h % 7) * 0.9, 0);
+        const sc = 0.8 + (l.h % 4) * 0.14;
+        dummy.scale.set(sc, 1, sc);
+        dummy.updateMatrix();
+        padMesh.setMatrixAt(i, dummy.matrix);
+      }
+      padMesh.instanceMatrix.needsUpdate = true;
+      padMesh.computeBoundingSphere();
+      group.add(padMesh);
+
+      if (lotuses.length > 0) {
+        const lotMesh = new THREE.InstancedMesh(this.crystalGeo, this.lotusMat, lotuses.length);
+        for (let i = 0; i < lotuses.length; i++) {
+          dummy.position.set(lotuses[i].x, -0.07, lotuses[i].z);
+          dummy.rotation.set(0, i * 0.8, 0);
+          dummy.scale.set(0.62, 0.45, 0.62);
+          dummy.updateMatrix();
+          lotMesh.setMatrixAt(i, dummy.matrix);
+        }
+        lotMesh.instanceMatrix.needsUpdate = true;
+        lotMesh.computeBoundingSphere();
+        group.add(lotMesh);
+      }
+    }
+
+    // === SHORELINE CATTAIL REEDS ===
+    if (reeds.length > 0) {
+      const reedMesh = new THREE.InstancedMesh(this.reedGeo, this.reedMat, reeds.length * 2);
+      let idx = 0;
+      for (const r of reeds) {
+        for (let k = 0; k < 2; k++) {
+          dummy.position.set(r.x + (k === 0 ? -0.08 : 0.08), 0.24, r.z + (k === 0 ? 0.06 : -0.06));
+          dummy.rotation.set((k === 0 ? 0.08 : -0.08), r.h * 0.1, (k === 0 ? -0.1 : 0.1));
+          dummy.scale.set(1, 0.85 + (r.h % 4) * 0.15, 1);
+          dummy.updateMatrix();
+          reedMesh.setMatrixAt(idx++, dummy.matrix);
+        }
+      }
+      reedMesh.instanceMatrix.needsUpdate = true;
+      reedMesh.computeBoundingSphere();
+      group.add(reedMesh);
+    }
+
+    // === ROADSIDE GLOWING WOODEN LANTERN POSTS ===
     if (roadLanterns.length > 0) {
       const posts = new THREE.InstancedMesh(this.postGeo, this.postMat, roadLanterns.length);
       const lamps = new THREE.InstancedMesh(this.lampGeo, this.lampGlowMat, roadLanterns.length);
@@ -227,7 +492,126 @@ export class ChunkManager {
       group.add(posts, lamps);
     }
 
-    // Bioluminescent Swamp Mushrooms
+    // === ANCIENT DUNGEON FLICKERING PURPLE ARCANE BRAZIERS ===
+    if (dungeonBraziers.length > 0) {
+      const bases = new THREE.InstancedMesh(this.brazierBaseGeo, this.brazierStoneMat, dungeonBraziers.length);
+      const flames = new THREE.InstancedMesh(this.crystalGeo, this.arcaneGlowMat, dungeonBraziers.length);
+      bases.castShadow = true;
+      for (let i = 0; i < dungeonBraziers.length; i++) {
+        const b = dungeonBraziers[i];
+        dummy.position.set(b.x, 0.28, b.z);
+        dummy.rotation.set(0, 0, 0);
+        dummy.scale.set(1, 1, 1);
+        dummy.updateMatrix();
+        bases.setMatrixAt(i, dummy.matrix);
+
+        dummy.position.set(b.x, 0.72, b.z);
+        dummy.rotation.set(0, i * 0.7, 0);
+        dummy.scale.set(0.95, 1.35, 0.95);
+        dummy.updateMatrix();
+        flames.setMatrixAt(i, dummy.matrix);
+      }
+      bases.instanceMatrix.needsUpdate = true;
+      flames.instanceMatrix.needsUpdate = true;
+      bases.computeBoundingSphere();
+      flames.computeBoundingSphere();
+      group.add(bases, flames);
+    }
+
+    // === DEEP FOREST FERNS & FALLEN MOSSY LOGS ===
+    if (ferns.length > 0) {
+      const fernMesh = new THREE.InstancedMesh(this.fernGeo, this.fernMat, ferns.length * 2);
+      let idx = 0;
+      for (const f of ferns) {
+        for (let k = 0; k < 2; k++) {
+          dummy.position.set(f.x, 0.10, f.z);
+          dummy.rotation.set(0.18, (f.h % 6) * 0.5 + k * (Math.PI / 2), 0);
+          const sc = 0.85 + (f.h % 4) * 0.14;
+          dummy.scale.set(sc, sc, sc);
+          dummy.updateMatrix();
+          fernMesh.setMatrixAt(idx++, dummy.matrix);
+        }
+      }
+      fernMesh.instanceMatrix.needsUpdate = true;
+      fernMesh.computeBoundingSphere();
+      group.add(fernMesh);
+    }
+
+    if (logs.length > 0) {
+      const logMesh = new THREE.InstancedMesh(this.logGeo, this.mossyLogMat, logs.length);
+      logMesh.castShadow = true;
+      logMesh.receiveShadow = true;
+      for (let i = 0; i < logs.length; i++) {
+        const l = logs[i];
+        dummy.position.set(l.x, 0.13, l.z);
+        dummy.rotation.set(Math.PI / 2, (l.h % 8) * 0.4, 0);
+        dummy.scale.set(1, 0.85 + (l.h % 4) * 0.12, 1);
+        dummy.updateMatrix();
+        logMesh.setMatrixAt(i, dummy.matrix);
+      }
+      logMesh.instanceMatrix.needsUpdate = true;
+      logMesh.computeBoundingSphere();
+      group.add(logMesh);
+    }
+
+    // === DESERT DRY SCRUB & BROKEN RUINED PILLARS ===
+    if (scrubs.length > 0) {
+      const scrubMesh = new THREE.InstancedMesh(this.tuftGeo, this.scrubMat, scrubs.length * 2);
+      let idx = 0;
+      for (const sc of scrubs) {
+        for (let k = 0; k < 2; k++) {
+          dummy.position.set(sc.x + (k === 0 ? -0.06 : 0.06), 0.14, sc.z);
+          dummy.rotation.set(0.25 * (k === 0 ? 1 : -1), sc.h * 0.3 + k, 0.25 * (k === 0 ? -1 : 1));
+          dummy.scale.set(1.1, 1.25, 1.1);
+          dummy.updateMatrix();
+          scrubMesh.setMatrixAt(idx++, dummy.matrix);
+        }
+      }
+      scrubMesh.instanceMatrix.needsUpdate = true;
+      scrubMesh.computeBoundingSphere();
+      group.add(scrubMesh);
+    }
+
+    if (ruinPillars.length > 0) {
+      const pilMesh = new THREE.InstancedMesh(this.pillarGeo, this.ruinPillarMat, ruinPillars.length);
+      pilMesh.castShadow = true;
+      pilMesh.receiveShadow = true;
+      for (let i = 0; i < ruinPillars.length; i++) {
+        const p = ruinPillars[i];
+        const hScale = 0.65 + (p.h % 5) * 0.22;
+        dummy.position.set(p.x, 0.45 * hScale, p.z);
+        dummy.rotation.set(0, (p.h % 6) * 0.5, (p.h % 3 === 0 ? 0.12 : 0));
+        dummy.scale.set(1, hScale, 1);
+        dummy.updateMatrix();
+        pilMesh.setMatrixAt(i, dummy.matrix);
+      }
+      pilMesh.instanceMatrix.needsUpdate = true;
+      pilMesh.computeBoundingSphere();
+      group.add(pilMesh);
+    }
+
+    // === SCATTERED BIOME PEBBLES & BOULDERS ===
+    if (pebbles.length > 0) {
+      const pebMesh = new THREE.InstancedMesh(this.pebbleGeo, this.pebbleMat, pebbles.length);
+      pebMesh.receiveShadow = true;
+      for (let i = 0; i < pebbles.length; i++) {
+        const p = pebbles[i];
+        const sc = 0.75 + (p.h % 5) * 0.22;
+        dummy.position.set(p.x, 0.08 * sc, p.z);
+        dummy.rotation.set(p.h * 0.1, p.h * 0.2, 0);
+        dummy.scale.set(sc * 1.2, sc * 0.65, sc);
+        dummy.updateMatrix();
+        pebMesh.setMatrixAt(i, dummy.matrix);
+        tmpColor.setHex(p.colorHex);
+        pebMesh.setColorAt(i, tmpColor);
+      }
+      pebMesh.instanceMatrix.needsUpdate = true;
+      if (pebMesh.instanceColor) pebMesh.instanceColor.needsUpdate = true;
+      pebMesh.computeBoundingSphere();
+      group.add(pebMesh);
+    }
+
+    // === BIOLUMINESCENT SWAMP MUSHROOMS ===
     if (swampMushrooms.length > 0) {
       const mush = new THREE.InstancedMesh(this.crystalGeo, this.swampGlowMat, swampMushrooms.length);
       for (let i = 0; i < swampMushrooms.length; i++) {
@@ -243,7 +627,7 @@ export class ChunkManager {
       group.add(mush);
     }
 
-    // Glacial Frost Crystals
+    // === GLACIAL FROST CRYSTALS ===
     if (frostShards.length > 0) {
       const shards = new THREE.InstancedMesh(this.crystalGeo, this.frostCrystalMat, frostShards.length);
       for (let i = 0; i < frostShards.length; i++) {
@@ -259,13 +643,13 @@ export class ChunkManager {
       group.add(shards);
     }
 
-    // Instanced 3D voxel grass tufts
+    // === INSTANCED 3D MEADOW GRASS TUFTS ===
     if (tufts.length > 0) {
       const tuftMesh = new THREE.InstancedMesh(this.tuftGeo, this.grassTuftMat, tufts.length);
       for (let i = 0; i < tufts.length; i++) {
-        dummy.position.set(tufts[i].x, 0.1, tufts[i].z);
+        dummy.position.set(tufts[i].x, 0.11, tufts[i].z);
         dummy.rotation.set(0, (i % 4) * 0.5, 0);
-        dummy.scale.set(0.9, 0.8 + (tufts[i].h % 4) * 0.15, 0.9);
+        dummy.scale.set(0.95, 0.8 + (tufts[i].h % 4) * 0.18, 0.95);
         dummy.updateMatrix();
         tuftMesh.setMatrixAt(i, dummy.matrix);
       }
@@ -274,14 +658,14 @@ export class ChunkManager {
       group.add(tuftMesh);
     }
 
-    // Instanced multi-colored tiny wildflowers
+    // === INSTANCED 4-COLOR WILDFLOWERS ===
     if (flowers.length > 0) {
       const flowerMesh = new THREE.InstancedMesh(this.tuftGeo, this.flowerMat, flowers.length);
       const palette = [0xfde047, 0x93c5fd, 0xfef9c3, 0xf9a8d4];
       for (let i = 0; i < flowers.length; i++) {
-        dummy.position.set(flowers[i].x, 0.11, flowers[i].z);
+        dummy.position.set(flowers[i].x, 0.12, flowers[i].z);
         dummy.rotation.set(0, 0.4 * i, 0);
-        dummy.scale.set(0.75, 0.85, 0.75);
+        dummy.scale.set(0.82, 0.92, 0.82);
         dummy.updateMatrix();
         flowerMesh.setMatrixAt(i, dummy.matrix);
         tmpColor.setHex(palette[flowers[i].h % palette.length]);
@@ -314,7 +698,7 @@ export class ChunkManager {
   }
 
   /**
-   * Gently breathes shoreline foam opacity and pulses roadside lantern & swamp mushroom glow!
+   * Gently breathes shoreline foam opacity and pulses roadside lanterns, swamp mushrooms & dungeon braziers!
    */
   update(dtSec: number): void {
     this.clock += dtSec;
@@ -322,6 +706,32 @@ export class ChunkManager {
     this.poisonFoamMat.opacity = 0.44 + Math.cos(this.clock * 1.8) * 0.16;
     this.lampGlowMat.emissiveIntensity = 1.25 + Math.sin(this.clock * 5.2) * 0.25;
     this.swampGlowMat.emissiveIntensity = 0.95 + Math.sin(this.clock * 2.4) * 0.3;
+    this.arcaneGlowMat.emissiveIntensity = 1.15 + Math.sin(this.clock * 4.4) * 0.35;
+  }
+
+  /**
+   * Unloads & disposes distant chunks (> keepRadiusChunks from player) so 1 km² Mount
+   * exploration stays rock-solid 60 FPS with bounded GPU/RAM usage!
+   */
+  pruneDistantChunks(centerX: number, centerZ: number, keepRadiusChunks = 5): number {
+    const pcx = Math.floor(centerX / CHUNK_TILES);
+    const pcz = Math.floor(centerZ / CHUNK_TILES);
+    let removed = 0;
+    for (const [key, group] of this.chunks.entries()) {
+      const [cx, cz] = key.split(',').map(Number);
+      if (Math.abs(cx - pcx) > keepRadiusChunks || Math.abs(cz - pcz) > keepRadiusChunks) {
+        this.scene.remove(group);
+        group.traverse((obj) => {
+          if ((obj as THREE.InstancedMesh).isInstancedMesh) {
+            (obj as THREE.InstancedMesh).dispose();
+          }
+        });
+        this.chunks.delete(key);
+        this.chunkTiles.delete(key);
+        removed++;
+      }
+    }
+    return removed;
   }
 
   clearAll(): void {

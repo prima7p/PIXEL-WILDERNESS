@@ -1,8 +1,96 @@
 /**
- * Biome Monsters (16 types) and 5 Biome Bosses with distinct AI profiles, loot tables, and skills.
+ * Complete 1 km² Ecosystem Roster:
+ * - 8 Passive / Neutral / Tameable Wildlife species (Daytime hunting, Companion Wolf Pet, Wild Horse Mount Upgrade!)
+ * - 18 Aggressive Biome & Elite Monsters (including Forest Spider, Dark Mage, Young Wyvern)
+ * - 5 Colossal Biome Bosses with special AoE skills
+ * - Radius-based Threat Tiers (0-140m, 140-280m, 280-410m, 410-512m) & Day/Night Spawn Pools
  */
 const MONSTERS = {
-  // === GREEN FOREST ===
+  // === PASSIVE / NEUTRAL / TAMEABLE WILDLIFE (DAYTIME ECOSYSTEM) ===
+  rabbit: {
+    id: 'rabbit', name: 'Wild Rabbit', biome: 'green_forest', isBoss: false,
+    disposition: 'passive', timid: true,
+    maxHp: 28, damage: 0, speed: 125, aggroRange: 0, attackRange: 0, attackCooldownMs: 1500,
+    xp: 10, fleeThreshold: 1.0,
+    loot: [
+      { item: 'raw_meat', min: 1, max: 2, chance: 0.95 },
+      { item: 'fiber', min: 1, max: 2, chance: 0.7 }
+    ]
+  },
+  deer: {
+    id: 'deer', name: 'Forest Deer', biome: 'green_forest', isBoss: false,
+    disposition: 'passive', timid: true,
+    maxHp: 54, damage: 0, speed: 138, aggroRange: 0, attackRange: 0, attackCooldownMs: 1500,
+    xp: 20, fleeThreshold: 1.0,
+    loot: [
+      { item: 'raw_meat', min: 2, max: 4, chance: 1.0 },
+      { item: 'fiber', min: 2, max: 3, chance: 0.85 }
+    ]
+  },
+  wild_boar: {
+    id: 'wild_boar', name: 'Wild Boar', biome: 'green_forest', isBoss: false,
+    disposition: 'neutral',
+    maxHp: 96, damage: 15, speed: 108, aggroRange: 240, attackRange: 38, attackCooldownMs: 950,
+    xp: 36, fleeThreshold: 0,
+    loot: [
+      { item: 'raw_meat', min: 2, max: 4, chance: 1.0 },
+      { item: 'fiber', min: 2, max: 4, chance: 0.8 }
+    ]
+  },
+  wolf_pup: {
+    id: 'wolf_pup', name: 'Wild Wolf Pup', biome: 'green_forest', isBoss: false,
+    disposition: 'passive',
+    tameable: { item: 'raw_meat', qty: 1, kind: 'pet', label: 'Tame Wolf Pet (1× Raw Meat)' },
+    maxHp: 110, damage: 18, speed: 138, aggroRange: 230, attackRange: 38, attackCooldownMs: 780,
+    xp: 24, fleeThreshold: 0.5,
+    loot: [
+      { item: 'raw_meat', min: 1, max: 2, chance: 0.9 }
+    ]
+  },
+  wild_horse: {
+    id: 'wild_horse', name: 'Wild Steed', biome: 'green_forest', isBoss: false,
+    disposition: 'passive',
+    tameable: { item: 'berries', qty: 2, kind: 'mount_upgrade', label: 'Tame Dire Steed 12m/s (2× Berries)' },
+    maxHp: 120, damage: 0, speed: 150, aggroRange: 0, attackRange: 0, attackCooldownMs: 1500,
+    xp: 35, fleeThreshold: 1.0,
+    loot: [
+      { item: 'raw_meat', min: 2, max: 4, chance: 0.9 },
+      { item: 'fiber', min: 3, max: 5, chance: 0.9 }
+    ]
+  },
+  frost_bear: {
+    id: 'frost_bear', name: 'Frost Bear', biome: 'snow_mountain', isBoss: false,
+    disposition: 'neutral',
+    maxHp: 215, damage: 26, speed: 94, aggroRange: 260, attackRange: 44, attackCooldownMs: 1150,
+    xp: 82, fleeThreshold: 0,
+    loot: [
+      { item: 'raw_meat', min: 3, max: 5, chance: 1.0 },
+      { item: 'fiber', min: 3, max: 5, chance: 0.85 },
+      { item: 'rare_material', min: 1, max: 1, chance: 0.25 }
+    ]
+  },
+  crystal_lizard: {
+    id: 'crystal_lizard', name: 'Crystal Lizard', biome: 'desert', isBoss: false,
+    disposition: 'passive', timid: true,
+    maxHp: 68, damage: 0, speed: 162, aggroRange: 0, attackRange: 0, attackCooldownMs: 1500,
+    xp: 65, fleeThreshold: 1.0,
+    loot: [
+      { item: 'crystal', min: 2, max: 4, chance: 1.0 },
+      { item: 'gold_ore', min: 2, max: 4, chance: 0.9 }
+    ]
+  },
+  crystal_wisp: {
+    id: 'crystal_wisp', name: 'Crystal Wisp', biome: 'ancient_dungeon', isBoss: false,
+    disposition: 'passive',
+    maxHp: 75, damage: 0, speed: 112, aggroRange: 0, attackRange: 0, attackCooldownMs: 1500,
+    xp: 55, fleeThreshold: 1.0,
+    loot: [
+      { item: 'crystal', min: 2, max: 3, chance: 1.0 },
+      { item: 'rare_material', min: 1, max: 1, chance: 0.45 }
+    ]
+  },
+
+  // === GREEN FOREST (AGGRESSIVE) ===
   slime: {
     id: 'slime', name: 'Forest Slime', biome: 'green_forest', isBoss: false,
     maxHp: 45, damage: 7, speed: 68, aggroRange: 210, attackRange: 34, attackCooldownMs: 1150,
@@ -29,6 +117,16 @@ const MONSTERS = {
     loot: [
       { item: 'raw_meat', min: 1, max: 3, chance: 0.9 },
       { item: 'fiber', min: 1, max: 2, chance: 0.5 }
+    ]
+  },
+  forest_spider: {
+    id: 'forest_spider', name: 'Forest Spider', biome: 'green_forest', isBoss: false,
+    maxHp: 105, damage: 16, speed: 124, aggroRange: 280, attackRange: 38, attackCooldownMs: 860,
+    xp: 52, poisonChance: 0.35, fleeThreshold: 0.08,
+    loot: [
+      { item: 'fiber', min: 3, max: 5, chance: 0.9 },
+      { item: 'slime_gel', min: 1, max: 2, chance: 0.6 },
+      { item: 'iron_ore', min: 1, max: 2, chance: 0.35 }
     ]
   },
 
@@ -120,6 +218,15 @@ const MONSTERS = {
       { item: 'rare_material', min: 1, max: 1, chance: 0.3 }
     ]
   },
+  dark_mage: {
+    id: 'dark_mage', name: 'Dark Mage', biome: 'dark_swamp', isBoss: false,
+    maxHp: 165, damage: 28, speed: 90, aggroRange: 340, attackRange: 145, attackCooldownMs: 1250,
+    xp: 110, fleeThreshold: 0.1,
+    loot: [
+      { item: 'crystal', min: 2, max: 4, chance: 0.8 },
+      { item: 'rare_material', min: 1, max: 1, chance: 0.35 }
+    ]
+  },
 
   // === ANCIENT DUNGEON ===
   skeleton: {
@@ -148,6 +255,16 @@ const MONSTERS = {
     loot: [
       { item: 'crystal', min: 2, max: 5, chance: 0.85 },
       { item: 'rare_material', min: 1, max: 2, chance: 0.45 }
+    ]
+  },
+  young_wyvern: {
+    id: 'young_wyvern', name: 'Young Wyvern', biome: 'ancient_dungeon', isBoss: false,
+    maxHp: 340, damage: 40, speed: 128, aggroRange: 360, attackRange: 56, attackCooldownMs: 1050,
+    xp: 190, fleeThreshold: 0,
+    loot: [
+      { item: 'crystal', min: 3, max: 5, chance: 0.9 },
+      { item: 'gold_ore', min: 3, max: 6, chance: 0.8 },
+      { item: 'rare_material', min: 1, max: 2, chance: 0.6 }
     ]
   },
 
@@ -211,15 +328,26 @@ const MONSTERS = {
   }
 };
 
+// Hostile Monster Pools (used for Night Spawns & Wave Portals!)
 const BIOME_MONSTER_POOLS = {
-  green_forest: ['slime', 'slime', 'goblin', 'wolf'],
-  snow_mountain: ['ice_slime', 'frost_wolf', 'snow_golem'],
+  green_forest: ['slime', 'slime', 'goblin', 'wolf', 'forest_spider'],
+  snow_mountain: ['ice_slime', 'frost_wolf', 'snow_golem', 'young_wyvern'],
   desert: ['scorpion', 'sand_worm', 'desert_raider'],
-  dark_swamp: ['poison_slime', 'swamp_zombie', 'shadow_creature'],
-  ancient_dungeon: ['skeleton', 'dark_knight', 'ancient_guardian']
+  dark_swamp: ['poison_slime', 'swamp_zombie', 'shadow_creature', 'dark_mage'],
+  ancient_dungeon: ['skeleton', 'dark_knight', 'ancient_guardian', 'dark_mage', 'young_wyvern']
+};
+
+// Daytime Passive / Neutral / Tameable Wildlife Pools!
+const DAY_WILDLIFE_POOLS = {
+  green_forest: ['rabbit', 'rabbit', 'deer', 'wild_boar', 'wolf_pup', 'wild_horse'],
+  snow_mountain: ['frost_bear', 'frost_bear', 'crystal_lizard', 'wolf_pup'],
+  desert: ['wild_horse', 'crystal_lizard', 'crystal_lizard', 'deer'],
+  dark_swamp: ['wild_boar', 'crystal_lizard', 'crystal_wisp'],
+  ancient_dungeon: ['crystal_wisp', 'crystal_lizard']
 };
 
 module.exports = {
   MONSTERS,
-  BIOME_MONSTER_POOLS
+  BIOME_MONSTER_POOLS,
+  DAY_WILDLIFE_POOLS
 };

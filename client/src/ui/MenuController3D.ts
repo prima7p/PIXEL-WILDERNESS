@@ -293,7 +293,10 @@ export class MenuController3D {
     const cls = (document.getElementById('select-hero-class') as HTMLSelectElement | null)?.value || 'ranger';
     const tunic = SKIN_HEX[this.selectedSkin] || '#48c774';
     c.imageSmoothingEnabled = false;
-    c.clearRect(0, 0, 64, 64);
+    c.setTransform(1, 0, 0, 1, 0, 0);
+    c.clearRect(0, 0, cv.width, cv.height);
+    c.save();
+    c.scale(cv.width / 64, cv.height / 64);
 
     const px = (x: number, y: number, w: number, h: number, col: string) => {
       c.fillStyle = col;
@@ -301,29 +304,46 @@ export class MenuController3D {
     };
 
     const b = breath ? 1 : 0;
-    // Soft ground shadow
-    px(18, 54, 28, 5, 'rgba(0,0,0,0.45)');
+    // Soft twilight class backdrop + ground shadow
+    const bgHex = cls === 'mage' ? '#2e1065' : cls === 'knight' ? '#1e293b' : cls === 'builder' ? '#451a03' : '#143326';
+    px(0, 0, 64, 64, bgHex);
+    px(4, 4, 56, 26, 'rgba(255,255,255,0.06)');
+    px(18, 54, 28, 5, 'rgba(0,0,0,0.48)');
+    // Selective dark ink silhouette outline
+    px(17, 25 + b, 30, 22, '#0b1120');
+    px(19, 10 + b, 26, 20, '#0b1120');
+    px(20, 44, 10, 12, '#0b1120');
+    px(34, 44, 10, 12, '#0b1120');
     // Boots & legs
     px(22, 44, 7, 11, '#292524');
     px(35, 44, 7, 11, '#292524');
     px(21, 51, 9, 4, '#57361d');
     px(34, 51, 9, 4, '#57361d');
-    // Tunic & armor torso
+    // Tunic & shaded armor torso
     px(19, 27 + b, 26, 18, tunic);
-    px(19, 27 + b, 26, 3, 'rgba(255,255,255,0.28)');
+    px(19, 27 + b, 26, 3, 'rgba(255,255,255,0.32)');
+    px(19, 36 + b, 26, 9, 'rgba(10,16,32,0.22)');
     px(19, 39 + b, 26, 3, '#452714'); // leather belt
     px(29, 39 + b, 6, 3, '#facc15');  // gold buckle
     // Arms
+    px(13, 28 + b, 6, 16, '#0b1120');
+    px(45, 28 + b, 6, 16, '#0b1120');
     px(14, 29 + b, 5, 13, tunic);
     px(45, 29 + b, 5, 13, tunic);
     px(14, 40 + b, 5, 4, '#f4c7a1');
     px(45, 40 + b, 5, 4, '#f4c7a1');
-    // Head & eyes
+    // 3-Tone shaded head & glint eyes
     px(21, 12 + b, 22, 16, '#f4c7a1');
-    px(25, 19 + b, 4, 4, '#0f172a');
-    px(35, 19 + b, 4, 4, '#0f172a');
-    px(26, 20 + b, 1, 1, '#ffffff');
-    px(36, 20 + b, 1, 1, '#ffffff');
+    px(21, 12 + b, 22, 3, '#fde0c2');
+    px(21, 25 + b, 22, 3, '#d69e74');
+    px(22, 22 + b, 2, 2, '#f4a29a');
+    px(40, 22 + b, 2, 2, '#f4a29a');
+    px(25, 18 + b, 4, 4, '#0f172a');
+    px(35, 18 + b, 4, 4, '#0f172a');
+    px(26, 20 + b, 2, 2, cls === 'mage' ? '#c084fc' : '#38bdf8');
+    px(36, 20 + b, 2, 2, cls === 'mage' ? '#c084fc' : '#38bdf8');
+    px(25, 18 + b, 1, 1, '#ffffff');
+    px(35, 18 + b, 1, 1, '#ffffff');
 
     // Class-distinctive headgear & weapon!
     if (cls === 'ranger') {
@@ -351,6 +371,7 @@ export class MenuController3D {
       px(48, 18 + b, 3, 26, '#78350f'); // hammer handle
       px(44, 14 + b, 11, 7, '#cbd5e1'); // hammer head
     }
+    c.restore();
   }
 
   private _bindAuth(): void {

@@ -574,5 +574,6 @@
     "bump_dungeon_128": "bump_dungeon_128.png",
     "bump_water_128": "bump_water_128.png",
     "bump_wood_128": "bump_wood_128.png"
-  }
+  },
+  "_pipeline": "128-Bit Full HD Pixel Art & PBR Relief (128x128 Textures, Icons, Sprites, Tilesets & 2x Retina UI)"
 }

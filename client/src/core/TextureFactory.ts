@@ -1,10 +1,9 @@
 import * as THREE from 'three';
 
 /**
- * 64-Bit Retro HD Texture Factory.
- * Generates detailed 64x64 pixel-art CanvasTextures with THREE.NearestFilter
- * (crisp retro N64/Valheim aesthetic without muddy blur) plus flat-shaded
- * low-poly material helpers and 32x32 UI item icons.
+ * 128-Bit HD Pixel Art & PBR Texture Factory.
+ * Generates detailed 128x128 pixel-art CanvasTextures with THREE.NearestFilter
+ * + 128x128 relief BumpMaps + calibrated roughness/metalness + 128x128 UI item icons.
  */
 export class TextureFactory {
   private readonly materialCache = new Map<string, THREE.MeshStandardMaterial>();
@@ -12,10 +11,78 @@ export class TextureFactory {
   private readonly customBumpMaps = new Map<string, THREE.Texture>();
   private readonly animatedWaterKeys = new Set(['tile_2', 'tile_4', 'tile_8']);
   private waterClock = 0;
+  private pixelGrainTex: THREE.CanvasTexture | null = null;
+  private pixelGrainBump: THREE.CanvasTexture | null = null;
   public readonly itemIcons: Record<string, string> = {};
 
   constructor() {
-    this._generateItemIcons32();
+    this._generateItemIcons128();
+  }
+
+  /**
+   * Shared 128×128 neutral white-centered pixel-art micro-grain & subtle beveled-edge texture.
+   * Multiplies cleanly with any `material.color` so every 3D voxel & .glb mesh gains handcrafted
+   * 128-Bit pixel texture instead of flat untextured plastic!
+   */
+  getPixelGrainTexture(): THREE.CanvasTexture {
+    if (this.pixelGrainTex) return this.pixelGrainTex;
+    const { canvas, ctx } = this._createCanvas(128, 128);
+    ctx.fillStyle = '#f2f4f8';
+    ctx.fillRect(0, 0, 128, 128);
+    // Crisp 128-Bit subtle edge bevel framing each voxel face
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, 128, 4);
+    ctx.fillRect(0, 0, 4, 128);
+    ctx.fillStyle = '#d4dce8';
+    ctx.fillRect(0, 124, 128, 4);
+    ctx.fillRect(124, 0, 4, 128);
+    // Deterministic 4×4 painterly pixel micro-dither grain
+    for (let y = 4; y < 124; y += 4) {
+      for (let x = 4; x < 124; x += 4) {
+        const h = (Math.imul(x + 17, 374761393) ^ Math.imul(y + 31, 668265263)) >>> 0;
+        const v = h % 10;
+        if (v < 2) ctx.fillStyle = '#e2e8f0';
+        else if (v < 4) ctx.fillStyle = '#fcfdff';
+        else if (v === 5) ctx.fillStyle = '#eaeef5';
+        else continue;
+        ctx.fillRect(x, y, 4, 4);
+      }
+    }
+    const tex = this._makeTexture(canvas);
+    tex.wrapS = THREE.RepeatWrapping;
+    tex.wrapT = THREE.RepeatWrapping;
+    this.pixelGrainTex = tex;
+    return tex;
+  }
+
+  getPixelGrainBump(): THREE.CanvasTexture {
+    if (this.pixelGrainBump) return this.pixelGrainBump;
+    const { canvas, ctx } = this._createCanvas(128, 128);
+    ctx.fillStyle = '#808080';
+    ctx.fillRect(0, 0, 128, 128);
+    ctx.fillStyle = '#a4a4a4';
+    ctx.fillRect(0, 0, 128, 4);
+    ctx.fillRect(0, 0, 4, 128);
+    ctx.fillStyle = '#5c5c5c';
+    ctx.fillRect(0, 124, 128, 4);
+    ctx.fillRect(124, 0, 4, 128);
+    for (let y = 4; y < 124; y += 4) {
+      for (let x = 4; x < 124; x += 4) {
+        const h = (Math.imul(x + 17, 374761393) ^ Math.imul(y + 31, 668265263)) >>> 0;
+        const lum = 112 + (h % 32);
+        ctx.fillStyle = `rgb(${lum},${lum},${lum})`;
+        ctx.fillRect(x, y, 4, 4);
+      }
+    }
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.magFilter = THREE.NearestFilter;
+    tex.minFilter = THREE.NearestFilter;
+    tex.generateMipmaps = false;
+    tex.wrapS = THREE.RepeatWrapping;
+    tex.wrapT = THREE.RepeatWrapping;
+    tex.needsUpdate = true;
+    this.pixelGrainBump = tex;
+    return tex;
   }
 
   private _pbrProfileFor(key: string): { bumpKey: string; bumpScale: number; roughness: number; metalness: number } {
@@ -135,7 +202,8 @@ export class TextureFactory {
     if (existing) return existing;
 
     const S = 64;
-    const { canvas, ctx } = this._createCanvas(S, S);
+    const { canvas, ctx } = this._createCanvas(128, 128);
+    ctx.scale(2, 2);
     const px = (x: number, y: number, w: number, h: number, c: string) => {
       ctx.fillStyle = c;
       ctx.fillRect(Math.floor(x), Math.floor(y), Math.floor(w), Math.floor(h));
@@ -287,6 +355,15 @@ export class TextureFactory {
       }
     }
 
+    // Native 128×128 sub-texel micro-grain & directional highlight pass
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    for (let i = 0; i < 240; i++) {
+      const gx = (i * 29 + 11) % 126;
+      const gy = (i * 37 + 17) % 126;
+      ctx.fillStyle = i % 2 === 0 ? 'rgba(255,255,255,0.06)' : 'rgba(10,14,24,0.08)';
+      ctx.fillRect(gx, gy, 2, 1);
+    }
+
     const customTex = this.customTextures.get(key);
     const prof = this._pbrProfileFor(key);
     const baseBump = this.customBumpMaps.get(prof.bumpKey);
@@ -309,7 +386,7 @@ export class TextureFactory {
     return mat;
   }
 
-  private _generateItemIcons32(): void {
+  private _generateItemIcons128(): void {
     const iconSpecs: Record<string, [string, string, string, string]> = {
       wood: ['#8a5832', '#5c3b21', '#d6a374', 'log'],
       stone: ['#8c94a1', '#4b525e', '#d5dde8', 'rock'],
@@ -319,7 +396,7 @@ export class TextureFactory {
       fiber: ['#22c55e', '#14532d', '#86efac', 'fiber'],
       coal: ['#27272a', '#111114', '#71717a', 'rock'],
       rare_material: ['#9333ea', '#581c87', '#fde047', 'crystal'],
-      slime_gel: ['#22c55e', '#15803d', '#bbf7d0', 'orb'],
+      slime_gel: ['#22c55e', '#15803d', '#bbf7d0', 'slime_jar'],
       berries: ['#dc2626', '#7f1d1d', '#fca5a5', 'orb'],
       cooked_meat: ['#b45309', '#78350f', '#fde047', 'meat'],
       raw_meat: ['#dc2626', '#7f1d1d', '#fecaca', 'meat'],
@@ -330,68 +407,187 @@ export class TextureFactory {
       iron_sword: ['#cbd5e1', '#475569', '#ffffff', 'sword'],
       dragon_blade: ['#f97316', '#991b1b', '#fef08a', 'sword'],
       bow: ['#92400e', '#451a03', '#fde68a', 'bow'],
-      pickaxe: ['#94a3b8', '#78350f', '#ffffff', 'pick'],
+      pickaxe: ['#94a3b8', '#78350f', '#f8fafc', 'pick'],
       axe: ['#cbd5e1', '#78350f', '#ffffff', 'axe'],
       leather_armor: ['#a16207', '#713f12', '#facc15', 'armor'],
       iron_armor: ['#94a3b8', '#475569', '#f8fafc', 'armor'],
-      wooden_wall: ['#8a5832', '#5c3b21', '#c78c56', 'block'],
-      stone_wall: ['#7d8591', '#4b515c', '#c7cfde', 'block'],
-      gate: ['#9e6b3b', '#54351c', '#fde047', 'block'],
-      floor: ['#9e7246', '#6e4c2b', '#cfa06e', 'block'],
-      roof: ['#a64433', '#5c261c', '#eb8d7c', 'block'],
-      storage_chest: ['#945b2b', '#4f2c11', '#fde047', 'block'],
-      workbench: ['#a86f3e', '#5c3a1f', '#e2e8f0', 'block'],
-      campfire: ['#f97316', '#dc2626', '#fef08a', 'orb'],
+      wooden_wall: ['#8a5832', '#5c3b21', '#c78c56', 'wall'],
+      stone_wall: ['#7d8591', '#4b515c', '#c7cfde', 'wall'],
+      gate: ['#9e6b3b', '#54351c', '#fde047', 'gate'],
+      floor: ['#9e7246', '#6e4c2b', '#cfa06e', 'floor'],
+      roof: ['#a64433', '#5c261c', '#eb8d7c', 'roof'],
+      storage_chest: ['#945b2b', '#4f2c11', '#fde047', 'chest'],
+      workbench: ['#a86f3e', '#5c3a1f', '#e2e8f0', 'workbench'],
+      campfire: ['#f97316', '#dc2626', '#fef08a', 'campfire'],
       torch: ['#f97316', '#78350f', '#fef08a', 'torch'],
-      farm_plot: ['#543822', '#2e1d10', '#4ade80', 'block'],
-      archer_tower: ['#b07b48', '#5c3a1f', '#fde68a', 'tower'],
-      cannon_tower: ['#484f5c', '#1f242c', '#f97316', 'tower'],
-      magic_tower: ['#7c3aed', '#3b166b', '#f3e8ff', 'tower'],
-      ice_tower: ['#0284c7', '#0c4a6e', '#e0f2fe', 'tower'],
-      fire_tower: ['#dc2626', '#7f1d1d', '#fde047', 'tower'],
-      tesla_tower: ['#38bdf8', '#1e293b', '#fef08a', 'tower'],
-      boss_summon_orb: ['#9333ea', '#3b0764', '#f43f5e', 'orb']
+      farm_plot: ['#543822', '#2e1d10', '#4ade80', 'farm'],
+      archer_tower: ['#b07b48', '#5c3a1f', '#fde68a', 'tower_archer'],
+      cannon_tower: ['#484f5c', '#1f242c', '#f97316', 'tower_cannon'],
+      magic_tower: ['#7c3aed', '#3b166b', '#f3e8ff', 'tower_magic'],
+      ice_tower: ['#0284c7', '#0c4a6e', '#e0f2fe', 'tower_ice'],
+      fire_tower: ['#dc2626', '#7f1d1d', '#fde047', 'tower_fire'],
+      tesla_tower: ['#38bdf8', '#1e293b', '#fef08a', 'tower_tesla'],
+      boss_summon_orb: ['#9333ea', '#3b0764', '#f43f5e', 'boss_orb']
     };
 
     for (const [id, [c1, c2, c3, shape]] of Object.entries(iconSpecs)) {
-      const { canvas, ctx } = this._createCanvas(32, 32);
+      // Draw crisp handcrafted 32×32 design grid, auto-apply selective dark ink outline,
+      // then upscale 4× to 128×128 with directional 128-Bit specular rim & shadow bevel!
+      const grid: Array<string | null> = new Array(32 * 32).fill(null);
       const px = (x: number, y: number, w: number, h: number, c: string) => {
-        ctx.fillStyle = c;
-        ctx.fillRect(x, y, w, h);
+        for (let py = Math.floor(y); py < Math.floor(y + h); py++) {
+          for (let px2 = Math.floor(x); px2 < Math.floor(x + w); px2++) {
+            if (px2 >= 1 && px2 < 31 && py >= 1 && py < 31) grid[py * 32 + px2] = c;
+          }
+        }
       };
 
       if (shape === 'log') {
-        px(3, 9, 26, 14, c2); px(4, 10, 24, 12, c1); px(22, 11, 5, 10, c3);
+        px(3, 10, 26, 12, c2); px(4, 11, 24, 10, c1); px(5, 11, 18, 3, c3); px(22, 11, 5, 10, c3); px(24, 13, 2, 6, c2);
       } else if (shape === 'rock' || shape === 'ore') {
-        px(5, 8, 22, 17, '#181a21'); px(7, 10, 18, 13, c1); px(9, 11, 8, 5, c3);
-        if (shape === 'ore') { px(10, 15, 5, 4, c2); px(17, 17, 5, 4, c2); px(11, 15, 2, 2, c3); }
+        px(6, 9, 20, 15, c2); px(8, 10, 16, 12, c1); px(9, 10, 10, 4, c3);
+        if (shape === 'ore') { px(10, 15, 5, 4, c2); px(11, 15, 3, 2, c3); px(18, 16, 5, 4, c2); px(19, 16, 3, 2, c3); }
       } else if (shape === 'crystal') {
-        px(11, 3, 10, 26, c2); px(7, 11, 18, 15, c2); px(13, 5, 6, 22, c1); px(14, 6, 3, 14, c3);
+        px(12, 3, 8, 25, c2); px(7, 11, 18, 15, c2); px(13, 5, 6, 22, c1); px(9, 13, 14, 11, c1); px(14, 5, 3, 14, c3); px(10, 13, 3, 6, c3);
       } else if (shape === 'fiber') {
-        px(7, 19, 18, 5, c2); px(9, 7, 4, 16, c1); px(14, 4, 4, 19, c3); px(19, 8, 4, 15, c1);
+        px(7, 20, 18, 5, c2); px(9, 21, 14, 2, '#facc15');
+        px(9, 7, 4, 14, c1); px(10, 7, 2, 8, c3);
+        px(14, 4, 4, 17, c1); px(15, 4, 2, 10, c3);
+        px(19, 8, 4, 13, c1); px(20, 8, 2, 7, c3);
       } else if (shape === 'torch') {
-        px(13, 14, 6, 15, c2); px(10, 6, 12, 9, c1); px(13, 4, 6, 7, c3);
+        px(13, 14, 6, 14, c2); px(14, 14, 2, 13, '#b45309'); px(12, 13, 8, 2, '#475569');
+        px(10, 6, 12, 8, c1); px(12, 4, 8, 8, c3); px(14, 6, 4, 4, '#ffffff');
+      } else if (shape === 'campfire') {
+        px(5, 22, 22, 5, '#5c3b21'); px(7, 20, 18, 4, '#8a5832'); px(5, 25, 22, 3, '#64748b');
+        px(9, 11, 14, 10, c2); px(11, 8, 10, 12, c1); px(13, 6, 6, 10, c3); px(15, 11, 3, 5, '#ffffff');
+      } else if (shape === 'slime_jar') {
+        px(11, 4, 10, 4, '#b45309'); px(12, 5, 8, 2, '#fde68a');
+        px(8, 8, 16, 19, '#1e293b'); px(9, 9, 14, 17, '#e2e8f0');
+        px(10, 13, 12, 12, c2); px(10, 12, 12, 10, c1); px(11, 13, 4, 5, c3); px(17, 17, 2, 2, '#ffffff');
+      } else if (shape === 'boss_orb') {
+        px(7, 7, 18, 18, c2); px(9, 9, 14, 14, c1); px(11, 11, 10, 10, c3); px(12, 11, 4, 4, '#ffffff');
+        px(6, 14, 20, 4, '#facc15'); px(14, 6, 4, 20, '#facc15'); px(12, 12, 8, 8, c1); px(13, 13, 3, 3, '#ffffff');
       } else if (shape === 'orb') {
-        px(6, 6, 20, 20, '#12151f'); px(8, 8, 16, 16, c1); px(11, 10, 6, 6, c3);
+        px(7, 7, 18, 18, c2); px(9, 9, 14, 14, c1); px(11, 10, 6, 6, c3); px(12, 11, 2, 2, '#ffffff');
       } else if (shape === 'meat') {
-        px(5, 10, 18, 13, c2); px(7, 11, 14, 11, c1); px(21, 14, 7, 5, '#f8fafc');
+        px(5, 10, 18, 13, c2); px(7, 11, 14, 11, c1); px(9, 12, 8, 4, c3); px(21, 14, 7, 5, '#f8fafc'); px(26, 13, 2, 7, '#e2e8f0');
       } else if (shape === 'potion') {
-        px(12, 4, 8, 5, '#d9a473'); px(7, 10, 18, 17, '#1e293b'); px(9, 12, 14, 13, c1); px(11, 14, 4, 4, c3);
+        px(12, 4, 8, 4, '#b45309'); px(13, 5, 6, 2, '#fde68a'); px(13, 8, 6, 3, '#cbd5e1');
+        px(7, 11, 18, 16, '#1e293b'); px(9, 12, 14, 14, c2); px(9, 14, 14, 11, c1); px(11, 15, 4, 5, c3); px(12, 16, 2, 2, '#ffffff');
       } else if (shape === 'sword') {
-        px(4, 24, 5, 5, c2); px(7, 20, 8, 4, '#f59e0b');
-        for (let i = 0; i < 14; i++) { px(11 + i, 19 - i, 5, 5, c2); px(12 + i, 19 - i, 3, 3, c1); px(12 + i, 19 - i, 1, 1, c3); }
+        px(4, 24, 5, 5, c2); px(5, 25, 3, 3, '#f59e0b');
+        px(7, 19, 8, 4, '#f59e0b'); px(8, 20, 6, 2, '#fef08a');
+        for (let i = 0; i < 14; i++) {
+          px(11 + i, 19 - i, 5, 5, c2);
+          px(12 + i, 19 - i, 3, 3, c1);
+          px(12 + i, 19 - i, 2, 1, c3);
+        }
       } else if (shape === 'bow') {
-        px(9, 4, 5, 24, c1); px(14, 4, 6, 4, c2); px(14, 24, 6, 4, c2); px(19, 7, 2, 18, c3);
+        px(9, 4, 4, 24, c2); px(10, 5, 2, 22, c1);
+        px(13, 4, 6, 4, c1); px(13, 24, 6, 4, c1);
+        px(19, 6, 2, 20, '#e2e8f0'); // bowstring
+        px(8, 15, 18, 2, '#d6a374'); px(24, 13, 4, 6, '#e2e8f0'); px(6, 13, 4, 6, '#ef4444'); // arrow!
       } else if (shape === 'pick') {
-        px(14, 11, 4, 18, c2); px(4, 6, 24, 6, c1); px(6, 7, 18, 2, c3);
+        for (let i = 0; i < 15; i++) px(7 + i, 24 - i, 3, 3, c2);
+        px(10, 5, 16, 5, c1); px(12, 5, 12, 2, c3);
+        px(21, 9, 5, 9, c1); px(23, 10, 2, 7, c3);
+        px(8, 6, 4, 4, c3);
       } else if (shape === 'axe') {
-        px(13, 8, 4, 21, c2); px(15, 6, 11, 11, c1); px(17, 7, 7, 3, c3);
+        for (let i = 0; i < 16; i++) px(7 + i, 24 - i, 3, 3, c2);
+        px(14, 5, 12, 11, c1); px(16, 6, 9, 4, c3); px(23, 7, 3, 9, '#ffffff');
       } else if (shape === 'armor') {
-        px(6, 6, 20, 20, '#181c24'); px(8, 8, 16, 16, c1); px(12, 11, 8, 8, c3);
-      } else if (shape === 'tower') {
-        px(8, 12, 16, 17, c1); px(6, 9, 20, 5, c3); px(12, 3, 8, 7, c3);
+        px(6, 6, 20, 21, c2); px(8, 7, 16, 19, c1);
+        px(5, 7, 6, 7, c3); px(21, 7, 6, 7, c3); // shoulder pauldrons
+        px(12, 6, 8, 4, '#0f172a'); // neckline
+        px(10, 12, 12, 4, c3); px(14, 13, 4, 4, '#38bdf8'); // chestplate emblem
+        px(8, 20, 16, 3, '#452714'); px(14, 20, 4, 3, '#facc15');
+      } else if (shape === 'wall') {
+        px(4, 6, 24, 21, c2);
+        for (let row = 0; row < 3; row++) {
+          const y = 7 + row * 7;
+          px(5, y, 22, 5, c1); px(5, y, 22, 2, c3);
+          px(row % 2 === 0 ? 15 : 10, y, 2, 6, c2);
+          if (row % 2 === 1) px(21, y, 2, 6, c2);
+        }
+      } else if (shape === 'gate') {
+        px(5, 5, 22, 22, c2); px(7, 7, 18, 18, c1);
+        px(15, 7, 2, 18, '#1e293b'); // center seam
+        px(7, 11, 18, 2, '#64748b'); px(7, 20, 18, 2, '#64748b'); // iron straps
+        px(12, 15, 2, 3, c3); px(18, 15, 2, 3, c3); // gold handles
+      } else if (shape === 'floor') {
+        px(4, 8, 24, 16, c2); px(5, 9, 22, 14, c1);
+        px(5, 9, 22, 3, c3); px(5, 16, 22, 2, c2); px(15, 9, 2, 14, c2);
+      } else if (shape === 'roof') {
+        for (let r = 0; r < 10; r++) {
+          px(4 + r, 22 - r * 2, 24 - r * 2, 3, r % 2 === 0 ? c1 : c2);
+          px(5 + r, 22 - r * 2, 22 - r * 2, 1, c3);
+        }
+      } else if (shape === 'chest') {
+        px(4, 9, 24, 18, c2); px(6, 11, 20, 14, c1);
+        px(5, 15, 22, 3, '#475569'); // iron trim
+        px(13, 14, 6, 6, c3); px(15, 16, 2, 2, '#78350f'); // golden lock
+        px(6, 11, 20, 2, '#d6a374');
+      } else if (shape === 'workbench') {
+        px(4, 9, 24, 6, c1); px(5, 9, 22, 2, c3);
+        px(6, 15, 4, 12, c2); px(22, 15, 4, 12, c2); px(10, 19, 12, 3, c2);
+        px(9, 10, 6, 3, '#94a3b8'); px(18, 10, 5, 3, '#facc15'); // tools on top
+      } else if (shape === 'farm') {
+        px(4, 13, 24, 14, c2); px(5, 14, 22, 12, c1);
+        for (const cx of [8, 15, 22]) {
+          px(cx, 7, 3, 9, '#22c55e'); px(cx - 1, 9, 5, 3, c3); px(cx, 12, 2, 2, '#ef4444');
+        }
+      } else if (shape.startsWith('tower_')) {
+        // Distinct 128-Bit silhouette per all 6 Castle Tower archetypes!
+        px(8, 13, 16, 15, '#475569'); px(10, 14, 12, 13, '#64748b'); px(10, 14, 5, 13, '#94a3b8');
+        px(6, 10, 20, 5, c2); px(7, 11, 18, 3, c1);
+        if (shape === 'tower_archer') {
+          px(10, 4, 12, 6, '#92400e'); px(12, 5, 8, 4, c3); px(15, 2, 2, 6, '#e2e8f0');
+        } else if (shape === 'tower_cannon') {
+          px(10, 5, 14, 6, '#1e293b'); px(12, 6, 10, 3, '#475569'); px(22, 6, 4, 4, c3);
+        } else if (shape === 'tower_magic') {
+          px(12, 3, 8, 8, c1); px(14, 4, 4, 5, c3); px(15, 5, 2, 2, '#ffffff');
+        } else if (shape === 'tower_ice') {
+          px(13, 2, 6, 9, c1); px(14, 3, 3, 7, c3); px(10, 6, 3, 4, c3); px(19, 6, 3, 4, c3);
+        } else if (shape === 'tower_fire') {
+          px(9, 7, 14, 4, '#334155'); px(11, 3, 10, 6, c1); px(13, 2, 6, 5, c3); px(15, 4, 2, 3, '#ffffff');
+        } else {
+          px(14, 3, 4, 8, '#cbd5e1'); px(10, 5, 12, 2, c1); px(11, 2, 10, 3, c3);
+        }
       } else {
-        px(5, 5, 22, 22, '#181c24'); px(7, 7, 18, 18, c1); px(9, 9, 12, 5, c3);
+        px(6, 6, 20, 20, c2); px(8, 8, 16, 16, c1); px(9, 8, 12, 4, c3);
+      }
+
+      // Selective crisp dark ink outline around every icon silhouette!
+      const outlined = grid.slice();
+      const filled = (x: number, y: number) => x >= 0 && y >= 0 && x < 32 && y < 32 && grid[y * 32 + x] !== null;
+      for (let y = 0; y < 32; y++) {
+        for (let x = 0; x < 32; x++) {
+          if (!filled(x, y) && (filled(x - 1, y) || filled(x + 1, y) || filled(x, y - 1) || filled(x, y + 1))) {
+            outlined[y * 32 + x] = '#0c1220';
+          }
+        }
+      }
+
+      const { canvas, ctx } = this._createCanvas(128, 128);
+      for (let y = 0; y < 32; y++) {
+        for (let x = 0; x < 32; x++) {
+          const col = outlined[y * 32 + x];
+          if (!col) continue;
+          ctx.fillStyle = col;
+          ctx.fillRect(x * 4, y * 4, 4, 4);
+          if (col !== '#0c1220') {
+            // 128-Bit warm top-left bevel & cool bottom-right shade inside each sculpted pixel
+            if (!filled(x, y - 1) || !filled(x - 1, y)) {
+              ctx.fillStyle = 'rgba(255,250,225,0.22)';
+              ctx.fillRect(x * 4, y * 4, 4, 1);
+              ctx.fillRect(x * 4, y * 4, 1, 4);
+            } else if (!filled(x, y + 1) || !filled(x + 1, y)) {
+              ctx.fillStyle = 'rgba(10,16,32,0.22)';
+              ctx.fillRect(x * 4, y * 4 + 3, 4, 1);
+              ctx.fillRect(x * 4 + 3, y * 4, 1, 4);
+            }
+          }
+        }
       }
       this.itemIcons[id] = canvas.toDataURL();
     }

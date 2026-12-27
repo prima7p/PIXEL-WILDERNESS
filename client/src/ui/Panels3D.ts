@@ -1,4 +1,4 @@
-import { BIOME_COLORS, RARITY_COLORS, WORLD_PIXEL_SIZE } from '../core/constants.ts';
+import { BIOME_COLORS, RARITY_COLORS, WORLD_PIXEL_SIZE, WORLD_TILES } from '../core/constants.ts';
 import type {
   BuildingState,
   EquipmentState,
@@ -9,7 +9,7 @@ import type {
 import type { NetworkClient } from '../network/NetworkClient.ts';
 import type { AudioEngine } from '../systems/AudioEngine.ts';
 import type { GameWorld3D } from '../scenes/GameWorld3D.ts';
-import type { HUD3D } from './HUD3D.ts';
+import type { HUD3D, MapStyleMode } from './HUD3D.ts';
 
 /**
  * Modular In-Game Panels: Inventory (Drag & Drop + Equipment), Crafting,
@@ -29,6 +29,10 @@ export class Panels3D {
   private mapCenterX = WORLD_PIXEL_SIZE / 2;
   private mapCenterY = WORLD_PIXEL_SIZE / 2;
   private mapShowRoute = true;
+  private mapShowFog = true;
+  private exploredSpots: Array<{ x: number; y: number }> = [];
+  private fogCanvas: HTMLCanvasElement | null = null;
+  private lastWaystoneSig = '';
   private mapDragging = false;
   private mapDragStartX = 0;
   private mapDragStartY = 0;
@@ -89,27 +93,62 @@ export class Panels3D {
     this._initFullScreenMapControls();
   }
 
+  private _worldTiles(): number {
+    return this.hud.overviewMap?.mapTiles || WORLD_TILES;
+  }
+
+  private _worldPx(): number {
+    return this._worldTiles() * 32;
+  }
+
   private _initFullScreenMapControls(): void {
     const canvas = document.getElementById('worldmap-canvas') as HTMLCanvasElement | null;
     if (!canvas) return;
 
+    const styleBtn = document.getElementById('btn-map-style');
+    const styleOrder: MapStyleMode[] = ['atlas', 'parchment', 'tactical'];
+    const styleLabels: Record<MapStyleMode, string> = {
+      atlas: '🗺 ATLAS',
+      parchment: '📜 PERKAMEN',
+      tactical: '⚡ TAKTIS'
+    };
+    styleBtn?.addEventListener('click', () => {
+      const idx = styleOrder.indexOf(this.hud.mapStyle);
+      const next = styleOrder[(idx + 1) % styleOrder.length];
+      this.hud.setMapStyle(next);
+      styleBtn.textContent = styleLabels[next];
+      this.audio.playSfx('ui_click');
+      this.renderWorldMap();
+    });
+
+    const clearPinBtn = document.getElementById('btn-map-clear-pin');
+    clearPinBtn?.addEventListener('click', () => {
+      this.hud.clearCustomPin();
+      clearPinBtn.classList.add('hidden');
+      this.audio.playSfx('ui_click');
+      this.toast('📍 Custom Pin dihapus.', 'info');
+      this.renderWorldMap();
+    });
+
     document.getElementById('btn-map-zoom-in')?.addEventListener('click', () => {
-      this.mapZoom = Math.min(4.5, this.mapZoom * 1.35);
+      this.mapZoom = Math.min(5.0, this.mapZoom * 1.35);
       this.renderWorldMap();
     });
     document.getElementById('btn-map-zoom-out')?.addEventListener('click', () => {
       this.mapZoom = Math.max(1.0, this.mapZoom / 1.35);
       if (this.mapZoom <= 1.02) {
         this.mapZoom = 1.0;
-        this.mapCenterX = WORLD_PIXEL_SIZE / 2;
-        this.mapCenterY = WORLD_PIXEL_SIZE / 2;
+        const half = this._worldPx() / 2;
+        this.mapCenterX = half;
+        this.mapCenterY = half;
       }
       this.renderWorldMap();
     });
     document.getElementById('btn-map-reset')?.addEventListener('click', () => {
       this.mapZoom = 1.0;
-      this.mapCenterX = WORLD_PIXEL_SIZE / 2;
-      this.mapCenterY = WORLD_PIXEL_SIZE / 2;
+      const half = this._worldPx() / 2;
+      this.mapCenterX = half;
+      this.mapCenterY = half;
       this.mapFocusedBiome = null;
       this.mapPingPos = null;
       this.renderWorldMap();
@@ -130,18 +169,55 @@ export class Panels3D {
       routeBtn.textContent = this.mapShowRoute ? '★ ROUTE: ON' : '★ ROUTE: OFF';
       this.renderWorldMap();
     });
+    const fogBtn = document.getElementById('btn-map-fog');
+    fogBtn?.addEventListener('click', () => {
+      this.mapShowFog = !this.mapShowFog;
+      fogBtn.textContent = this.mapShowFog ? '🌫 FOG: ON' : '🌫 FOG: OFF';
+      this.renderWorldMap();
+    });
 
     canvas.addEventListener('wheel', (e) => {
       e.preventDefault();
       const factor = e.deltaY < 0 ? 1.2 : 1 / 1.2;
-      this.mapZoom = Math.max(1.0, Math.min(4.5, this.mapZoom * factor));
+      this.mapZoom = Math.max(1.0, Math.min(5.0, this.mapZoom * factor));
       if (this.mapZoom <= 1.02) {
         this.mapZoom = 1.0;
-        this.mapCenterX = WORLD_PIXEL_SIZE / 2;
-        this.mapCenterY = WORLD_PIXEL_SIZE / 2;
+        const half = this._worldPx() / 2;
+        this.mapCenterX = half;
+        this.mapCenterY = half;
       }
       this.renderWorldMap();
     }, { passive: false });
+
+    const handlePinClick = (e: MouseEvent) => {
+      e.preventDefault();
+      const hit = this._screenToWorld(canvas, e.clientX, e.clientY);
+      if (!hit.inside) return;
+      const worldPx = this._worldPx();
+      const span = worldPx / this.mapZoom;
+      const { drawSize } = this._mapProjection(canvas);
+      const existing = this.hud.customPin;
+      if (existing) {
+        const pxDist = (Math.hypot(existing.x - hit.wx, existing.y - hit.wy) / span) * drawSize;
+        if (pxDist < 18) {
+          this.hud.clearCustomPin();
+          document.getElementById('btn-map-clear-pin')?.classList.add('hidden');
+          this.audio.playSfx('ui_click');
+          this.toast('📍 Custom Pin dihapus.', 'info');
+          this.renderWorldMap();
+          return;
+        }
+      }
+      this.hud.setCustomPin(hit.wx, hit.wy);
+      document.getElementById('btn-map-clear-pin')?.classList.remove('hidden');
+      this.audio.playSfx('ui_click');
+      const tx = Math.floor(hit.wx / 32);
+      const ty = Math.floor(hit.wy / 32);
+      this.toast(`📍 Pin dipasang di X:${tx} Z:${ty} — Kompas HUD aktif!`, 'success');
+      this.renderWorldMap();
+    };
+    canvas.addEventListener('contextmenu', handlePinClick);
+    canvas.addEventListener('dblclick', handlePinClick);
 
     canvas.addEventListener('mousedown', (e) => {
       if (e.button !== 0) return;
@@ -155,25 +231,24 @@ export class Panels3D {
     window.addEventListener('mousemove', (e) => {
       const panel = document.getElementById('panel-map');
       if (!panel || panel.classList.contains('hidden')) return;
+      const worldPx = this._worldPx();
+      const worldTiles = this._worldTiles();
       if (this.mapDragging) {
         const rect = canvas.getBoundingClientRect();
-        const span = WORLD_PIXEL_SIZE / this.mapZoom;
+        const span = worldPx / this.mapZoom;
         const scale = span / Math.max(1, Math.min(rect.width, rect.height));
-        this.mapCenterX = Math.max(0, Math.min(WORLD_PIXEL_SIZE, this.mapDragOrigCX - (e.clientX - this.mapDragStartX) * scale));
-        this.mapCenterY = Math.max(0, Math.min(WORLD_PIXEL_SIZE, this.mapDragOrigCY - (e.clientY - this.mapDragStartY) * scale));
+        this.mapCenterX = Math.max(0, Math.min(worldPx, this.mapDragOrigCX - (e.clientX - this.mapDragStartX) * scale));
+        this.mapCenterY = Math.max(0, Math.min(worldPx, this.mapDragOrigCY - (e.clientY - this.mapDragStartY) * scale));
         this.renderWorldMap();
       } else if (e.target === canvas) {
-        const rect = canvas.getBoundingClientRect();
-        const { ox, oy, drawSize } = this._mapProjection(canvas);
-        const cx = ((e.clientX - rect.left) / rect.width) * canvas.width;
-        const cy = ((e.clientY - rect.top) / rect.height) * canvas.height;
-        const span = WORLD_PIXEL_SIZE / this.mapZoom;
-        const wx = this.mapCenterX - span / 2 + ((cx - ox) / drawSize) * span;
-        const wy = this.mapCenterY - span / 2 + ((cy - oy) / drawSize) * span;
-        const tx = Math.max(0, Math.min(159, Math.floor(wx / 32)));
-        const ty = Math.max(0, Math.min(159, Math.floor(wy / 32)));
+        const hit = this._screenToWorld(canvas, e.clientX, e.clientY);
+        const tx = Math.max(0, Math.min(worldTiles - 1, Math.floor(hit.wx / 32)));
+        const ty = Math.max(0, Math.min(worldTiles - 1, Math.floor(hit.wy / 32)));
         const bar = document.getElementById('worldmap-coords-bar');
-        if (bar) bar.textContent = `Cursor: X:${tx} Z:${ty} • Zoom: ${this.mapZoom.toFixed(1)}× • Scroll: Zoom • Drag: Pan`;
+        const pinHint = this.hud.customPin
+          ? ` • 📍 Pin X:${Math.floor(this.hud.customPin.x / 32)} Z:${Math.floor(this.hud.customPin.y / 32)}`
+          : '';
+        if (bar) bar.textContent = `Cursor: X:${tx} Z:${ty} (${worldTiles}×${worldTiles}m) • Zoom: ${this.mapZoom.toFixed(1)}×${pinHint} • RMB/2×Klik: Pin 📍`;
       }
     });
 
@@ -185,6 +260,23 @@ export class Panels3D {
       const panel = document.getElementById('panel-map');
       if (panel && !panel.classList.contains('hidden')) this.renderWorldMap();
     });
+  }
+
+  private _screenToWorld(
+    canvas: HTMLCanvasElement,
+    clientX: number,
+    clientY: number
+  ): { wx: number; wy: number; inside: boolean } {
+    const rect = canvas.getBoundingClientRect();
+    const { ox, oy, drawSize } = this._mapProjection(canvas);
+    const cx = ((clientX - rect.left) / Math.max(1, rect.width)) * canvas.width;
+    const cy = ((clientY - rect.top) / Math.max(1, rect.height)) * canvas.height;
+    const inside = cx >= ox && cx <= ox + drawSize && cy >= oy && cy <= oy + drawSize;
+    const worldPx = this._worldPx();
+    const span = worldPx / this.mapZoom;
+    const wx = Math.max(0, Math.min(worldPx, this.mapCenterX - span / 2 + ((cx - ox) / drawSize) * span));
+    const wy = Math.max(0, Math.min(worldPx, this.mapCenterY - span / 2 + ((cy - oy) / drawSize) * span));
+    return { wx, wy, inside };
   }
 
   private _mapProjection(canvas: HTMLCanvasElement): { ox: number; oy: number; drawSize: number } {
@@ -807,12 +899,15 @@ export class Panels3D {
     }
   }
 
-  // === FULL-SCREEN INTERACTIVE WORLD ROADMAP ([M]) ===
+  // === FULL-SCREEN INTERACTIVE 128-BIT WORLD ATLAS ([M]) ===
   renderWorldMap(): void {
     const overview = this.hud.overviewMap;
     const viewport = document.getElementById('worldmap-viewport');
     const canvas = document.getElementById('worldmap-canvas') as HTMLCanvasElement;
     if (!canvas) return;
+
+    // Sync Clear Pin button visibility
+    document.getElementById('btn-map-clear-pin')?.classList.toggle('hidden', !this.hud.customPin);
 
     // Match full-screen viewport pixels crisply
     if (viewport && viewport.clientWidth > 60 && viewport.clientHeight > 60) {
@@ -825,15 +920,18 @@ export class Panels3D {
     const ctx = canvas.getContext('2d')!;
     const W = canvas.width;
     const H = canvas.height;
+    const style = this.hud.mapStyle;
+    const now = Date.now();
     ctx.imageSmoothingEnabled = false;
-    ctx.fillStyle = '#0c1d33';
+    ctx.fillStyle = style === 'parchment' ? '#2c2014' : style === 'tactical' ? '#040a14' : '#09172b';
     ctx.fillRect(0, 0, W, H);
 
+    const worldPx = this._worldPx();
     const { ox, oy, drawSize } = this._mapProjection(canvas);
-    const span = WORLD_PIXEL_SIZE / this.mapZoom;
+    const span = worldPx / this.mapZoom;
     const halfSpan = span / 2;
-    this.mapCenterX = Math.max(halfSpan, Math.min(WORLD_PIXEL_SIZE - halfSpan, this.mapCenterX));
-    this.mapCenterY = Math.max(halfSpan, Math.min(WORLD_PIXEL_SIZE - halfSpan, this.mapCenterY));
+    this.mapCenterX = Math.max(halfSpan, Math.min(worldPx - halfSpan, this.mapCenterX));
+    this.mapCenterY = Math.max(halfSpan, Math.min(worldPx - halfSpan, this.mapCenterY));
 
     const viewMinX = this.mapCenterX - halfSpan;
     const viewMinY = this.mapCenterY - halfSpan;
@@ -848,13 +946,14 @@ export class Panels3D {
     ctx.rect(ox, oy, drawSize, drawSize);
     ctx.clip();
 
-    // 1. Crisp 160x160 full real terrain (island, river, bridges, explorer roads, oasis, dungeon keep!)
-    const mapTiles = overview?.mapTiles || 160;
-    if (this.hud.terrainCanvas) {
-      const srcX = (viewMinX / WORLD_PIXEL_SIZE) * mapTiles;
-      const srcY = (viewMinY / WORLD_PIXEL_SIZE) * mapTiles;
-      const srcSpan = (span / WORLD_PIXEL_SIZE) * mapTiles;
-      ctx.drawImage(this.hud.terrainCanvas, srcX, srcY, srcSpan, srcSpan, ox, oy, drawSize, drawSize);
+    // 1. Crisp 256x256 128-Bit HD Cartographic Terrain Canvas (Atlas / Parchment / Tactical)
+    const activeTerrain = this.hud.getTerrainCanvas(style);
+    const terrainSize = activeTerrain?.width || overview?.terrainSize || this._worldTiles();
+    if (activeTerrain) {
+      const srcX = (viewMinX / worldPx) * terrainSize;
+      const srcY = (viewMinY / worldPx) * terrainSize;
+      const srcSpan = (span / worldPx) * terrainSize;
+      ctx.drawImage(activeTerrain, srcX, srcY, srcSpan, srcSpan, ox, oy, drawSize, drawSize);
     } else if (overview) {
       const { size, biomes } = overview;
       const cw = drawSize / size;
@@ -867,15 +966,31 @@ export class Panels3D {
       }
     }
 
-    // 2. Subtle tactical grid
-    ctx.strokeStyle = 'rgba(255,255,255,0.09)';
-    ctx.lineWidth = 1;
-    for (let i = 1; i < 4; i++) {
-      const gx = ox + (drawSize / 4) * i;
-      const gy = oy + (drawSize / 4) * i;
+    // Subtle vintage parchment edge patina or tactical scanline tint
+    if (style === 'parchment') {
+      const vig = ctx.createRadialGradient(
+        ox + drawSize / 2, oy + drawSize / 2, drawSize * 0.28,
+        ox + drawSize / 2, oy + drawSize / 2, drawSize * 0.72
+      );
+      vig.addColorStop(0, 'rgba(255,244,214,0)');
+      vig.addColorStop(1, 'rgba(66,42,18,0.42)');
+      ctx.fillStyle = vig;
+      ctx.fillRect(ox, oy, drawSize, drawSize);
+    }
+
+    // 2. 3x3 = 9 Continental Region Cartographic Dividers (~341m x 341m each)
+    ctx.strokeStyle =
+      style === 'parchment' ? 'rgba(92, 62, 32, 0.36)' :
+      style === 'tactical' ? 'rgba(56, 189, 248, 0.24)' : 'rgba(255, 255, 255, 0.18)';
+    ctx.lineWidth = 1.25;
+    const S = worldPx;
+    for (let i = 1; i < 3; i++) {
+      const cutWorld = (S / 3) * i;
+      const spX = toScreen(cutWorld, 0).x;
+      const spY = toScreen(0, cutWorld).y;
       ctx.beginPath();
-      ctx.moveTo(gx, oy); ctx.lineTo(gx, oy + drawSize);
-      ctx.moveTo(ox, gy); ctx.lineTo(ox + drawSize, gy);
+      ctx.moveTo(spX, oy); ctx.lineTo(spX, oy + drawSize);
+      ctx.moveTo(ox, spY); ctx.lineTo(ox + drawSize, spY);
       ctx.stroke();
     }
 
@@ -883,7 +998,7 @@ export class Panels3D {
       ctx.font = `bold ${fontSize}px "Courier New", monospace`;
       ctx.textAlign = 'center';
       ctx.lineWidth = 4;
-      ctx.strokeStyle = 'rgba(8, 12, 20, 0.94)';
+      ctx.strokeStyle = style === 'parchment' ? 'rgba(42, 26, 12, 0.92)' : 'rgba(8, 12, 20, 0.96)';
       ctx.strokeText(text, x, y);
       ctx.fillStyle = color;
       ctx.fillText(text, x, y);
@@ -896,7 +1011,7 @@ export class Panels3D {
         ...overview.bossShrines
       ];
       ctx.save();
-      ctx.strokeStyle = 'rgba(253, 224, 71, 0.78)';
+      ctx.strokeStyle = style === 'parchment' ? 'rgba(138, 42, 26, 0.78)' : 'rgba(253, 224, 71, 0.80)';
       ctx.lineWidth = 2.5;
       ctx.setLineDash([7, 5]);
       ctx.beginPath();
@@ -909,44 +1024,190 @@ export class Panels3D {
       ctx.restore();
     }
 
-    // 4. Biome Region Titles projected cleanly in world space
-    const regions = [
-      { label: '❄ SNOW MOUNTAIN (STAGE 2)', x: 1120, y: 520, color: '#e0f2fe' },
-      { label: '⚔ ANCIENT DUNGEON (STAGE 5)', x: 4050, y: 420, color: '#e9d5ff' },
-      { label: '🌲 GREEN FOREST (STAGE 1)', x: 2560, y: 2180, color: '#bbf7d0' },
-      { label: '☀ DESERT & OASIS (STAGE 3)', x: 1180, y: 4680, color: '#fef08a' },
-      { label: '☠ DARK SWAMP (STAGE 4)', x: 3960, y: 4680, color: '#bef264' }
-    ];
-    for (const r of regions) {
-      const sp = toScreen(r.x, r.y);
-      drawBanner(r.label, sp.x, sp.y, r.color, 13);
-    }
-
-    // 5. Spawn Plaza Home Marker
+    // 2b. Concentric Survival TD Rings (64x64 Base Safe Zone -> 105m Chokepoints -> 195m Portals -> 490m Outer Rim)
+    const pxPerTile = (32 / span) * drawSize;
     if (overview?.spawn) {
-      const sp = toScreen(overview.spawn.x, overview.spawn.y);
-      ctx.fillStyle = '#090c14';
-      ctx.beginPath(); ctx.arc(sp.x, sp.y, 7, 0, Math.PI * 2); ctx.fill();
-      ctx.fillStyle = '#4ade80';
-      ctx.beginPath(); ctx.arc(sp.x, sp.y, 5, 0, Math.PI * 2); ctx.fill();
-      drawBanner('⌂ SPAWN PLAZA', sp.x, sp.y + 19, '#86efac', 11);
+      const cSp = toScreen(overview.spawn.x, overview.spawn.y);
+      const baseHalfPx = (overview.baseHalfTiles || 32) * pxPerTile;
+      ctx.save();
+      ctx.strokeStyle = style === 'parchment' ? 'rgba(34, 120, 62, 0.88)' : 'rgba(34, 197, 94, 0.92)';
+      ctx.lineWidth = 2;
+      ctx.strokeRect(cSp.x - baseHalfPx, cSp.y - baseHalfPx, baseHalfPx * 2, baseHalfPx * 2);
+
+      for (const rg of overview.concentricRings || []) {
+        if (rg.id === 'base') continue;
+        ctx.strokeStyle = style === 'parchment' ? '#6b4724' : rg.color;
+        ctx.globalAlpha = style === 'tactical' ? 0.48 : 0.36;
+        ctx.lineWidth = 1.4;
+        ctx.setLineDash([6, 6]);
+        ctx.beginPath();
+        ctx.arc(cSp.x, cSp.y, rg.maxR * pxPerTile, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+      ctx.restore();
     }
 
-    // 6. Boss Shrines with numbered Stage Badges (1..5)
+    // 2c. 4 Cardinal Invasion Lanes (flashing crimson when an active Horde marches!)
+    const activeHordes = this.hud.latestSnapshot?.hordes || [];
+    const activePortalIds = new Set(activeHordes.map((h) => h.portalId));
+    for (const portal of overview?.wavePortals || []) {
+      const wps = portal.waypoints || [];
+      if (wps.length < 2) continue;
+      const underAttack = activePortalIds.has(portal.id);
+      ctx.save();
+      ctx.strokeStyle = underAttack ? 'rgba(239, 68, 68, 0.94)' : 'rgba(248, 113, 113, 0.38)';
+      ctx.lineWidth = underAttack ? 3.2 : 1.5;
+      ctx.setLineDash(underAttack ? [9, 5] : [4, 6]);
+      if (underAttack) ctx.lineDashOffset = -((now / 45) % 14);
+      ctx.beginPath();
+      wps.forEach((pt, idx) => {
+        const sp = toScreen(pt.x, pt.y);
+        if (idx === 0) ctx.moveTo(sp.x, sp.y);
+        else ctx.lineTo(sp.x, sp.y);
+      });
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // 4. Atmospheric 128-Bit Drifting Cloud Fog of War (drawn BEFORE labels & landmarks!)
+    const selfIdForMap = this.getState().selfPlayerId;
+    const selfForMap = this.hud.latestSnapshot?.players.find((p) => p.id === selfIdForMap);
+    if (selfForMap) {
+      this.recordExploration(selfForMap.x, selfForMap.y);
+    }
+    const discoveredSet = new Set(selfForMap?.stats?.discoveredWaystones || ['shelter_center']);
+
+    if (this.mapShowFog) {
+      if (!this.fogCanvas) this.fogCanvas = document.createElement('canvas');
+      if (this.fogCanvas.width !== W || this.fogCanvas.height !== H) {
+        this.fogCanvas.width = W;
+        this.fogCanvas.height = H;
+      }
+      const fctx = this.fogCanvas.getContext('2d')!;
+      fctx.globalCompositeOperation = 'source-over';
+      fctx.clearRect(0, 0, W, H);
+      fctx.fillStyle =
+        style === 'parchment' ? 'rgba(84, 62, 36, 0.62)' :
+        style === 'tactical' ? 'rgba(3, 9, 20, 0.72)' : 'rgba(8, 14, 28, 0.64)';
+      fctx.fillRect(ox, oy, drawSize, drawSize);
+
+      // Multi-layer drifting stylized mist/cloud banks over unexplored regions
+      const cloudColA =
+        style === 'parchment' ? 'rgba(214, 190, 148, 0.24)' :
+        style === 'tactical' ? 'rgba(34, 211, 238, 0.08)' : 'rgba(148, 184, 224, 0.16)';
+      const cloudColB =
+        style === 'parchment' ? 'rgba(166, 134, 92, 0.18)' :
+        style === 'tactical' ? 'rgba(14, 116, 144, 0.10)' : 'rgba(71, 98, 140, 0.18)';
+      const driftPx = (now * 0.011) % (drawSize + 140);
+      for (let i = 0; i < 24; i++) {
+        const seedX = ((i * 197 + 43) % 1000) / 1000;
+        const seedY = ((i * 353 + 91) % 1000) / 1000;
+        const r = drawSize * (0.07 + ((i * 29) % 5) * 0.018);
+        const cx = ox - 70 + ((seedX * (drawSize + 140) + driftPx * (0.55 + (i % 3) * 0.22)) % (drawSize + 140));
+        const cy = oy + seedY * drawSize + Math.sin(now * 0.0005 + i) * 5;
+        const cg = fctx.createRadialGradient(cx, cy, r * 0.18, cx, cy, r);
+        cg.addColorStop(0, i % 2 === 0 ? cloudColA : cloudColB);
+        cg.addColorStop(1, 'rgba(0,0,0,0)');
+        fctx.fillStyle = cg;
+        fctx.beginPath();
+        fctx.ellipse(cx, cy, r * 1.35, r * 0.72, 0, 0, Math.PI * 2);
+        fctx.fill();
+      }
+
+      fctx.globalCompositeOperation = 'destination-out';
+      const revealCircle = (wx: number, wy: number, radTiles: number) => {
+        const sp = toScreen(wx, wy);
+        const rPx = Math.max(10, ((radTiles * 32) / span) * drawSize);
+        const grad = fctx.createRadialGradient(sp.x, sp.y, rPx * 0.58, sp.x, sp.y, rPx);
+        grad.addColorStop(0, 'rgba(0,0,0,1)');
+        grad.addColorStop(1, 'rgba(0,0,0,0)');
+        fctx.fillStyle = grad;
+        fctx.beginPath();
+        fctx.arc(sp.x, sp.y, rPx, 0, Math.PI * 2);
+        fctx.fill();
+      };
+      const fogScale = this._worldTiles() / 1024;
+      if (overview?.spawn) revealCircle(overview.spawn.x, overview.spawn.y, 96 * fogScale);
+      for (const w of overview?.waystones || []) {
+        if (discoveredSet.has(w.id)) revealCircle(w.x, w.y, (w.kind === 'watchtower' ? 152 : 84) * fogScale);
+      }
+      for (const pt of this.exploredSpots) revealCircle(pt.x, pt.y, 50 * fogScale);
+      if (selfForMap) revealCircle(selfForMap.x, selfForMap.y, 64 * fogScale);
+      ctx.drawImage(this.fogCanvas, 0, 0);
+    }
+
+    // 5. Crisp 9-Region Header Badges (always bright & readable ABOVE Cloud Fog!)
+    const regionColors: Record<string, string> = {
+      snow_mountain: '#e0f2fe',
+      ancient_dungeon: '#e9d5ff',
+      green_forest: '#bbf7d0',
+      desert: '#fef08a',
+      dark_swamp: '#bef264'
+    };
+    if (overview?.regions?.length) {
+      for (const r of overview.regions) {
+        const cellTopY = (r.gy * (S / 3)) + 26 * 32;
+        const cellMidX = (r.gx + 0.5) * (S / 3);
+        const sp = toScreen(cellMidX, cellTopY);
+        const col = style === 'parchment' ? '#fef3c7' : (regionColors[r.biome] || '#ffffff');
+        drawBanner(`${r.id} · ${r.name} (${r.lv})`, sp.x, sp.y, col, 11);
+      }
+    }
+
+    // 5c. 4 Bridge Chokepoints (85m) — 128-Bit Blue-Steel Shield Sprites
+    for (const ch of overview?.chokepoints || []) {
+      const sp = toScreen(ch.x, ch.y);
+      this._drawShieldIcon(ctx, sp.x, sp.y);
+      if (this.mapZoom >= 1.35) drawBanner(`🛡 ${ch.lane}`, sp.x, sp.y - 11, '#bae6fd', 10);
+    }
+
+    // 5d. 4 Inner Wave Portals (195m) — Spinning Crimson Flame Vortex Sprites
+    for (const portal of overview?.wavePortals || []) {
+      const sp = toScreen(portal.x, portal.y);
+      const hot = activePortalIds.has(portal.id);
+      this._drawPortalIcon(ctx, sp.x, sp.y, hot, now);
+      drawBanner(`🔥 PORTAL ${portal.lane} (195m)`, sp.x, sp.y + 20, '#fca5a5', 10);
+    }
+
+    // 5e. Live Marching Wave Hordes with Unit Count & ETA!
+    for (const h of activeHordes) {
+      const sp = toScreen(h.x, h.y);
+      const pulse = 11 + ((now % 700) / 700) * 16;
+      ctx.strokeStyle = '#fb7185';
+      ctx.lineWidth = 2.4;
+      ctx.beginPath(); ctx.arc(sp.x, sp.y, pulse, 0, Math.PI * 2); ctx.stroke();
+      ctx.fillStyle = '#991b1b';
+      ctx.beginPath(); ctx.arc(sp.x, sp.y, 8.5, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = '#fef08a';
+      ctx.beginPath(); ctx.arc(sp.x, sp.y, 4, 0, Math.PI * 2); ctx.fill();
+      drawBanner(`⚠ ${h.remaining} MUSUH • ${h.etaSec}s`, sp.x, sp.y - 12, '#fecaca', 11);
+    }
+
+    // 5f. Central Castle Icon & 8 Diamond Crystal Waystone Obelisks
+    let drewCenterCastle = false;
+    for (const w of overview?.waystones || []) {
+      const sp = toScreen(w.x, w.y);
+      const unlocked = discoveredSet.has(w.id);
+      if (w.id === 'shelter_center') {
+        this._drawCastleIcon(ctx, sp.x, sp.y);
+        drawBanner(`🏰 ${w.name}`, sp.x, sp.y + 22, '#fde047', 11);
+        drewCenterCastle = true;
+      } else {
+        this._drawWaystoneIcon(ctx, sp.x, sp.y, unlocked, now);
+        drawBanner(`${unlocked ? '◆' : '🔒'} ${w.name}`, sp.x, sp.y + 20, unlocked ? '#a5f3fc' : '#94a3b8', 10);
+      }
+    }
+    if (!drewCenterCastle && overview?.spawn) {
+      const sp = toScreen(overview.spawn.x, overview.spawn.y);
+      this._drawCastleIcon(ctx, sp.x, sp.y);
+    }
+
+    // 6. Boss Shrines — Ornate 128-Bit Golden Crown Medallions (Stage 1..5)
     if (overview) {
       overview.bossShrines.forEach((s, idx) => {
         const sp = toScreen(s.x, s.y);
-        ctx.fillStyle = '#090c14';
-        ctx.beginPath(); ctx.arc(sp.x, sp.y, 11, 0, Math.PI * 2); ctx.fill();
-        ctx.fillStyle = this.mapFocusedBiome === s.biome ? '#ef4444' : '#f59e0b';
-        ctx.beginPath(); ctx.arc(sp.x, sp.y, 8.5, 0, Math.PI * 2); ctx.fill();
-        ctx.font = 'bold 11px "Courier New", monospace';
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        ctx.fillStyle = '#090c14';
-        ctx.fillText(String(idx + 1), sp.x, sp.y + 0.5);
-        ctx.textBaseline = 'alphabetic';
-        drawBanner(`☠ ${s.bossType.replace(/_/g, ' ').toUpperCase()}`, sp.x, sp.y - 14, '#fde047', 11);
+        this._drawBossMedallion(ctx, sp.x, sp.y, idx + 1, this.mapFocusedBiome === s.biome);
+        drawBanner(`☠ ${s.bossType.replace(/_/g, ' ').toUpperCase()}`, sp.x, sp.y - 18, '#fde047', 11);
       });
     }
 
@@ -963,52 +1224,414 @@ export class Panels3D {
       }
     }
 
-    // 8. Active Monsters (red dots when zoomed in)
+    // 8. Active Monsters (color-coded dots when zoomed in)
     for (const m of this.hud.latestSnapshot?.monsters || []) {
       const sp = toScreen(m.x, m.y);
       if (m.isBoss) {
         ctx.strokeStyle = '#ef4444';
         ctx.lineWidth = 2;
-        ctx.beginPath(); ctx.arc(sp.x, sp.y, 14, 0, Math.PI * 2); ctx.stroke();
+        ctx.beginPath(); ctx.arc(sp.x, sp.y, 16, 0, Math.PI * 2); ctx.stroke();
       } else if (this.mapZoom >= 1.5) {
-        ctx.fillStyle = '#ef4444';
+        ctx.fillStyle =
+          m.disposition === 'tamed' ? '#22d3ee' :
+          m.disposition === 'passive' ? '#4ade80' :
+          m.disposition === 'neutral' ? '#f59e0b' : '#ef4444';
         ctx.fillRect(sp.x - 2, sp.y - 2, 4, 4);
       }
     }
 
-    // 9. Pulsing Focus Ping Ring when user clicks a Roadmap Stage
-    if (this.mapPingPos && Date.now() < this.mapPingPos.until) {
+    // 9. Custom Waypoint Pin (📍) with Animated Golden Guidance Line from Player
+    if (this.hud.customPin) {
+      const pinSp = toScreen(this.hud.customPin.x, this.hud.customPin.y);
+      let distMeters = 0;
+      if (selfForMap) {
+        const selfSp = toScreen(selfForMap.x, selfForMap.y);
+        distMeters = Math.round(Math.hypot(this.hud.customPin.x - selfForMap.x, this.hud.customPin.y - selfForMap.y) / 32);
+        ctx.save();
+        ctx.strokeStyle = 'rgba(253, 224, 71, 0.90)';
+        ctx.lineWidth = 2.2;
+        ctx.setLineDash([7, 5]);
+        ctx.lineDashOffset = -((now / 60) % 12);
+        ctx.beginPath();
+        ctx.moveTo(selfSp.x, selfSp.y);
+        ctx.lineTo(pinSp.x, pinSp.y);
+        ctx.stroke();
+        ctx.restore();
+      }
+      this._drawCustomPin(ctx, pinSp.x, pinSp.y, now);
+      drawBanner(`📍 PIN${distMeters > 0 ? ` (${distMeters}m)` : ''}`, pinSp.x, pinSp.y - 22, '#fda4af', 11);
+    }
+
+    // 9b. Pulsing Focus Ping Ring when user clicks a Roadmap Stage or Waystone
+    if (this.mapPingPos && now < this.mapPingPos.until) {
       const sp = toScreen(this.mapPingPos.x, this.mapPingPos.y);
-      const pulse = 14 + ((Date.now() % 800) / 800) * 26;
+      const pulse = 14 + ((now % 800) / 800) * 26;
       ctx.strokeStyle = '#fde047';
       ctx.lineWidth = 3;
       ctx.beginPath(); ctx.arc(sp.x, sp.y, pulse, 0, Math.PI * 2); ctx.stroke();
     }
 
-    // 10. Online Players with crisp directional marker & names
+    // 10. Online Players with crisp directional arrow & names
     const selfId = this.getState().selfPlayerId;
     for (const p of this.hud.latestSnapshot?.players || []) {
       const sp = toScreen(p.x, p.y);
-      ctx.fillStyle = '#090c14';
-      ctx.beginPath(); ctx.arc(sp.x, sp.y, 7.5, 0, Math.PI * 2); ctx.fill();
-      ctx.fillStyle = p.id === selfId ? '#fde047' : '#ffffff';
-      ctx.beginPath(); ctx.arc(sp.x, sp.y, 5.5, 0, Math.PI * 2); ctx.fill();
-      drawBanner(p.id === selfId ? `★ ${p.name}` : p.name, sp.x, sp.y - 11, p.id === selfId ? '#fde047' : '#ffffff', 12);
+      if (p.id === selfId) {
+        ctx.save();
+        ctx.translate(sp.x, sp.y);
+        const rot =
+          p.facing === 'up' ? 0 :
+          p.facing === 'right' ? Math.PI / 2 :
+          p.facing === 'down' ? Math.PI : -Math.PI / 2;
+        ctx.rotate(rot);
+        ctx.fillStyle = '#090c14';
+        ctx.beginPath();
+        ctx.moveTo(0, -10); ctx.lineTo(7.5, 7.5); ctx.lineTo(0, 4); ctx.lineTo(-7.5, 7.5); ctx.closePath();
+        ctx.fill();
+        ctx.fillStyle = '#fde047';
+        ctx.beginPath();
+        ctx.moveTo(0, -7.5); ctx.lineTo(5.5, 5.5); ctx.lineTo(0, 2.5); ctx.lineTo(-5.5, 5.5); ctx.closePath();
+        ctx.fill();
+        ctx.restore();
+      } else {
+        ctx.fillStyle = '#090c14';
+        ctx.beginPath(); ctx.arc(sp.x, sp.y, 7.5, 0, Math.PI * 2); ctx.fill();
+        ctx.fillStyle = '#ffffff';
+        ctx.beginPath(); ctx.arc(sp.x, sp.y, 5.5, 0, Math.PI * 2); ctx.fill();
+      }
+      drawBanner(p.id === selfId ? `★ ${p.name}` : p.name, sp.x, sp.y - 13, p.id === selfId ? '#fde047' : '#ffffff', 12);
     }
 
     ctx.restore();
 
-    // Crisp outer border + Compass Rose (N/S/E/W)
-    ctx.strokeStyle = '#64748b';
-    ctx.lineWidth = 2;
-    ctx.strokeRect(ox, oy, drawSize, drawSize);
-    drawBanner('N', ox + drawSize / 2, oy + 18, '#f87171', 14);
-    drawBanner('S', ox + drawSize / 2, oy + drawSize - 8, '#cbd5e1', 12);
-    drawBanner('W', ox + 14, oy + drawSize / 2 + 4, '#cbd5e1', 12);
-    drawBanner('E', ox + drawSize - 14, oy + drawSize / 2 + 4, '#cbd5e1', 12);
+    // 10b. Ornate Double Cartographic Frame, 8-Point Golden Compass Rose & Dynamic Meter Scale Bar
+    const outerFrame = style === 'parchment' ? '#8f6430' : style === 'tactical' ? '#22d3ee' : '#d4a64a';
+    const innerFrame = style === 'parchment' ? '#4f3518' : style === 'tactical' ? '#0e4f6e' : '#334155';
+    ctx.strokeStyle = outerFrame;
+    ctx.lineWidth = 3;
+    ctx.strokeRect(ox + 1.5, oy + 1.5, drawSize - 3, drawSize - 3);
+    ctx.strokeStyle = innerFrame;
+    ctx.lineWidth = 1;
+    ctx.strokeRect(ox + 5, oy + 5, drawSize - 10, drawSize - 10);
 
-    // 11. Render interactive Stage 1 -> 5 Progression Roadmap Sidebar
+    this._drawCompassRose(ctx, ox + drawSize - 42, oy + 42, style);
+    this._drawScaleBar(ctx, ox + 16, oy + drawSize - 24, pxPerTile, style);
+
+    // 11. Render interactive Waystone Fast-Travel list & Stage 1 -> 5 Progression Roadmap Sidebar
+    this._renderWaystonesSidebar();
     this._renderRoadmapSidebar();
+  }
+
+  private _drawCastleIcon(ctx: CanvasRenderingContext2D, x: number, y: number): void {
+    const px = Math.round(x);
+    const py = Math.round(y);
+    ctx.fillStyle = '#090c14';
+    ctx.fillRect(px - 11, py - 11, 22, 20);
+    // Castle battlements (3 gold-trimmed merlons)
+    ctx.fillStyle = '#fde047';
+    ctx.fillRect(px - 10, py - 10, 5, 5);
+    ctx.fillRect(px - 2.5, py - 10, 5, 5);
+    ctx.fillRect(px + 5, py - 10, 5, 5);
+    // Emerald fortified keep body + highlight
+    ctx.fillStyle = '#16a34a';
+    ctx.fillRect(px - 9, py - 5, 18, 13);
+    ctx.fillStyle = '#4ade80';
+    ctx.fillRect(px - 9, py - 5, 18, 3);
+    // Arched oak fortress gate + glowing banner
+    ctx.fillStyle = '#451a03';
+    ctx.fillRect(px - 3, py + 1, 6, 7);
+    ctx.fillStyle = '#f59e0b';
+    ctx.fillRect(px - 1, py - 15, 2, 6);
+    ctx.fillStyle = '#ef4444';
+    ctx.fillRect(px + 1, py - 15, 6, 4);
+  }
+
+  private _drawWaystoneIcon(ctx: CanvasRenderingContext2D, x: number, y: number, unlocked: boolean, now: number): void {
+    if (unlocked) {
+      const aura = 10 + Math.sin(now * 0.005) * 2.5;
+      ctx.strokeStyle = 'rgba(34, 211, 238, 0.55)';
+      ctx.lineWidth = 1.6;
+      ctx.beginPath(); ctx.arc(x, y, aura, 0, Math.PI * 2); ctx.stroke();
+    }
+    ctx.fillStyle = '#090c14';
+    ctx.beginPath();
+    ctx.moveTo(x, y - 10); ctx.lineTo(x + 7.5, y); ctx.lineTo(x, y + 10); ctx.lineTo(x - 7.5, y);
+    ctx.closePath();
+    ctx.fill();
+
+    ctx.fillStyle = unlocked ? '#06b6d4' : '#475569';
+    ctx.beginPath();
+    ctx.moveTo(x, y - 8); ctx.lineTo(x + 5.5, y); ctx.lineTo(x, y + 8); ctx.lineTo(x - 5.5, y);
+    ctx.closePath();
+    ctx.fill();
+
+    ctx.fillStyle = unlocked ? '#a5f3fc' : '#94a3b8';
+    ctx.beginPath();
+    ctx.moveTo(x, y - 7); ctx.lineTo(x + 2, y); ctx.lineTo(x, y + 1); ctx.lineTo(x - 4, y);
+    ctx.closePath();
+    ctx.fill();
+  }
+
+  private _drawShieldIcon(ctx: CanvasRenderingContext2D, x: number, y: number): void {
+    ctx.fillStyle = '#090c14';
+    ctx.beginPath();
+    ctx.moveTo(x - 7, y - 7); ctx.lineTo(x + 7, y - 7); ctx.lineTo(x + 7, y + 1);
+    ctx.lineTo(x, y + 8); ctx.lineTo(x - 7, y + 1); ctx.closePath();
+    ctx.fill();
+    ctx.fillStyle = '#38bdf8';
+    ctx.beginPath();
+    ctx.moveTo(x - 5, y - 5); ctx.lineTo(x + 5, y - 5); ctx.lineTo(x + 5, y + 0.5);
+    ctx.lineTo(x, y + 6); ctx.lineTo(x - 5, y + 0.5); ctx.closePath();
+    ctx.fill();
+    ctx.fillStyle = '#e0f2fe';
+    ctx.fillRect(Math.round(x - 4), Math.round(y - 4), 4, 4);
+  }
+
+  private _drawPortalIcon(ctx: CanvasRenderingContext2D, x: number, y: number, hot: boolean, now: number): void {
+    const pulse = 10 + ((now % 900) / 900) * (hot ? 15 : 6);
+    ctx.strokeStyle = hot ? '#ef4444' : 'rgba(239, 68, 68, 0.58)';
+    ctx.lineWidth = hot ? 2.5 : 1.5;
+    ctx.beginPath(); ctx.arc(x, y, pulse, 0, Math.PI * 2); ctx.stroke();
+
+    // Spinning vortex blades
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate((now * (hot ? 0.005 : 0.0022)) % (Math.PI * 2));
+    ctx.fillStyle = '#090c14';
+    ctx.beginPath(); ctx.arc(0, 0, 9.5, 0, Math.PI * 2); ctx.fill();
+    ctx.strokeStyle = '#f97316';
+    ctx.lineWidth = 2;
+    for (let i = 0; i < 3; i++) {
+      ctx.rotate((Math.PI * 2) / 3);
+      ctx.beginPath();
+      ctx.arc(0, 0, 7, 0, Math.PI * 0.65);
+      ctx.stroke();
+    }
+    ctx.fillStyle = '#dc2626';
+    ctx.beginPath(); ctx.arc(0, 0, 5, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = '#fef08a';
+    ctx.fillRect(-2, -2, 4, 4);
+    ctx.restore();
+  }
+
+  private _drawBossMedallion(ctx: CanvasRenderingContext2D, x: number, y: number, stageNum: number, focused: boolean): void {
+    // Pixel crown perched above the medallion
+    ctx.fillStyle = '#090c14';
+    ctx.fillRect(Math.round(x - 7), Math.round(y - 16), 14, 6);
+    ctx.fillStyle = '#fde047';
+    ctx.fillRect(Math.round(x - 6), Math.round(y - 15), 2, 4);
+    ctx.fillRect(Math.round(x - 1), Math.round(y - 16), 2, 5);
+    ctx.fillRect(Math.round(x + 4), Math.round(y - 15), 2, 4);
+    ctx.fillRect(Math.round(x - 6), Math.round(y - 12), 12, 2);
+
+    // Ornate Boss medallion coin
+    ctx.fillStyle = '#090c14';
+    ctx.beginPath(); ctx.arc(x, y, 12, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = focused ? '#ef4444' : '#f59e0b';
+    ctx.beginPath(); ctx.arc(x, y, 9.5, 0, Math.PI * 2); ctx.fill();
+    ctx.strokeStyle = '#fef3c7';
+    ctx.lineWidth = 1.2;
+    ctx.beginPath(); ctx.arc(x, y, 7.8, 0, Math.PI * 2); ctx.stroke();
+
+    ctx.font = 'bold 11px "Courier New", monospace';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = '#090c14';
+    ctx.fillText(String(stageNum), x, y + 0.5);
+    ctx.textBaseline = 'alphabetic';
+  }
+
+  private _drawCustomPin(ctx: CanvasRenderingContext2D, x: number, y: number, now: number): void {
+    const pulse = 7 + ((now % 1100) / 1100) * 14;
+    ctx.strokeStyle = `rgba(244, 63, 94, ${0.9 - ((now % 1100) / 1100) * 0.7})`;
+    ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.arc(x, y, pulse, 0, Math.PI * 2); ctx.stroke();
+
+    // Teardrop ruby-gold pin sprite
+    ctx.fillStyle = '#090c14';
+    ctx.beginPath();
+    ctx.arc(x, y - 10, 8, 0, Math.PI * 2);
+    ctx.moveTo(x - 6, y - 6); ctx.lineTo(x, y + 2); ctx.lineTo(x + 6, y - 6);
+    ctx.fill();
+
+    ctx.fillStyle = '#f43f5e';
+    ctx.beginPath();
+    ctx.arc(x, y - 10, 6, 0, Math.PI * 2);
+    ctx.moveTo(x - 4.5, y - 6.5); ctx.lineTo(x, y); ctx.lineTo(x + 4.5, y - 6.5);
+    ctx.fill();
+
+    ctx.fillStyle = '#fef08a';
+    ctx.beginPath(); ctx.arc(x, y - 10, 2.5, 0, Math.PI * 2); ctx.fill();
+  }
+
+  private _drawCompassRose(ctx: CanvasRenderingContext2D, cx: number, cy: number, style: MapStyleMode): void {
+    ctx.save();
+    ctx.translate(cx, cy);
+
+    // Translucent medallion backdrop
+    ctx.fillStyle = style === 'parchment' ? 'rgba(54, 34, 16, 0.82)' : 'rgba(9, 15, 28, 0.84)';
+    ctx.beginPath(); ctx.arc(0, 0, 29, 0, Math.PI * 2); ctx.fill();
+    ctx.strokeStyle = style === 'tactical' ? '#22d3ee' : '#d4a64a';
+    ctx.lineWidth = 1.6;
+    ctx.beginPath(); ctx.arc(0, 0, 29, 0, Math.PI * 2); ctx.stroke();
+    ctx.strokeStyle = 'rgba(255,255,255,0.22)';
+    ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.arc(0, 0, 23, 0, Math.PI * 2); ctx.stroke();
+
+    // 4 minor diagonal bronze/cyan points
+    ctx.fillStyle = style === 'tactical' ? '#0ea5e9' : '#926c34';
+    for (let i = 0; i < 4; i++) {
+      ctx.save();
+      ctx.rotate(Math.PI / 4 + (i * Math.PI) / 2);
+      ctx.beginPath();
+      ctx.moveTo(0, -14); ctx.lineTo(3.2, 0); ctx.lineTo(0, 3); ctx.lineTo(-3.2, 0);
+      ctx.closePath(); ctx.fill();
+      ctx.restore();
+    }
+
+    // 4 major cardinal spires (North = Crimson Red, E/S/W = Gold/Ivory)
+    for (let i = 0; i < 4; i++) {
+      ctx.save();
+      ctx.rotate((i * Math.PI) / 2);
+      ctx.fillStyle = i === 0 ? '#ef4444' : (style === 'tactical' ? '#7dd3fc' : '#fde047');
+      ctx.beginPath(); ctx.moveTo(0, -19); ctx.lineTo(4.2, 0); ctx.lineTo(0, 0); ctx.closePath(); ctx.fill();
+      ctx.fillStyle = i === 0 ? '#991b1b' : (style === 'tactical' ? '#0284c7' : '#b45309');
+      ctx.beginPath(); ctx.moveTo(0, -19); ctx.lineTo(-4.2, 0); ctx.lineTo(0, 0); ctx.closePath(); ctx.fill();
+      ctx.restore();
+    }
+
+    // Center jewel pin
+    ctx.fillStyle = '#fef08a';
+    ctx.beginPath(); ctx.arc(0, 0, 2.8, 0, Math.PI * 2); ctx.fill();
+
+    // Crisp Cardinal Labels
+    ctx.font = 'bold 9.5px "Courier New", monospace';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = '#fca5a5'; ctx.fillText('N', 0, -23.5);
+    ctx.fillStyle = '#e2e8f0'; ctx.fillText('S', 0, 24);
+    ctx.fillText('W', -24, 0.5);
+    ctx.fillText('E', 24, 0.5);
+    ctx.restore();
+  }
+
+  private _drawScaleBar(ctx: CanvasRenderingContext2D, x: number, y: number, pxPerTile: number, style: MapStyleMode): void {
+    const candidates = [500, 250, 200, 150, 100, 75, 50, 25];
+    let meters = 250;
+    for (const c of candidates) {
+      const px = c * pxPerTile;
+      if (px >= 64 && px <= 148) { meters = c; break; }
+    }
+    const barW = Math.max(54, Math.min(160, Math.round(meters * pxPerTile)));
+    const padX = 8;
+
+    ctx.save();
+    ctx.fillStyle = style === 'parchment' ? 'rgba(54, 34, 16, 0.85)' : 'rgba(9, 15, 28, 0.85)';
+    ctx.fillRect(x - padX, y - 18, barW + padX * 2 + 44, 32);
+    ctx.strokeStyle = style === 'tactical' ? '#22d3ee' : '#d4a64a';
+    ctx.lineWidth = 1.2;
+    ctx.strokeRect(x - padX, y - 18, barW + padX * 2 + 44, 32);
+
+    // Alternating 4-segment surveyor scale bar
+    const segW = barW / 4;
+    for (let i = 0; i < 4; i++) {
+      ctx.fillStyle = i % 2 === 0
+        ? (style === 'tactical' ? '#22d3ee' : '#fde047')
+        : '#0f172a';
+      ctx.fillRect(x + i * segW, y, segW, 6);
+    }
+    ctx.strokeStyle = '#f8fafc';
+    ctx.lineWidth = 1;
+    ctx.strokeRect(x, y, barW, 6);
+
+    ctx.font = 'bold 9.5px "Courier New", monospace';
+    ctx.fillStyle = '#f8fafc';
+    ctx.textAlign = 'left';
+    ctx.fillText('0', x, y - 5);
+    ctx.textAlign = 'center';
+    ctx.fillText(`${Math.round(meters / 2)}m`, x + barW / 2, y - 5);
+    ctx.textAlign = 'right';
+    ctx.fillText(`${meters}m`, x + barW, y - 5);
+
+    ctx.textAlign = 'left';
+    ctx.fillStyle = style === 'tactical' ? '#7dd3fc' : '#fde047';
+    ctx.fillText(`${this.mapZoom.toFixed(1)}×`, x + barW + 8, y + 6);
+    ctx.restore();
+  }
+
+  resetExploration(): void {
+    this.exploredSpots = [];
+    this.hud.clearCustomPin();
+    document.getElementById('btn-map-clear-pin')?.classList.add('hidden');
+    this.lastWaystoneSig = '';
+    this.lastRoadmapSig = '';
+    const half = this._worldPx() / 2;
+    this.mapCenterX = half;
+    this.mapCenterY = half;
+    this.mapZoom = 1.0;
+  }
+
+  recordExploration(wx: number, wy: number): void {
+    const last = this.exploredSpots[this.exploredSpots.length - 1];
+    if (!last || Math.hypot(wx - last.x, wy - last.y) > 220) {
+      this.exploredSpots.push({ x: wx, y: wy });
+      if (this.exploredSpots.length > 360) this.exploredSpots.shift();
+    }
+  }
+
+  private _renderWaystonesSidebar(): void {
+    const container = document.getElementById('map-waystones-list');
+    const overview = this.hud.overviewMap;
+    if (!container || !overview?.waystones?.length) return;
+
+    const selfId = this.getState().selfPlayerId;
+    const self = this.hud.latestSnapshot?.players.find((p) => p.id === selfId);
+    const discovered = new Set(self?.stats?.discoveredWaystones || ['shelter_center']);
+    const sig = `${[...discovered].sort().join(',')}|${self ? Math.floor(self.x / 160) : 0}|${self ? Math.floor(self.y / 160) : 0}`;
+    if (sig === this.lastWaystoneSig && container.childElementCount > 0) return;
+    this.lastWaystoneSig = sig;
+
+    container.innerHTML = '';
+    for (const w of overview.waystones) {
+      const unlocked = discovered.has(w.id);
+      const distTiles = self ? Math.round(Math.hypot(w.x - self.x, w.y - self.y) / 32) : 0;
+      const card = document.createElement('div');
+      card.className = `roadmap-card${unlocked ? ' visited' : ''}`;
+      card.innerHTML = `
+        <div class="roadmap-card-head">
+          <span><strong>${unlocked ? '🌀' : '🔒'} ${w.name}</strong></span>
+          <span class="stage-badge ${unlocked ? 'done' : ''}">${distTiles}m</span>
+        </div>
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;margin-top:4px">
+          <span class="muted-text" style="margin:0;font-size:10px">${unlocked ? 'Siap Fast Travel' : 'Jelajahi untuk buka'}</span>
+          <button type="button" class="px-btn px-btn-xs ${unlocked ? 'px-btn-accent' : ''}" ${unlocked ? '' : 'disabled'}>TELEPORT</button>
+        </div>
+      `;
+      card.addEventListener('click', (e) => {
+        if ((e.target as HTMLElement).tagName === 'BUTTON') return;
+        this.mapCenterX = w.x;
+        this.mapCenterY = w.y;
+        this.mapZoom = 2.6;
+        this.mapPingPos = { x: w.x, y: w.y, until: Date.now() + 4000 };
+        this.renderWorldMap();
+      });
+      card.querySelector('button')!.addEventListener('click', () => {
+        this.network.send('world:fastTravel', { waystoneId: w.id }).then((res) => {
+          if (res.ok) {
+            this.audio.playSfx('levelup');
+            const world = this.getWorld();
+            if (world && typeof res.x === 'number' && typeof res.y === 'number') {
+              world.camera.snapTo(res.x / 32, res.y / 32);
+              world.vfx.spawnTeleportBeam(res.x / 32, res.y / 32);
+            }
+            this.toast(res.message, 'success');
+            this.closeAllModals();
+          } else {
+            this.toast(res.error || 'Fast travel failed.', 'error');
+          }
+        });
+      });
+      container.appendChild(card);
+    }
   }
 
   private _renderRoadmapSidebar(): void {

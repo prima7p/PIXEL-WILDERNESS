@@ -52,14 +52,14 @@ class CombatSystem {
     if (monsterUid && this.world.monsterSystem.monsters.has(monsterUid)) {
       const direct = this.world.monsterSystem.monsters.get(monsterUid);
       const dist = Math.hypot(direct.x - player.x, direct.y - player.y);
-      if (dist <= range + 28) {
+      if (direct.disposition !== 'tamed' && dist <= range + 28) {
         hitMonsters.push(direct);
       }
     }
 
     if (hitMonsters.length === 0) {
       for (const m of this.world.monsterSystem.monsters.values()) {
-        if (m.hp <= 0) continue;
+        if (m.hp <= 0 || m.disposition === 'tamed') continue;
         const dist = Math.hypot(m.x - player.x, m.y - player.y);
         if (dist > range + 20) continue;
 
@@ -154,6 +154,7 @@ class CombatSystem {
     }
 
     player.alive = true;
+    player.mounted = false;
     player.respawnAt = 0;
     player.x = rx;
     player.y = ry;
@@ -163,6 +164,8 @@ class CombatSystem {
     player.thirst = Math.max(60, player.thirst);
     player.temperature = 21;
     player.actionAnim = 'idle';
+    player.currentBiome = this.world.generator.getBiomeAtPixel(rx, ry);
+    this.world._streamNearbyChunksForPlayer(player);
 
     this.world.emitRoomEvent('player:respawned', {
       playerId: player.id,

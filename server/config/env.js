@@ -35,7 +35,7 @@ const env = {
   TICK_RATE: Math.max(10, Math.min(30, Number(process.env.TICK_RATE) || 20)),
   SNAPSHOT_RATE: Math.max(8, Math.min(20, Number(process.env.SNAPSHOT_RATE) || 15)),
   MAX_PLAYERS_PER_ROOM: Math.max(2, Math.min(10, Number(process.env.MAX_PLAYERS_PER_ROOM) || 10)),
-  DEFAULT_DAY_LENGTH_SEC: Math.max(60, Number(process.env.DEFAULT_DAY_LENGTH_SEC) || 240)
+  DEFAULT_DAY_LENGTH_SEC: Math.max(60, Number(process.env.DEFAULT_DAY_LENGTH_SEC) || 1440)
 };
 
 module.exports = env;

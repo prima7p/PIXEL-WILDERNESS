@@ -10,6 +10,7 @@ const {
 const env = require('../config/env');
 
 const WorldGenerator = require('../systems/WorldGenerator');
+const FlowField = require('../systems/FlowField');
 const SurvivalSystem = require('../systems/SurvivalSystem');
 const ResourceSystem = require('../systems/ResourceSystem');
 const InventorySystem = require('../systems/InventorySystem');
@@ -64,6 +65,7 @@ class WorldManager {
     }
 
     this.buildingSystem.loadFromDatabase();
+    this.flowField = new FlowField(this);
     this.monsterSystem.initializeBossesAndSpawns();
 
     this.tickTimer = null;
@@ -153,7 +155,13 @@ class WorldManager {
       y: isSameWorld ? dbPlayer.y : spawnCenter + (Math.random() - 0.5) * 80,
       worldId: this.worldId,
       equipment: dbPlayer.equipment || { weapon: null, armor: null, tool: null },
-      stats: dbPlayer.stats || { kills: 0, bossesKilled: 0, built: 0, visitedBiomes: ['green_forest'] },
+      stats: dbPlayer.stats || {
+        kills: 0,
+        bossesKilled: 0,
+        built: 0,
+        visitedBiomes: ['green_forest'],
+        discoveredWaystones: ['shelter_center']
+      },
       inventory,
       alive: true,
       respawnAt: 0,
@@ -161,6 +169,8 @@ class WorldManager {
       input: { dx: 0, dy: 0, sprint: false },
       isMoving: false,
       isSprinting: false,
+      mounted: false,
+      lastMountToggleAt: 0,
       actionAnim: 'idle',
       actionAnimUntil: 0,
       anim: 'idle',
@@ -171,8 +181,11 @@ class WorldManager {
       sentChunks: new Set()
     };
 
-    // Ensure spawn position is never inside solid water/wall
-    if (this._isBlockedForPlayer(player.x, player.y)) {
+    // Ensure spawn position is never out-of-bounds or inside solid water/wall
+    const outOfScale = !Number.isFinite(player.x) || !Number.isFinite(player.y) ||
+      player.x < TILE_SIZE * 10 || player.y < TILE_SIZE * 10 ||
+      player.x > WORLD_PIXEL_SIZE - TILE_SIZE * 10 || player.y > WORLD_PIXEL_SIZE - TILE_SIZE * 10;
+    if (outOfScale || this._isBlockedForPlayer(player.x, player.y)) {
       player.x = spawnCenter;
       player.y = spawnCenter;
     }
@@ -233,14 +246,32 @@ class WorldManager {
    */
   validateMovementSpeed(player, targetX, targetY, dtSec) {
     const cls = CHARACTER_CLASSES[player.characterClass] || CHARACTER_CLASSES.ranger;
-    const maxSpeed =
-      PLAYER_DEFAULTS.BASE_SPEED *
-      (cls.speedMult || 1) *
-      PLAYER_DEFAULTS.SPRINT_MULTIPLIER *
-      PLAYER_DEFAULTS.ANTI_CHEAT_SPEED_TOLERANCE;
+    const onFootMax = PLAYER_DEFAULTS.BASE_SPEED * (cls.speedMult || 1) * PLAYER_DEFAULTS.SPRINT_MULTIPLIER;
+    const mountMax = (player.stats?.mountTier >= 2 ? 384 : PLAYER_DEFAULTS.MOUNT_SPEED || 320);
+    const maxSpeed = Math.max(onFootMax, mountMax) * PLAYER_DEFAULTS.ANTI_CHEAT_SPEED_TOLERANCE;
     const dist = Math.hypot(targetX - player.x, targetY - player.y);
     const maxDist = maxSpeed * Math.max(0.05, dtSec);
     return dist <= maxDist;
+  }
+
+  toggleMount(player, forceState = null) {
+    if (!player || !player.alive) return { ok: false, error: 'Cannot mount while defeated.' };
+    const now = Date.now();
+    if (forceState === null && player.lastMountToggleAt && now - player.lastMountToggleAt < 450) {
+      return { ok: false, error: 'Wait a moment before toggling mount.' };
+    }
+    const next = forceState !== null ? Boolean(forceState) : !player.mounted;
+    player.mounted = next;
+    player.lastMountToggleAt = now;
+    const tier2 = (player.stats?.mountTier || 1) >= 2;
+    return {
+      ok: true,
+      mounted: next,
+      mountTier: tier2 ? 2 : 1,
+      message: next
+        ? (tier2 ? '🐎 Mounted Dire Steed (12 m/s)! Press [H] to dismount.' : '🐎 Mounted Expedition Steed (10 m/s)! Press [H] to dismount.')
+        : '🚶 Dismounted Steed.'
+    };
   }
 
   tick() {
@@ -254,6 +285,7 @@ class WorldManager {
     }
 
     // 2. Update world systems
+    this.flowField?.updateIfDirty(now);
     this.survivalSystem.update(dtSec, now);
     this.resourceSystem.update(now);
     this.buildingSystem.update(now);
@@ -266,17 +298,21 @@ class WorldManager {
       player.anim = 'death';
       player.isMoving = false;
       player.isSprinting = false;
+      player.mounted = false;
       return;
     }
 
     const { dx, dy, sprint } = player.input || { dx: 0, dy: 0, sprint: false };
     const moving = Math.abs(dx) > 0.01 || Math.abs(dy) > 0.01;
     player.isMoving = moving;
-    player.isSprinting = moving && sprint && player.stamina > 2;
+    player.isSprinting = !player.mounted && moving && sprint && player.stamina > 2;
 
     if (moving) {
       const cls = CHARACTER_CLASSES[player.characterClass] || CHARACTER_CLASSES.ranger;
-      let speed = PLAYER_DEFAULTS.BASE_SPEED * (cls.speedMult || 1);
+      const mountSpeed = (player.stats?.mountTier || 1) >= 2 ? 384 : (PLAYER_DEFAULTS.MOUNT_SPEED || 320);
+      let speed = player.mounted
+        ? mountSpeed * (0.95 + (cls.speedMult || 1) * 0.05)
+        : PLAYER_DEFAULTS.BASE_SPEED * (cls.speedMult || 1);
       if (player.isSprinting) speed *= PLAYER_DEFAULTS.SPRINT_MULTIPLIER;
 
       const stepX = dx * speed * dtSec;
@@ -295,11 +331,14 @@ class WorldManager {
       }
 
       this._streamNearbyChunksForPlayer(player);
+      this._checkWaystoneDiscovery(player);
     }
 
     // Resolve synchronized animation state
     if (player.actionAnimUntil && now < player.actionAnimUntil) {
       player.anim = player.actionAnim;
+    } else if (player.mounted && moving) {
+      player.anim = 'run';
     } else if (player.isSprinting) {
       player.anim = 'run';
     } else if (moving) {
@@ -307,6 +346,56 @@ class WorldManager {
     } else {
       player.anim = 'idle';
     }
+  }
+
+  _checkWaystoneDiscovery(player) {
+    if (!player.stats) player.stats = {};
+    if (!Array.isArray(player.stats.discoveredWaystones)) {
+      player.stats.discoveredWaystones = ['shelter_center'];
+    }
+    const discovered = player.stats.discoveredWaystones;
+    for (const w of this.generator.waystones || []) {
+      if (discovered.includes(w.id)) continue;
+      const wx = w.tileX * TILE_SIZE;
+      const wy = w.tileY * TILE_SIZE;
+      if (Math.hypot(player.x - wx, player.y - wy) <= TILE_SIZE * 14) {
+        discovered.push(w.id);
+        this.emitToPlayer(player, 'world:announcement', {
+          text: `🌀 Waystone Unlocked: ${w.name}! Open World Map [M] to Fast Travel!`,
+          type: 'success'
+        });
+        this.savePlayerAsync(player);
+      }
+    }
+  }
+
+  fastTravelPlayer(player, waystoneId) {
+    if (!player || !player.alive) return { ok: false, error: 'Cannot fast travel right now.' };
+    const now = Date.now();
+    if (player.lastFastTravelAt && now - player.lastFastTravelAt < 3500) {
+      return { ok: false, error: 'Waystone recharging (wait 3s)...' };
+    }
+    const w = (this.generator.waystones || []).find((x) => x.id === waystoneId);
+    if (!w) return { ok: false, error: 'Unknown Waystone.' };
+
+    const discovered = player.stats?.discoveredWaystones || ['shelter_center'];
+    if (!discovered.includes(w.id)) {
+      return { ok: false, error: `Explore to discover ${w.name} first before Fast Travel!` };
+    }
+
+    player.x = w.tileX * TILE_SIZE + TILE_SIZE / 2;
+    player.y = w.tileY * TILE_SIZE + TILE_SIZE / 2;
+    player.lastFastTravelAt = now;
+    player.currentBiome = w.biome;
+    this._streamNearbyChunksForPlayer(player);
+    this.savePlayerAsync(player);
+    return {
+      ok: true,
+      x: player.x,
+      y: player.y,
+      name: w.name,
+      message: `🌀 Teleported to ${w.name}!`
+    };
   }
 
   _isBlockedForPlayer(px, py) {
@@ -373,6 +462,15 @@ class WorldManager {
       }
     }
 
+    // Evict far-away chunk keys (>5 chunks away) from player.sentChunks so client-pruned chunks
+    // re-stream cleanly when the player returns from 1 km² expeditions!
+    for (const key of player.sentChunks) {
+      const [scx, scy] = key.split(',').map(Number);
+      if (Math.abs(scx - pcx) > 5 || Math.abs(scy - pcy) > 5) {
+        player.sentChunks.delete(key);
+      }
+    }
+
     if (newlyLoaded.length > 0) {
       const nodes = this.resourceSystem.getNodesInChunks(newKeys);
       this.emitToPlayer(player, 'world:chunks', {
@@ -425,7 +523,8 @@ class WorldManager {
       survival: this.survivalSystem.getState(),
       players: this.serializePlayers(),
       monsters: this.monsterSystem.serializeAll(),
-      bosses: activeBosses
+      bosses: activeBosses,
+      hordes: this.monsterSystem.serializeHordes()
     });
   }
 
@@ -454,6 +553,8 @@ class WorldManager {
         facing: p.facing,
         anim: p.anim,
         alive: p.alive,
+        mounted: Boolean(p.mounted),
+        mountTier: p.stats?.mountTier || 1,
         biome: p.currentBiome,
         poisoned: Boolean(p.poisonUntil && p.poisonUntil > Date.now()),
         equipment: p.equipment,

@@ -15,8 +15,8 @@ export class TopDownCamera {
   public readonly perspCamera: THREE.PerspectiveCamera;
   public mode: CameraMode = 'topdown';
 
-  public target = new THREE.Vector3(80, 0, 80);
-  private currentLook = new THREE.Vector3(80, 0, 80);
+  public target = new THREE.Vector3(512, 0, 512);
+  private currentLook = new THREE.Vector3(512, 0, 512);
 
   // Spherical orbit parameters (default matches original offset ~(6.5, 22, 16.5))
   private yaw = Math.atan2(6.5, 16.5);

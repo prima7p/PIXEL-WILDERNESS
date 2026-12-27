@@ -154,6 +154,7 @@ class PixelWilderness3DApp {
     net.on('world:init', (data: WorldInitPayload) => {
       this.state.selfPlayerId = data.selfPlayerId;
       this.hud.setOverviewMap(data.overviewMap);
+      this.panels.resetExploration();
       this.menu.showScreen('playing');
     });
 
@@ -165,6 +166,8 @@ class PixelWilderness3DApp {
         this.settings,
         net.catalog?.biomes || {}
       );
+      const selfSnap = snap.players.find((p) => p.id === this.state.selfPlayerId);
+      if (selfSnap) this.panels.recordExploration(selfSnap.x, selfSnap.y);
       if (!document.getElementById('panel-map')!.classList.contains('hidden')) this.panels.renderWorldMap();
       if (!document.getElementById('panel-character')!.classList.contains('hidden')) this.panels.renderCharacterStats();
     });
@@ -213,8 +216,15 @@ class PixelWilderness3DApp {
     net.on('player:respawned', (ev: { playerId: number; x?: number; y?: number }) => {
       if (ev.playerId === this.state.selfPlayerId) {
         this.menu.toast('Respawned safely at your base!', 'info');
-        const selfPos = this.world?.players.get(ev.playerId)?.root.position;
-        if (selfPos) this.world?.vfx.spawnTeleportBeam(selfPos.x, selfPos.z);
+        if (this.world && typeof ev.x === 'number' && typeof ev.y === 'number') {
+          const wx = ev.x / 32;
+          const wz = ev.y / 32;
+          this.world.camera.snapTo(wx, wz);
+          this.world.vfx.spawnTeleportBeam(wx, wz);
+        } else {
+          const selfPos = this.world?.players.get(ev.playerId)?.root.position;
+          if (selfPos) this.world?.vfx.spawnTeleportBeam(selfPos.x, selfPos.z);
+        }
       }
     });
     net.on('monster:died', (ev: { isBoss?: boolean; name?: string }) => {

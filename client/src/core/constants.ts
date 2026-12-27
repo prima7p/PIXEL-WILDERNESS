@@ -6,9 +6,9 @@ import type { GameSettings } from './types.ts';
  */
 export const SERVER_TILE_PX = 32;
 export const CHUNK_TILES = 16;
-export const WORLD_CHUNKS = 10;
-export const WORLD_TILES = CHUNK_TILES * WORLD_CHUNKS; // 160x160 voxels
-export const WORLD_PIXEL_SIZE = WORLD_TILES * SERVER_TILE_PX; // 5120 px
+export const WORLD_CHUNKS = 64;
+export const WORLD_TILES = CHUNK_TILES * WORLD_CHUNKS; // 1024x1024 voxels (1.05 km² • 9 Regions!)
+export const WORLD_PIXEL_SIZE = WORLD_TILES * SERVER_TILE_PX; // 32768 px
 
 export function toWorldX(serverX: number): number {
   return serverX / SERVER_TILE_PX;

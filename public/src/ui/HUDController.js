@@ -57,17 +57,17 @@ export class HUDController {
       5: '#dcecf7', 6: '#85ccf0', 7: '#415238', 8: '#68a621', 9: '#4d4161',
       10: '#1c1726', 11: '#7a3348', 12: '#b0a898'
     };
-    const mapTiles = overview.mapTiles || 160;
+    const gridSize = overview.terrainSize || overview.mapTiles || 160;
     const off = document.createElement('canvas');
-    off.width = mapTiles;
-    off.height = mapTiles;
+    off.width = gridSize;
+    off.height = gridSize;
     const ctx = off.getContext('2d');
     ctx.imageSmoothingEnabled = false;
-    if (overview.tilesEncoded && overview.tilesEncoded.length === mapTiles * mapTiles) {
+    if (overview.tilesEncoded && overview.tilesEncoded.length === gridSize * gridSize) {
       const enc = overview.tilesEncoded;
-      for (let y = 0; y < mapTiles; y++) {
-        for (let x = 0; x < mapTiles; x++) {
-          const t = parseInt(enc[y * mapTiles + x], 36) || 0;
+      for (let y = 0; y < gridSize; y++) {
+        for (let x = 0; x < gridSize; x++) {
+          const t = parseInt(enc[y * gridSize + x], 36) || 0;
           ctx.fillStyle = tileColors[t] || '#499946';
           ctx.fillRect(x, y, 1, 1);
         }
@@ -223,7 +223,8 @@ export class HUDController {
     });
 
     if (this.terrainCanvas) {
-      ctx.drawImage(this.terrainCanvas, camMinX, camMinY, viewTiles, viewTiles, 0, 0, W, H);
+      const scale = this.terrainCanvas.width / mapTiles;
+      ctx.drawImage(this.terrainCanvas, camMinX * scale, camMinY * scale, viewTiles * scale, viewTiles * scale, 0, 0, W, H);
     } else if (this.overviewMap) {
       const { size, biomes } = this.overviewMap;
       const cellW = W / size;

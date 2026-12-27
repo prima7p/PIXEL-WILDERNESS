@@ -3,28 +3,34 @@ import type { AssetLoader } from '../core/AssetLoader.ts';
 import type { TextureFactory } from '../core/TextureFactory.ts';
 
 /**
- * 64-Bit Low-Poly 3D Model Factory (N64 / Valheim / Tunic retro-modern aesthetic).
- * Uses sculpted low-poly primitives (Cylinders, Cones, Dodecahedrons, Octahedrons,
- * Torus coils) with flatShading + 64x64 crisp pixel textures, and seamlessly loads
- * user-provided `.glb` / `.gltf` models registered in `/assets/manifest.json`.
+ * 128-Bit HD Low-Poly Voxel 3D Model Factory.
+ * Applies shared 128×128 pixel-art surface grain + PBR relief bumpMap onto every sculpted
+ * voxel primitive so heroes, mounts, wildlife, monsters, towers, and bosses never look like flat plastic!
  */
 export class VoxelModels {
   public readonly textures: TextureFactory;
   public readonly assets: AssetLoader;
-  private readonly colorMatCache = new Map<string, THREE.MeshLambertMaterial>();
+  private readonly colorMatCache = new Map<string, THREE.MeshStandardMaterial>();
 
   constructor(textures: TextureFactory, assets: AssetLoader) {
     this.textures = textures;
     this.assets = assets;
   }
 
-  mat(color: number, emissive = 0x000000, opacity = 1): THREE.MeshLambertMaterial {
+  mat(color: number, emissive = 0x000000, opacity = 1): THREE.MeshStandardMaterial {
     const key = `${color}_${emissive}_${opacity}`;
     const cached = this.colorMatCache.get(key);
     if (cached) return cached;
-    const m = new THREE.MeshLambertMaterial({
+    const isGlowing = emissive !== 0;
+    const m = new THREE.MeshStandardMaterial({
       color,
       emissive,
+      emissiveIntensity: isGlowing ? 0.85 : 0,
+      map: isGlowing ? null : this.textures.getPixelGrainTexture(),
+      bumpMap: isGlowing ? null : this.textures.getPixelGrainBump(),
+      bumpScale: isGlowing ? 0 : 0.028,
+      roughness: isGlowing ? 0.35 : 0.82,
+      metalness: isGlowing ? 0.12 : 0.04,
       flatShading: true,
       transparent: opacity < 1,
       opacity

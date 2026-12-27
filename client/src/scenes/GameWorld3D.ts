@@ -61,6 +61,8 @@ export class GameWorld3D {
   public readonly buildings = new Map<string, VoxelBuilding>();
   public readonly resources = new Map<string, ResourceEntry>();
   public readonly lootDrops = new Map<string, THREE.Mesh>();
+  private readonly waystoneMarkers: THREE.Object3D[] = [];
+  private readonly portalMarkers: THREE.Object3D[] = [];
 
   private readonly previewDiorama = new THREE.Group();
   private dioramaMixers: THREE.AnimationMixer[] = [];
@@ -96,7 +98,9 @@ export class GameWorld3D {
   private lastDustAt = 0;
   private lastSplashAt = 0;
   private lastPoisonAt = 0;
+  private lastPruneAt = 0;
   private selfPoisoned = false;
+  private selfMounted = false;
   private hitstopSec = 0;
   public reducedMotion = false;
   private showPerfOverlay = false;
@@ -367,7 +371,7 @@ export class GameWorld3D {
     const btn = document.getElementById('btn-hud-theme');
     if (btn) {
       btn.textContent =
-        next === 'neon' ? '✨ [N] Neon 64-Bit' :
+        next === 'neon' ? '✨ [N] Neon 128-Bit' :
         next === 'obsidian' ? '🔥 [N] Obsidian' :
         '✨ [N] Classic';
     }
@@ -380,9 +384,9 @@ export class GameWorld3D {
     if (!silent) {
       this.audio.playSfx('ui_click');
       const label =
-        next === 'neon' ? 'Neon 64-Bit Cyber Mode ON!' :
-        next === 'obsidian' ? 'Obsidian Boss Raid Theme ON!' :
-        'Classic 64-Bit Wood & Gold';
+        next === 'neon' ? 'Neon 128-Bit Cyber Mode ON!' :
+        next === 'obsidian' ? 'Obsidian 128-Bit Boss Theme ON!' :
+        'Classic 128-Bit Wood & Gold';
       this.onToast(`Visual Theme: ${label}`, 'info');
     }
   }
@@ -408,6 +412,8 @@ export class GameWorld3D {
         this._interactNearby();
       } else if (k === 'v' && !this.isBlocked()) {
         this.toggleCameraMode();
+      } else if (k === 'h' && !this.isBlocked()) {
+        this.toggleMount();
       } else if (k === 'n' && !this.isBlocked()) {
         this.toggleNeonTheme();
       } else if (k === '[' && !this.isBlocked()) {
@@ -417,6 +423,11 @@ export class GameWorld3D {
       } else if (e.key === 'Home' && !this.isBlocked()) {
         this.camera.resetAngle();
       }
+    });
+
+    // HUD Mount Button [H]
+    document.getElementById('btn-hud-mount')?.addEventListener('click', () => {
+      if (!this.isBlocked()) this.toggleMount();
     });
 
     window.addEventListener('keyup', (e) => {
@@ -555,7 +566,27 @@ export class GameWorld3D {
 
   private _interactNearby(): void {
     const self = this._selfWorldPos();
-    // Ready farm -> nearby resource -> collect water
+    // 1. Tame nearby Wolf Pup or Wild Steed with [E]!
+    let bestTame: VoxelMonster | null = null;
+    let bestTameD = 3.6;
+    for (const m of this.monsters.values()) {
+      if (!m.tameLabel) continue;
+      const d = Math.hypot(m.root.position.x - self.x, m.root.position.z - self.z);
+      if (d < bestTameD) { bestTameD = d; bestTame = m; }
+    }
+    if (bestTame) {
+      this.network.send('creature:tame', { uid: bestTame.uid }).then((res) => {
+        if (res.ok) {
+          this.audio.playSfx('levelup');
+          this.onToast(res.message, 'success');
+        } else {
+          this.onToast(res.error || 'Cannot tame right now.', 'info');
+        }
+      });
+      return;
+    }
+
+    // 2. Ready farm -> nearby resource -> collect water
     for (const b of this.buildings.values()) {
       if (b.data.type === 'farm_plot' && b.data.state?.ready) {
         if (Math.hypot(b.root.position.x - self.x, b.root.position.z - self.z) <= 2.8) {
@@ -609,7 +640,7 @@ export class GameWorld3D {
       if (entry) {
         const col = ev.type?.includes('tree') ? 0x8a5832 : ev.type === 'crystal_node' ? 0x38bdf8 : 0x94a3b8;
         this.vfx.spawnPixelBurst(toWorldX(ev.x), 0.7, toWorldZ(ev.y), col, 12, 3.6);
-        this.scene.remove(entry.group);
+        this._disposeResourceEntry(entry);
         this.resources.delete(ev.uid);
       }
     });
@@ -621,6 +652,7 @@ export class GameWorld3D {
       if (b) {
         this.vfx.spawnPixelBurst(toWorldX(ev.x), 0.7, toWorldZ(ev.y), 0xf87171, 10, 3.4);
         this.scene.remove(b.root);
+        b.dispose();
         this.buildings.delete(ev.uid);
       }
     });
@@ -656,6 +688,7 @@ export class GameWorld3D {
       const p = this.players.get(ev.playerId);
       if (p) {
         this.scene.remove(p.root);
+        p.dispose();
         this.players.delete(ev.playerId);
       }
     });
@@ -666,6 +699,7 @@ export class GameWorld3D {
         this.vfx.spawnRing(toWorldX(ev.x), toWorldZ(ev.y), ev.isBoss ? 2.8 : 1.0, ev.isBoss ? 0xfbbf24 : 0xef4444);
         this.vfx.spawnPixelBurst(toWorldX(ev.x), 0.7, toWorldZ(ev.y), ev.isBoss ? 0xfbbf24 : 0xef4444, ev.isBoss ? 24 : 10, 4.0);
         this.scene.remove(m.root);
+        m.dispose();
         this.monsters.delete(ev.uid);
       }
       for (const drop of ev.drops || []) this._spawnLoot(drop);
@@ -728,11 +762,15 @@ export class GameWorld3D {
     this.hoverTooltipEl.classList.add('hidden');
     this.hoverRangeRing.visible = false;
     this.chunks.clearAll();
-    for (const p of this.players.values()) this.scene.remove(p.root);
-    for (const m of this.monsters.values()) this.scene.remove(m.root);
-    for (const b of this.buildings.values()) this.scene.remove(b.root);
-    for (const r of this.resources.values()) this.scene.remove(r.group);
+    for (const p of this.players.values()) { this.scene.remove(p.root); p.dispose(); }
+    for (const m of this.monsters.values()) { this.scene.remove(m.root); m.dispose(); }
+    for (const b of this.buildings.values()) { this.scene.remove(b.root); b.dispose(); }
+    for (const r of this.resources.values()) this._disposeResourceEntry(r);
     for (const l of this.lootDrops.values()) this.scene.remove(l);
+    for (const w of this.waystoneMarkers) this.scene.remove(w);
+    this.waystoneMarkers.length = 0;
+    for (const pm of this.portalMarkers) this.scene.remove(pm);
+    this.portalMarkers.length = 0;
     this.players.clear();
     this.monsters.clear();
     this.buildings.clear();
@@ -757,6 +795,51 @@ export class GameWorld3D {
     for (const l of data.loot || []) this._spawnLoot(l);
     for (const p of data.players || []) this._upsertPlayer(p, true);
 
+    // Spawn majestic glowing 3D Waystone Crystal Pillars at all 6 Fast-Travel landmarks!
+    const stoneMat = this.textures.getVoxelMaterial('stone_block');
+    const crystalMat = this.models.mat(0x22d3ee, 0x0ea5e9);
+    const goldMat = this.models.mat(0xfbbf24, 0x78350f);
+    for (const w of data.overviewMap?.waystones || []) {
+      const grp = new THREE.Group();
+      grp.position.set(toWorldX(w.x), 0, toWorldZ(w.y));
+      grp.add(this.models.box(1.15, 0.35, 1.15, stoneMat, 0, 0.175, 0));
+      grp.add(this.models.cyl(0.28, 0.38, 1.35, 6, stoneMat, 0, 0.95, 0));
+      grp.add(this.models.box(0.55, 0.14, 0.55, goldMat, 0, 1.65, 0));
+      const gem = this.models.octa(0.36, crystalMat, 0, 2.35, 0, false);
+      gem.name = 'waystone_gem';
+      grp.add(gem);
+      const plate = this.models.createUnitPlate(`🌀 ${w.name}`, '#a5f3fc', '#22d3ee', 1, false);
+      plate.position.set(0, 3.3, 0);
+      grp.add(plate);
+      this.scene.add(grp);
+      this.waystoneMarkers.push(grp);
+    }
+
+    // Spawn 4 Colossal Crimson 3D Wave Portals at the outer rim (268m from Base on N/S/W/E lanes!)
+    const obsidianMat = this.models.mat(0x1f162b, 0x0f0a17);
+    const vortexMat = this.models.mat(0xef4444, 0xb91c1c);
+    const coreMat = this.models.mat(0xfde047, 0xea580c);
+    for (const portal of data.overviewMap?.wavePortals || []) {
+      const grp = new THREE.Group();
+      grp.position.set(toWorldX(portal.x), 0, toWorldZ(portal.y));
+      grp.add(this.models.box(3.4, 0.4, 3.4, obsidianMat, 0, 0.2, 0));
+      grp.add(this.models.box(0.55, 3.6, 0.55, obsidianMat, -1.25, 2.0, 0));
+      grp.add(this.models.box(0.55, 3.6, 0.55, obsidianMat, 1.25, 2.0, 0));
+      grp.add(this.models.box(3.1, 0.5, 0.7, obsidianMat, 0, 3.9, 0));
+      const ring = new THREE.Mesh(new THREE.TorusGeometry(0.95, 0.14, 8, 16), vortexMat);
+      ring.position.set(0, 2.1, 0);
+      ring.name = 'portal_ring';
+      grp.add(ring);
+      const core = this.models.octa(0.45, coreMat, 0, 2.1, 0, false);
+      core.name = 'portal_core';
+      grp.add(core);
+      const plate = this.models.createUnitPlate(`🔥 ${portal.name}`, '#fca5a5', '#ef4444', 1, false);
+      plate.position.set(0, 4.9, 0);
+      grp.add(plate);
+      this.scene.add(grp);
+      this.portalMarkers.push(grp);
+    }
+
     const self = this.players.get(data.selfPlayerId);
     if (self) {
       this.camera.snapTo(self.root.position.x, self.root.position.z);
@@ -774,6 +857,12 @@ export class GameWorld3D {
       this._upsertPlayer(p, false);
       if (p.id === this.selfPlayerId) {
         this.selfPoisoned = Boolean(p.poisoned);
+        this.selfMounted = Boolean(p.mounted);
+        const mBtn = document.getElementById('btn-hud-mount');
+        if (mBtn) {
+          mBtn.classList.toggle('px-btn-accent', this.selfMounted);
+          mBtn.innerHTML = this.selfMounted ? '🐎 <b>H</b> Riding' : '🐎 <b>H</b> Mount';
+        }
         if (p.biome && p.biome !== this.currentBiome) {
           this.currentBiome = p.biome;
           this.audio.setBiome(p.biome);
@@ -784,6 +873,7 @@ export class GameWorld3D {
     for (const [id, entity] of this.players.entries()) {
       if (!seenP.has(id)) {
         this.scene.remove(entity.root);
+        entity.dispose();
         this.players.delete(id);
       }
     }
@@ -796,6 +886,7 @@ export class GameWorld3D {
     for (const [uid, entity] of this.monsters.entries()) {
       if (!seenM.has(uid)) {
         this.scene.remove(entity.root);
+        entity.dispose();
         this.monsters.delete(uid);
       }
     }
@@ -848,11 +939,18 @@ export class GameWorld3D {
     }
   }
 
+  private _disposeResourceEntry(entry: ResourceEntry): void {
+    this.scene.remove(entry.group);
+    const mat = entry.hpBar.material as THREE.SpriteMaterial;
+    mat.map?.dispose();
+    mat.dispose();
+  }
+
   private _upsertResource(node: ResourceNodeState): void {
     if (node.depleted) {
       const existing = this.resources.get(node.uid);
       if (existing) {
-        this.scene.remove(existing.group);
+        this._disposeResourceEntry(existing);
         this.resources.delete(node.uid);
       }
       return;
@@ -988,6 +1086,25 @@ export class GameWorld3D {
         l.rotation.y += dtSec * 2.2;
         l.position.y = 0.28 + Math.sin(now * 0.005) * 0.1;
       }
+      for (const wm of this.waystoneMarkers) {
+        const gem = wm.getObjectByName('waystone_gem');
+        if (gem) {
+          gem.rotation.y += dtSec * 1.6;
+          gem.position.y = 2.35 + Math.sin(now * 0.004) * 0.16;
+        }
+      }
+      for (const pm of this.portalMarkers) {
+        const ring = pm.getObjectByName('portal_ring');
+        if (ring) {
+          ring.rotation.z += dtSec * 2.1;
+          ring.rotation.y += dtSec * 0.7;
+        }
+        const core = pm.getObjectByName('portal_core');
+        if (core) {
+          core.rotation.y -= dtSec * 2.4;
+          core.position.y = 2.1 + Math.sin(now * 0.005) * 0.2;
+        }
+      }
 
       // Animate visible resource nodes (wind sway speeds up in storm/rain + juicy chop/mine hit wobble!)
       const windSpeed = this.currentWeather === 'sandstorm' ? 1.9 : this.currentWeather === 'rain' || this.currentWeather === 'snow' ? 1.45 : 1.0;
@@ -1008,6 +1125,17 @@ export class GameWorld3D {
     }
     this.textures.updateAnimatedTextures(dtSec);
     this.chunks.update(dtSec);
+    // Periodically prune far-away chunks & resource nodes (>5 chunks away) for 0 memory leak across 1 km²!
+    if (now - this.lastPruneAt > 1500) {
+      this.lastPruneAt = now;
+      this.chunks.pruneDistantChunks(selfPos.x, selfPos.z, 5);
+      for (const [uid, r] of this.resources.entries()) {
+        if (Math.abs(r.group.position.x - selfPos.x) > 92 || Math.abs(r.group.position.z - selfPos.z) > 92) {
+          this._disposeResourceEntry(r);
+          this.resources.delete(uid);
+        }
+      }
+    }
     this.camera.setTarget(selfPos.x, selfPos.z);
     this.camera.update(dtSec);
     this.lighting.update(dtSec, selfPos.x, selfPos.z);
@@ -1070,7 +1198,7 @@ export class GameWorld3D {
       } else if (tileUnder === 8 && now - this.lastPoisonAt > 360) {
         this.lastPoisonAt = now;
         this.vfx.spawnPoisonBubbles(selfPos.x, selfPos.z);
-      } else if (sprint && now - this.lastDustAt > 180) {
+      } else if ((sprint || this.selfMounted) && now - this.lastDustAt > (this.selfMounted ? 110 : 180)) {
         this.lastDustAt = now;
         this.vfx.spawnSprintDust(selfPos.x, selfPos.z);
       }
@@ -1113,11 +1241,36 @@ export class GameWorld3D {
     }
   };
 
+  public toggleMount(): void {
+    this.network.send('player:toggleMount', {}).then((res) => {
+      if (res.ok) {
+        this.selfMounted = Boolean(res.mounted);
+        this.audio.playSfx(this.selfMounted ? 'levelup' : 'ui_click');
+        const selfPos = this._selfWorldPos();
+        this.vfx.spawnSprintDust(selfPos.x, selfPos.z);
+        this.onToast(res.message, 'info');
+      } else {
+        this.onToast(res.error || 'Cannot mount right now.', 'error');
+      }
+    });
+  }
+
   private _updateHover(wx: number, wz: number): void {
     const mon = this._findMonsterNear(wx, wz, 1.3);
     if (mon) {
       this.hoverRangeRing.visible = false;
-      this._showTooltip(`${mon.type.replace(/_/g, ' ').toUpperCase()} — Click to Attack`);
+      const lbl = mon.type.replace(/_/g, ' ').toUpperCase();
+      if (mon.disposition === 'tamed') {
+        this._showTooltip(`🐺 ${lbl} — Companion Pet (Auto-Attacks Enemies)`);
+      } else if (mon.tameLabel) {
+        this._showTooltip(`🐾 ${lbl} — Press [E] ${mon.tameLabel} • Click to Hunt`);
+      } else if (mon.disposition === 'passive') {
+        this._showTooltip(`🐾 ${lbl} (Passive Wildlife) — Click to Hunt`);
+      } else if (mon.disposition === 'neutral') {
+        this._showTooltip(`⚠ ${lbl} (Neutral — Fights Back!) — Click to Attack`);
+      } else {
+        this._showTooltip(`${lbl} — Click to Attack`);
+      }
       return;
     }
 

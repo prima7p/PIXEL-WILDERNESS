@@ -359,10 +359,14 @@ class GameRepository {
       this.db.run('DELETE FROM monsters WHERE world_id = ?', [worldId]);
       for (const m of monstersList) {
         if (m.hp <= 0) continue;
+        const persistedState =
+          m.disposition === 'tamed' && m.ownerPlayerId
+            ? `tamed:${m.ownerPlayerId}:${(m.name || 'Companion Wolf').slice(0, 32)}`
+            : m.state;
         this.db.run(
           `INSERT INTO monsters (uid, world_id, monster_type, is_boss, pos_x, pos_y, hp, max_hp, state, home_x, home_y)
            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-          [m.uid, worldId, m.type, m.isBoss ? 1 : 0, m.x, m.y, m.hp, m.maxHp, m.state, m.homeX, m.homeY]
+          [m.uid, worldId, m.type, m.isBoss ? 1 : 0, m.x, m.y, m.hp, m.maxHp, persistedState, m.homeX, m.homeY]
         );
       }
     });

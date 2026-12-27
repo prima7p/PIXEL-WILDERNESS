@@ -16,6 +16,7 @@
     "generate:tilesets": "node scripts/generate-tilesets-64bit.mjs --sync-manifest",
     "generate:ui": "node scripts/generate-ui-64bit.mjs --sync-manifest",
     "generate:128bit": "node scripts/generate-128bit-env.mjs --sync-manifest",
+    "generate:128bit-all": "node scripts/upgrade-all-128bit.mjs",
     "test": "node --test tests/game.test.js"
   },
   "keywords": [

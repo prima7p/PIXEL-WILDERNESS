@@ -1,4 +1,4 @@
-import { BIOME_COLORS, SERVER_TILE_PX, SKIN_HEX, WORLD_PIXEL_SIZE } from '../core/constants.ts';
+import { BIOME_COLORS, SERVER_TILE_PX, SKIN_HEX, WORLD_PIXEL_SIZE, WORLD_TILES } from '../core/constants.ts';
 import type {
   GameSettings,
   InventoryData,
@@ -6,9 +6,12 @@ import type {
   OverviewMapData,
   PlayerState,
   QuestProgress,
+  WaveHordeState,
   WorldSnapshotPayload
 } from '../core/types.ts';
 import type { GameWorld3D } from '../scenes/GameWorld3D.ts';
+
+export type MapStyleMode = 'atlas' | 'parchment' | 'tactical';
 
 // Crisp cartographic colors for all 13 server tile IDs (0..12)
 export const MAP_TILE_COLORS: Record<number, string> = {
@@ -27,56 +30,220 @@ export const MAP_TILE_COLORS: Record<number, string> = {
   12: '#b0a898'  // Stone Spawn Plaza / Shrine
 };
 
+const PARCHMENT_TILE_COLORS: Record<number, string> = {
+  0: '#d7c49a', // Grass
+  1: '#c5b083', // Forest
+  2: '#b59d76', // Water
+  3: '#e5d1a6', // Desert
+  4: '#cab48a', // Oasis
+  5: '#efe4ca', // Snow
+  6: '#dfd2b4', // Ice
+  7: '#b9a67d', // Swamp
+  8: '#a69668', // Poison pool
+  9: '#a89271', // Dungeon Floor
+  10: '#5e452b', // Dungeon Wall ink
+  11: '#8c5342', // Trap
+  12: '#8a6942'  // Road / Plaza ink
+};
+
+const TACTICAL_TILE_COLORS: Record<number, string> = {
+  0: '#0f2419', // Grass
+  1: '#0a1c13', // Forest
+  2: '#061529', // Water
+  3: '#261f10', // Desert
+  4: '#0b2d3d', // Oasis
+  5: '#13273b', // Snow
+  6: '#173854', // Ice
+  7: '#11261b', // Swamp
+  8: '#1e4219', // Poison pool
+  9: '#221336', // Dungeon Floor
+  10: '#5b21b6', // Dungeon Wall neon ridge
+  11: '#6e1634', // Trap
+  12: '#1e3a5f'  // Road / Plaza
+};
+
+function _mapHash(x: number, y: number): number {
+  let n = Math.imul(x + 31, 374761393) ^ Math.imul(y + 17, 668265263);
+  n = Math.imul(n ^ (n >>> 13), 1274126177);
+  return ((n ^ (n >>> 16)) >>> 0) / 4294967295;
+}
+
 /**
- * Builds a cached high-resolution 160x160 offscreen terrain canvas from the server's
- * exact tile encoding, including shoreline rims and wall contrast outlines.
+ * Builds a cached 128-Bit HD Cartographic offscreen terrain canvas (256x256 when gridSize=128)
+ * with 3-band Ocean Bathymetry, 2-layer shoreline foam, NW hillshade on mountains/walls,
+ * woodland canopy stippling, sand dune contours, and 3 switchable map styles.
  */
-export function buildTerrainMapCanvas(overview: OverviewMapData): HTMLCanvasElement {
-  const mapTiles = overview.mapTiles || 160;
+export function buildTerrainMapCanvas(overview: OverviewMapData, mode: MapStyleMode = 'atlas'): HTMLCanvasElement {
+  const gridSize = overview.terrainSize || overview.mapTiles || WORLD_TILES;
+  const sub = gridSize <= 160 ? 2 : 1;
+  const outSize = gridSize * sub;
   const off = document.createElement('canvas');
-  off.width = mapTiles;
-  off.height = mapTiles;
+  off.width = outSize;
+  off.height = outSize;
   const ctx = off.getContext('2d')!;
   ctx.imageSmoothingEnabled = false;
 
-  if (overview.tilesEncoded && overview.tilesEncoded.length === mapTiles * mapTiles) {
+  const palette =
+    mode === 'parchment' ? PARCHMENT_TILE_COLORS :
+    mode === 'tactical' ? TACTICAL_TILE_COLORS : MAP_TILE_COLORS;
+
+  if (overview.tilesEncoded && overview.tilesEncoded.length === gridSize * gridSize) {
     const enc = overview.tilesEncoded;
     const tileAt = (x: number, y: number): number => {
-      if (x < 0 || y < 0 || x >= mapTiles || y >= mapTiles) return 2;
-      return parseInt(enc[y * mapTiles + x], 36) || 0;
+      if (x < 0 || y < 0 || x >= gridSize || y >= gridSize) return 2;
+      return parseInt(enc[y * gridSize + x], 36) || 0;
     };
+    const isWater = (t: number) => t === 2 || t === 4;
 
-    for (let y = 0; y < mapTiles; y++) {
-      for (let x = 0; x < mapTiles; x++) {
+    for (let y = 0; y < gridSize; y++) {
+      for (let x = 0; x < gridSize; x++) {
         const t = tileAt(x, y);
-        let col = MAP_TILE_COLORS[t] || '#499946';
+        const ox = x * sub;
+        const oy = y * sub;
+        const h = _mapHash(x, y);
 
-        // Crisp shoreline highlight where water meets walkable land
-        if (t === 2 || t === 4) {
-          const nearLand =
-            (tileAt(x - 1, y) !== 2 && tileAt(x - 1, y) !== 4) ||
-            (tileAt(x + 1, y) !== 2 && tileAt(x + 1, y) !== 4) ||
-            (tileAt(x, y - 1) !== 2 && tileAt(x, y - 1) !== 4) ||
-            (tileAt(x, y + 1) !== 2 && tileAt(x, y + 1) !== 4);
-          if (nearLand) col = t === 4 ? '#7eeaf2' : '#58a8e8';
-        }
-        // Subtle checkerboard depth on dungeon floors & forests
-        else if ((x + y) % 2 === 0 && (t === 0 || t === 3 || t === 5 || t === 7)) {
-          ctx.fillStyle = col;
-          ctx.fillRect(x, y, 1, 1);
-          ctx.fillStyle = 'rgba(0,0,0,0.06)';
-          ctx.fillRect(x, y, 1, 1);
+        if (isWater(t)) {
+          // 3-band Ocean Bathymetry + 2-layer shoreline foam
+          const nLand = !isWater(tileAt(x, y - 1));
+          const sLand = !isWater(tileAt(x, y + 1));
+          const wLand = !isWater(tileAt(x - 1, y));
+          const eLand = !isWater(tileAt(x + 1, y));
+          const near1 = nLand || sLand || wLand || eLand ||
+            !isWater(tileAt(x - 1, y - 1)) || !isWater(tileAt(x + 1, y - 1)) ||
+            !isWater(tileAt(x - 1, y + 1)) || !isWater(tileAt(x + 1, y + 1));
+          let near2 = false;
+          if (!near1) {
+            near2 =
+              !isWater(tileAt(x - 2, y)) || !isWater(tileAt(x + 2, y)) ||
+              !isWater(tileAt(x, y - 2)) || !isWater(tileAt(x, y + 2)) ||
+              !isWater(tileAt(x - 2, y - 1)) || !isWater(tileAt(x + 2, y + 1));
+          }
+
+          let baseCol: string;
+          if (mode === 'atlas') {
+            if (t === 4) baseCol = near1 ? '#4dd0e1' : '#1f91a8';
+            else baseCol = near1 ? '#3689c9' : near2 ? '#1a548f' : '#0d2e57';
+          } else if (mode === 'parchment') {
+            baseCol = near1 ? '#dcc69f' : near2 ? '#c7b088' : '#b29971';
+          } else {
+            baseCol = near1 ? '#0e365c' : near2 ? '#081e3b' : '#040b18';
+          }
+          ctx.fillStyle = baseCol;
+          ctx.fillRect(ox, oy, sub, sub);
+
+          // Crisp 1-subpixel shoreline foam rim hugging the exact coastline edge
+          if (sub === 2 && (nLand || sLand || wLand || eLand)) {
+            ctx.fillStyle =
+              mode === 'parchment' ? '#6e4e2e' :
+              mode === 'tactical' ? '#22d3ee' :
+              t === 4 ? '#b8f7ff' : '#8ed9ff';
+            if (nLand) ctx.fillRect(ox, oy, 2, 1);
+            if (sLand) ctx.fillRect(ox, oy + 1, 2, 1);
+            if (wLand) ctx.fillRect(ox, oy, 1, 2);
+            if (eLand) ctx.fillRect(ox + 1, oy, 1, 2);
+          } else if (sub === 2 && !near1 && !near2 && h > 0.89) {
+            // Subtle deep ocean wave glint / parchment sea hatch
+            ctx.fillStyle =
+              mode === 'parchment' ? 'rgba(92,62,32,0.28)' :
+              mode === 'tactical' ? 'rgba(56,189,248,0.16)' : 'rgba(125,211,252,0.22)';
+            ctx.fillRect(ox, oy, 2, 1);
+          }
           continue;
         }
 
-        ctx.fillStyle = col;
-        ctx.fillRect(x, y, 1, 1);
+        const base = palette[t] || palette[0];
+        ctx.fillStyle = base;
+        ctx.fillRect(ox, oy, sub, sub);
+
+        if (sub === 2) {
+          if (t === 0 || t === 1) {
+            // 3-tone woodland canopy stippling (NW highlight + SE canopy shadow)
+            if (h > 0.62) {
+              ctx.fillStyle =
+                mode === 'parchment' ? 'rgba(92,66,34,0.20)' :
+                mode === 'tactical' ? 'rgba(34,197,94,0.16)' :
+                t === 1 ? '#1f4f24' : '#337534';
+              ctx.fillRect(ox + 1, oy + 1, 1, 1);
+              ctx.fillStyle =
+                mode === 'parchment' ? 'rgba(255,248,225,0.22)' :
+                mode === 'tactical' ? 'rgba(74,222,128,0.14)' :
+                t === 1 ? '#458f48' : '#65b85a';
+              ctx.fillRect(ox, oy, 1, 1);
+            } else if ((x + y) % 2 === 0) {
+              ctx.fillStyle = 'rgba(0,0,0,0.06)';
+              ctx.fillRect(ox, oy + 1, 1, 1);
+            }
+          } else if (t === 3) {
+            // Desert sand dune diagonal contour lines
+            const dune = (x + y * 2) % 5;
+            if (dune === 0) {
+              ctx.fillStyle = mode === 'parchment' ? '#efe0bc' : mode === 'tactical' ? '#3d3017' : '#f2d588';
+              ctx.fillRect(ox, oy, 2, 1);
+            } else if (dune === 3) {
+              ctx.fillStyle = mode === 'parchment' ? '#c9b285' : mode === 'tactical' ? '#1c160b' : '#c99f51';
+              ctx.fillRect(ox, oy + 1, 2, 1);
+            }
+          } else if (t === 5 || t === 6) {
+            // Alpine NW Mountain Hillshade & Ice Crystal Glint
+            const ridge = ((x * 2 - y) + Math.floor(h * 3)) % 6;
+            if (ridge === 0 || ridge === 1) {
+              ctx.fillStyle = mode === 'parchment' ? '#faf3e1' : mode === 'tactical' ? '#1e3e5c' : '#f4fbff';
+              ctx.fillRect(ox, oy, 1, 1);
+            } else if (ridge === 3 || ridge === 4) {
+              ctx.fillStyle = mode === 'parchment' ? '#cbb997' : mode === 'tactical' ? '#0c1c2c' : '#a8cbe6';
+              ctx.fillRect(ox + 1, oy + 1, 1, 1);
+            }
+            if (t === 6 && h > 0.72) {
+              ctx.fillStyle = mode === 'parchment' ? '#f7efda' : '#bae6fd';
+              ctx.fillRect(ox, oy, 1, 1);
+            }
+          } else if (t === 7 || t === 8) {
+            // Dark Swamp mossy mire & glowing poison shimmer
+            if (t === 8) {
+              ctx.fillStyle = mode === 'parchment' ? '#8c7d52' : mode === 'tactical' ? '#4ade80' : '#a3e635';
+              ctx.fillRect(ox, oy, 1, 1);
+            } else if (h > 0.65) {
+              ctx.fillStyle = mode === 'parchment' ? 'rgba(72,54,30,0.22)' : 'rgba(132,204,22,0.22)';
+              ctx.fillRect(ox + 1, oy, 1, 1);
+            }
+          } else if (t === 9 || t === 10 || t === 11) {
+            // Gothic Citadel Wall Bevel & Shadow
+            if (t === 10) {
+              ctx.fillStyle = mode === 'parchment' ? '#8c6943' : mode === 'tactical' ? '#a855f7' : '#4a3d66';
+              ctx.fillRect(ox, oy, 2, 1);
+              ctx.fillStyle = mode === 'parchment' ? '#3d2a17' : '#0d0914';
+              ctx.fillRect(ox, oy + 1, 2, 1);
+            } else if (tileAt(x - 1, y) === 10 || tileAt(x, y - 1) === 10) {
+              ctx.fillStyle = 'rgba(0,0,0,0.34)';
+              ctx.fillRect(ox, oy, 2, 2);
+            } else if ((x + y) % 2 === 0) {
+              ctx.fillStyle = 'rgba(255,255,255,0.06)';
+              ctx.fillRect(ox, oy, 1, 1);
+            }
+          } else if (t === 12) {
+            // Crisp Stone Explorer Roads & Bridges highlight + bevel
+            ctx.fillStyle =
+              mode === 'parchment' ? '#a68255' :
+              mode === 'tactical' ? '#38bdf8' : '#cec5b4';
+            ctx.fillRect(ox, oy, 1, 1);
+            ctx.fillStyle =
+              mode === 'parchment' ? '#634729' :
+              mode === 'tactical' ? '#0e2942' : '#857d6e';
+            ctx.fillRect(ox + 1, oy + 1, 1, 1);
+          }
+
+          // Subtle aged parchment paper grain across entire map
+          if (mode === 'parchment' && h > 0.84) {
+            ctx.fillStyle = 'rgba(110,74,36,0.10)';
+            ctx.fillRect(ox, oy, 1, 1);
+          }
+        }
       }
     }
   } else {
-    // Fallback if older server only sent 40x40 biomes
+    // Fallback if older server only sent biome overview
     const { size, biomes } = overview;
-    const cell = mapTiles / size;
+    const cell = outSize / size;
     for (let y = 0; y < size; y++) {
       for (let x = 0; x < size; x++) {
         ctx.fillStyle = BIOME_COLORS[biomes[y * size + x]] || '#3d8c40';
@@ -95,6 +262,9 @@ export function buildTerrainMapCanvas(overview: OverviewMapData): HTMLCanvasElem
 export class HUD3D {
   public overviewMap: OverviewMapData | null = null;
   public terrainCanvas: HTMLCanvasElement | null = null;
+  public terrainCanvases: Partial<Record<MapStyleMode, HTMLCanvasElement>> = {};
+  public mapStyle: MapStyleMode = 'atlas';
+  public customPin: { x: number; y: number } | null = null;
   public latestSnapshot: WorldSnapshotPayload | null = null;
   public selectedHotbarIndex = 0;
   public minimapMode: 'radar' | 'world' = 'radar';
@@ -138,7 +308,29 @@ export class HUD3D {
 
   setOverviewMap(overview: OverviewMapData): void {
     this.overviewMap = overview;
-    this.terrainCanvas = buildTerrainMapCanvas(overview);
+    this.terrainCanvases = {};
+    this.terrainCanvas = this.getTerrainCanvas(this.mapStyle);
+  }
+
+  getTerrainCanvas(mode: MapStyleMode = this.mapStyle): HTMLCanvasElement | null {
+    if (!this.overviewMap) return null;
+    if (!this.terrainCanvases[mode]) {
+      this.terrainCanvases[mode] = buildTerrainMapCanvas(this.overviewMap, mode);
+    }
+    return this.terrainCanvases[mode] || null;
+  }
+
+  setMapStyle(mode: MapStyleMode): void {
+    this.mapStyle = mode;
+    this.terrainCanvas = this.getTerrainCanvas(mode);
+  }
+
+  setCustomPin(x: number, y: number): void {
+    this.customPin = { x, y };
+  }
+
+  clearCustomPin(): void {
+    this.customPin = null;
   }
 
   setVisible(visible: boolean): void {
@@ -228,7 +420,14 @@ export class HUD3D {
 
     const coordsEl = document.getElementById('minimap-coords');
     if (coordsEl) {
-      coordsEl.textContent = `X:${Math.floor(self.x / SERVER_TILE_PX)} Z:${Math.floor(self.y / SERVER_TILE_PX)}`;
+      const tx = Math.floor(self.x / SERVER_TILE_PX);
+      const ty = Math.floor(self.y / SERVER_TILE_PX);
+      const mapTiles = this.overviewMap?.mapTiles || WORLD_TILES;
+      const third = mapTiles / 3;
+      const rx = Math.max(0, Math.min(2, Math.floor(tx / third)));
+      const ry = Math.max(0, Math.min(2, Math.floor(ty / third)));
+      const regTag = `R${ry * 3 + rx + 1}`;
+      coordsEl.textContent = `${regTag} ${tx},${ty}${self.mounted ? ' 🐎' : ''}`;
     }
 
     if (snap.survival) {
@@ -286,13 +485,56 @@ export class HUD3D {
 
     this.minimapBox.classList.toggle('hidden', !settings.showMinimap);
     if (settings.showMinimap) {
-      this._renderMinimap(self, snap.players || [], snap.monsters || []);
+      this._renderMinimap(self, snap.players || [], snap.monsters || [], snap.hordes || []);
     }
-    this._updateObjectiveCompass(self, snap.bosses || []);
+    this._updateObjectiveCompass(self, snap.bosses || [], snap.hordes || []);
     this._updateInteractPrompt(self);
   }
 
-  private _updateObjectiveCompass(self: PlayerState, bosses: Array<{ name: string; x: number; y: number }>): void {
+  private _updateObjectiveCompass(
+    self: PlayerState,
+    bosses: Array<{ name: string; x: number; y: number }>,
+    hordes: WaveHordeState[]
+  ): void {
+    // Highest priority: Early Warning Horde Assault Compass when waves march from far Portals!
+    if (hordes.length > 0) {
+      let nearest = hordes[0];
+      let bestHD = Math.hypot(nearest.x - self.x, nearest.y - self.y);
+      for (const h of hordes) {
+        const d = Math.hypot(h.x - self.x, h.y - self.y);
+        if (d < bestHD) { bestHD = d; nearest = h; }
+      }
+      const distTiles = Math.round(bestHD / SERVER_TILE_PX);
+      const tag = nearest.state === 'breaching' ? '🔥 BREACH' : `⚠ WAVE #${nearest.waveNumber}`;
+      this.objectiveCompassEl.textContent = `${tag} JALUR ${nearest.lane} • ${distTiles}m • ${nearest.remaining} MUSUH • ETA ${nearest.etaSec}s`;
+      this.objectiveCompassEl.style.borderColor = '#ef4444';
+      this.objectiveCompassEl.classList.remove('hidden');
+      return;
+    }
+    // Priority 2: Player-placed Custom Waypoint Pin (📍) from World Map [M]
+    if (this.customPin) {
+      const dx = this.customPin.x - self.x;
+      const dy = this.customPin.y - self.y;
+      const d = Math.hypot(dx, dy);
+      if (d <= 14 * SERVER_TILE_PX) {
+        this.customPin = null;
+        document.getElementById('btn-map-clear-pin')?.classList.add('hidden');
+        this.showAnnouncement('📍 Tiba di titik Custom Pin!', 'success');
+      } else {
+        const deg = (Math.atan2(dy, dx) * 180) / Math.PI;
+        const dirs = ['→ E', '↘ SE', '↓ S', '↙ SW', '← W', '↖ NW', '↑ N', '↗ NE'];
+        const idx = Math.round(((deg + 360) % 360) / 45) % 8;
+        const distTiles = Math.round(d / SERVER_TILE_PX);
+        this.objectiveCompassEl.textContent = `📍 ${dirs[idx]} ${distTiles}m • Custom Pin`;
+        this.objectiveCompassEl.style.borderColor = '#f59e0b';
+        this.objectiveCompassEl.style.color = '#fde047';
+        this.objectiveCompassEl.classList.remove('hidden');
+        return;
+      }
+    }
+    this.objectiveCompassEl.style.borderColor = '';
+    this.objectiveCompassEl.style.color = '';
+
     const visited = new Set(self.stats?.visitedBiomes || ['green_forest']);
     let target: { label: string; x: number; y: number } | null = null;
     let bestD = Infinity;
@@ -333,11 +575,24 @@ export class HUD3D {
     const sz = self.y / SERVER_TILE_PX;
     let hint: string | null = null;
 
-    for (const b of world.buildings.values()) {
-      if (b.data.type === 'farm_plot' && b.data.state?.ready) {
-        if (Math.hypot(b.root.position.x - sx, b.root.position.z - sz) <= 2.9) {
-          hint = 'Harvest Farm Plot';
-          break;
+    // 1. Nearby Tameable Wildlife (Wolf Pup / Wild Steed)
+    let bestTameD = 3.6;
+    for (const m of world.monsters.values()) {
+      if (!m.tameLabel) continue;
+      const d = Math.hypot(m.root.position.x - sx, m.root.position.z - sz);
+      if (d < bestTameD) {
+        bestTameD = d;
+        hint = `🐾 ${m.tameLabel}`;
+      }
+    }
+
+    if (!hint) {
+      for (const b of world.buildings.values()) {
+        if (b.data.type === 'farm_plot' && b.data.state?.ready) {
+          if (Math.hypot(b.root.position.x - sx, b.root.position.z - sz) <= 2.9) {
+            hint = 'Harvest Farm Plot';
+            break;
+          }
         }
       }
     }
@@ -417,30 +672,84 @@ export class HUD3D {
     this.lastAvatarSig = sig;
     const c = this.heroAvatarCanvas.getContext('2d');
     if (!c) return;
+    const W = this.heroAvatarCanvas.width;
+    const H = this.heroAvatarCanvas.height;
     c.imageSmoothingEnabled = false;
-    c.clearRect(0, 0, 44, 44);
+    c.setTransform(1, 0, 0, 1, 0, 0);
+    c.clearRect(0, 0, W, H);
+    c.save();
+    c.scale(W / 44, H / 44);
+
     const tunic = SKIN_HEX[skin] || '#48c774';
     const px = (x: number, y: number, w: number, h: number, col: string) => {
       c.fillStyle = col;
       c.fillRect(x, y, w, h);
     };
-    // Crisp 64-bit upper-body RPG portrait
-    px(10, 27, 24, 15, tunic);
+
+    // 128-Bit Twilight RPG Portrait Backdrop + Golden Aura Rim
+    const bgHex = cls === 'mage' ? '#2e1065' : cls === 'knight' ? '#1e293b' : cls === 'builder' ? '#451a03' : '#143326';
+    px(0, 0, 44, 44, bgHex);
+    px(2, 2, 40, 20, 'rgba(255,255,255,0.06)');
+    px(6, 6, 32, 32, 'rgba(253,224,71,0.08)');
+
+    // Selective dark ink portrait silhouette outline
+    px(8, 25, 28, 19, '#0b1120');
+    px(11, 9, 22, 20, '#0b1120');
+
+    // Shaded shoulders, tunic, collar & gold clasp
+    px(10, 27, 24, 17, tunic);
     px(10, 27, 24, 3, 'rgba(255,255,255,0.28)');
+    px(10, 38, 24, 6, 'rgba(10,16,32,0.26)');
+    px(18, 27, 8, 5, '#452714');
+    px(20, 28, 4, 3, '#facc15');
+
+    // 3-Tone shaded head, jaw shadow, rosy cheek & glint eyes
     px(13, 11, 18, 16, '#f4c7a1');
-    px(16, 18, 3, 3, '#0f172a');
-    px(25, 18, 3, 3, '#0f172a');
-    px(17, 19, 1, 1, '#ffffff');
-    px(26, 19, 1, 1, '#ffffff');
+    px(13, 11, 18, 3, '#fde0c2'); // brow highlight
+    px(13, 24, 18, 3, '#d69e74'); // chin shadow
+    px(14, 21, 2, 2, '#f4a29a'); // subtle cheek blush
+    px(28, 21, 2, 2, '#f4a29a');
+    px(16, 17, 4, 4, '#0f172a');
+    px(24, 17, 4, 4, '#0f172a');
+    px(17, 19, 2, 2, cls === 'mage' ? '#c084fc' : '#38bdf8'); // iris
+    px(25, 19, 2, 2, cls === 'mage' ? '#c084fc' : '#38bdf8');
+    px(16, 17, 1, 1, '#ffffff'); // eye catchlight
+    px(24, 17, 1, 1, '#ffffff');
+    px(20, 23, 4, 1, '#a16244');
+
+    // Detailed 128-Bit Class Headgear with ink outline & highlights
     if (cls === 'ranger') {
-      px(10, 7, 24, 6, '#166534'); px(14, 4, 16, 4, '#22c55e'); px(30, 3, 4, 6, '#ef4444');
+      px(8, 5, 28, 9, '#0b1120');
+      px(9, 7, 26, 6, '#166534');
+      px(13, 3, 18, 5, '#22c55e');
+      px(15, 4, 12, 2, '#86efac');
+      px(30, 2, 5, 8, '#0b1120');
+      px(31, 3, 3, 6, '#ef4444');
+      px(32, 3, 1, 3, '#fca5a5');
     } else if (cls === 'knight') {
-      px(11, 6, 22, 8, '#94a3b8'); px(13, 8, 18, 3, '#e2e8f0'); px(19, 2, 6, 5, '#ef4444');
+      px(9, 4, 26, 11, '#0b1120');
+      px(10, 6, 24, 8, '#64748b');
+      px(11, 6, 22, 4, '#cbd5e1');
+      px(13, 7, 14, 2, '#f8fafc');
+      px(18, 1, 8, 6, '#0b1120');
+      px(19, 2, 6, 5, '#dc2626');
+      px(20, 2, 3, 2, '#fca5a5');
     } else if (cls === 'mage') {
-      px(8, 9, 28, 4, '#581c87'); px(13, 4, 18, 6, '#7e22ce'); px(18, 1, 8, 4, '#c084fc');
+      px(6, 8, 32, 6, '#0b1120');
+      px(7, 9, 30, 4, '#581c87');
+      px(12, 3, 20, 7, '#7e22ce');
+      px(17, 1, 10, 4, '#a855f7');
+      px(13, 8, 18, 2, '#facc15');
     } else {
-      px(10, 7, 24, 6, '#d97706'); px(13, 4, 18, 4, '#fbbf24');
+      px(8, 5, 28, 9, '#0b1120');
+      px(10, 6, 24, 7, '#d97706');
+      px(12, 4, 20, 4, '#fbbf24');
+      px(14, 5, 12, 2, '#fef08a');
+      // Cyan glowing engineer goggles
+      px(13, 10, 7, 4, '#0b1120'); px(14, 11, 5, 2, '#38bdf8');
+      px(24, 10, 7, 4, '#0b1120'); px(25, 11, 5, 2, '#38bdf8');
     }
+    c.restore();
   }
 
   triggerHotbarCooldown(slotIdx: number, durationMs = 420): void {
@@ -468,7 +777,12 @@ export class HUD3D {
    * - RADAR mode (zoomed 52x52 tile view around the player showing real lakes, walls, trees, mobs, towers, & directional player arrow)
    * - WORLD mode (full 160x160 detailed terrain overview with biome labels & boss skulls)
    */
-  private _renderMinimap(self: PlayerState, players: PlayerState[], monsters: MonsterState[]): void {
+  private _renderMinimap(
+    self: PlayerState,
+    players: PlayerState[],
+    monsters: MonsterState[],
+    hordes: WaveHordeState[] = []
+  ): void {
     const ctx = this.minimapCtx;
     const W = this.minimapCanvas.width;
     const H = this.minimapCanvas.height;
@@ -476,9 +790,9 @@ export class HUD3D {
     ctx.fillStyle = '#0c1420';
     ctx.fillRect(0, 0, W, H);
 
-    const mapTiles = this.overviewMap?.mapTiles || 160;
+    const mapTiles = this.overviewMap?.mapTiles || WORLD_TILES;
     const isRadar = this.minimapMode === 'radar';
-    const viewTiles = isRadar ? 52 : mapTiles;
+    const viewTiles = isRadar ? 68 : mapTiles;
     const selfTx = self.x / SERVER_TILE_PX;
     const selfTy = self.y / SERVER_TILE_PX;
 
@@ -490,13 +804,26 @@ export class HUD3D {
       y: ((serverY / SERVER_TILE_PX - camMinY) / viewTiles) * H
     });
 
-    // 1. Real 160x160 terrain bitmap
+    // 1. Crisp downsampled terrain bitmap mapped accurately across 640x640 tiles!
     if (this.terrainCanvas) {
-      ctx.drawImage(this.terrainCanvas, camMinX, camMinY, viewTiles, viewTiles, 0, 0, W, H);
+      const tScale = this.terrainCanvas.width / mapTiles;
+      ctx.drawImage(
+        this.terrainCanvas,
+        camMinX * tScale,
+        camMinY * tScale,
+        viewTiles * tScale,
+        viewTiles * tScale,
+        0,
+        0,
+        W,
+        H
+      );
     }
 
-    // 2. Subtle tactical grid lines
-    ctx.strokeStyle = 'rgba(255,255,255,0.08)';
+    // 2. Subtle style-adaptive cartographic grid lines
+    ctx.strokeStyle =
+      this.mapStyle === 'parchment' ? 'rgba(92,62,32,0.18)' :
+      this.mapStyle === 'tactical' ? 'rgba(56,189,248,0.16)' : 'rgba(255,255,255,0.09)';
     ctx.lineWidth = 1;
     const stepPx = W / 4;
     for (let i = 1; i < 4; i++) {
@@ -533,6 +860,87 @@ export class HUD3D {
       }
     }
 
+    // 4b. Waystone Fast-Travel Beacons (128-Bit diamond crystals) & 4 Wave Portals (crimson vortexes)
+    for (const w of this.overviewMap?.waystones || []) {
+      const pt = toCanvas(w.x, w.y);
+      if (pt.x < -6 || pt.y < -6 || pt.x > W + 6 || pt.y > H + 6) continue;
+      ctx.fillStyle = '#090c14';
+      ctx.beginPath();
+      ctx.moveTo(pt.x, pt.y - 5.5); ctx.lineTo(pt.x + 4.5, pt.y);
+      ctx.lineTo(pt.x, pt.y + 5.5); ctx.lineTo(pt.x - 4.5, pt.y); ctx.closePath();
+      ctx.fill();
+      ctx.fillStyle = '#22d3ee';
+      ctx.beginPath();
+      ctx.moveTo(pt.x, pt.y - 4); ctx.lineTo(pt.x + 3, pt.y);
+      ctx.lineTo(pt.x, pt.y + 4); ctx.lineTo(pt.x - 3, pt.y); ctx.closePath();
+      ctx.fill();
+    }
+    for (const wp of this.overviewMap?.wavePortals || []) {
+      const pt = toCanvas(wp.x, wp.y);
+      if (pt.x < -6 || pt.y < -6 || pt.x > W + 6 || pt.y > H + 6) continue;
+      ctx.strokeStyle = 'rgba(239, 68, 68, 0.78)';
+      ctx.lineWidth = 1.2;
+      ctx.beginPath(); ctx.arc(pt.x, pt.y, 4.8, 0, Math.PI * 2); ctx.stroke();
+      ctx.fillStyle = '#991b1b';
+      ctx.beginPath(); ctx.arc(pt.x, pt.y, 3.2, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = '#fde047';
+      ctx.fillRect(pt.x - 1, pt.y - 1, 2, 2);
+    }
+
+    // 4b-pin. Custom Waypoint Pin (📍) synced from World Map [M] with dashed guidance line!
+    if (this.customPin) {
+      const selfPt = toCanvas(self.x, self.y);
+      const pinPt = toCanvas(this.customPin.x, this.customPin.y);
+      const clampedX = Math.max(8, Math.min(W - 8, pinPt.x));
+      const clampedY = Math.max(14, Math.min(H - 8, pinPt.y));
+
+      ctx.save();
+      ctx.strokeStyle = 'rgba(253, 224, 71, 0.72)';
+      ctx.lineWidth = 1.25;
+      ctx.setLineDash([4, 3]);
+      ctx.beginPath();
+      ctx.moveTo(selfPt.x, selfPt.y);
+      ctx.lineTo(clampedX, clampedY);
+      ctx.stroke();
+      ctx.restore();
+
+      ctx.strokeStyle = `rgba(244, 63, 94, ${0.9 - this.radarPulse * 0.6})`;
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.arc(clampedX, clampedY, 3.5 + this.radarPulse * 5, 0, Math.PI * 2);
+      ctx.stroke();
+
+      ctx.fillStyle = '#090c14';
+      ctx.beginPath();
+      ctx.arc(clampedX, clampedY - 4, 4.5, 0, Math.PI * 2);
+      ctx.moveTo(clampedX - 3.5, clampedY - 2);
+      ctx.lineTo(clampedX, clampedY + 3);
+      ctx.lineTo(clampedX + 3.5, clampedY - 2);
+      ctx.fill();
+      ctx.fillStyle = '#f43f5e';
+      ctx.beginPath();
+      ctx.arc(clampedX, clampedY - 4, 3.2, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#fef08a';
+      ctx.fillRect(clampedX - 1, clampedY - 5, 2, 2);
+    }
+
+    // 4c. Live Incoming Long-Distance Wave Hordes (pulsing crimson radar pings + edge alert arrows!)
+    for (const h of hordes) {
+      const pt = toCanvas(h.x, h.y);
+      const cx = Math.max(8, Math.min(W - 8, pt.x));
+      const cy = Math.max(8, Math.min(H - 8, pt.y));
+      ctx.strokeStyle = `rgba(239, 68, 68, ${0.95 - this.radarPulse * 0.65})`;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(cx, cy, 4 + this.radarPulse * 8, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.fillStyle = '#ef4444';
+      ctx.beginPath();
+      ctx.arc(cx, cy, 3.5, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
     // 5. Boss Shrines (crisp diamond markers)
     for (const s of this.overviewMap?.bossShrines || []) {
       const pt = toCanvas(s.x, s.y);
@@ -563,7 +971,10 @@ export class HUD3D {
         ctx.fillStyle = '#ef4444';
         ctx.fillRect(pt.x - 3, pt.y - 3, 6, 6);
       } else if (isRadar) {
-        ctx.fillStyle = '#ef4444';
+        ctx.fillStyle =
+          m.disposition === 'tamed' ? '#22d3ee' :
+          m.disposition === 'passive' ? '#4ade80' :
+          m.disposition === 'neutral' ? '#f59e0b' : '#ef4444';
         ctx.fillRect(Math.floor(pt.x) - 1, Math.floor(pt.y) - 1, 3, 3);
       }
     }
@@ -614,19 +1025,23 @@ export class HUD3D {
         ctx.fillStyle = '#f8fafc';
         ctx.fillText(txt, x, y);
       };
-      drawMiniTag('SNOW', W * 0.22, H * 0.16);
-      drawMiniTag('DUNGEON', W * 0.78, H * 0.16);
-      drawMiniTag('FOREST', W * 0.5, H * 0.52);
-      drawMiniTag('DESERT', W * 0.22, H * 0.88);
-      drawMiniTag('SWAMP', W * 0.78, H * 0.88);
+      drawMiniTag('N·SNOW', W * 0.5, H * 0.14);
+      drawMiniTag('NE·CITADEL', W * 0.80, H * 0.20);
+      drawMiniTag('BASE 64²', W * 0.5, H * 0.52);
+      drawMiniTag('W·CITY', W * 0.16, H * 0.52);
+      drawMiniTag('E·SWAMP', W * 0.84, H * 0.52);
+      drawMiniTag('S·FOREST', W * 0.5, H * 0.88);
     }
 
-    // North compass indicator
-    ctx.fillStyle = 'rgba(10, 15, 24, 0.8)';
-    ctx.fillRect(W / 2 - 8, 2, 16, 12);
+    // North compass shield badge
+    ctx.fillStyle = this.mapStyle === 'parchment' ? 'rgba(62, 42, 22, 0.88)' : 'rgba(10, 15, 24, 0.88)';
+    ctx.fillRect(W / 2 - 9, 2, 18, 13);
+    ctx.strokeStyle = this.mapStyle === 'tactical' ? '#22d3ee' : '#d4a64a';
+    ctx.lineWidth = 1;
+    ctx.strokeRect(W / 2 - 9, 2, 18, 13);
     ctx.font = 'bold 10px "Courier New", monospace';
     ctx.textAlign = 'center';
     ctx.fillStyle = '#f87171';
-    ctx.fillText('N', W / 2, 11);
+    ctx.fillText('N', W / 2, 12);
   }
 }

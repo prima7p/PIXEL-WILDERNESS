@@ -30,7 +30,7 @@ class RoomManager {
     const roomName = String(options.name || `${user.username}'s Realm`).trim().slice(0, 32) || 'Wilderness Room';
     const maxPlayers = Math.max(2, Math.min(env.MAX_PLAYERS_PER_ROOM, Number(options.maxPlayers) || 4));
     const difficulty = ['easy', 'normal', 'hard'].includes(options.difficulty) ? options.difficulty : 'normal';
-    const dayLengthSec = Math.max(60, Math.min(600, Number(options.dayLengthSec) || env.DEFAULT_DAY_LENGTH_SEC));
+    const dayLengthSec = Math.max(60, Math.min(3600, Number(options.dayLengthSec) || env.DEFAULT_DAY_LENGTH_SEC));
 
     // Reuse an existing saved world if worldId provided, otherwise create a fresh seeded world
     let worldRow = null;
@@ -190,7 +190,7 @@ class RoomManager {
       room.settings.difficulty = newSettings.difficulty;
     }
     if (Number.isFinite(Number(newSettings.dayLengthSec))) {
-      room.settings.dayLengthSec = Math.max(60, Math.min(600, Number(newSettings.dayLengthSec)));
+      room.settings.dayLengthSec = Math.max(60, Math.min(3600, Number(newSettings.dayLengthSec)));
     }
     if (Number.isFinite(Number(newSettings.maxPlayers))) {
       room.maxPlayers = Math.max(

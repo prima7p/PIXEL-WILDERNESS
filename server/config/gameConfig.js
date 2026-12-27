@@ -4,7 +4,7 @@
 const TILE_SIZE = 32;
 const CHUNK_TILES = 16;
 const CHUNK_PIXEL_SIZE = TILE_SIZE * CHUNK_TILES; // 512 px
-const WORLD_CHUNKS = 10; // 10x10 chunks = 160x160 tiles = 5120x5120 px
+const WORLD_CHUNKS = 64; // 64x64 chunks = 1024x1024 tiles (1.05 km² • 9-Region Survival TD!)
 const WORLD_TILES = WORLD_CHUNKS * CHUNK_TILES;
 const WORLD_PIXEL_SIZE = WORLD_TILES * TILE_SIZE;
 
@@ -129,8 +129,9 @@ const PLAYER_DEFAULTS = {
   BASE_MAX_STAMINA: 100,
   BASE_MAX_HUNGER: 100,
   BASE_MAX_THIRST: 100,
-  BASE_SPEED: 175, // px/sec
-  SPRINT_MULTIPLIER: 1.52,
+  BASE_SPEED: 160, // 5.0 m/sec run baseline (32px = 1m)
+  SPRINT_MULTIPLIER: 1.42,
+  MOUNT_SPEED: 320, // 10.0 m/sec Expedition Mount [H] (1km in ~1m 40s!)
   ANTI_CHEAT_SPEED_TOLERANCE: 1.45,
   BASE_ATTACK_DAMAGE: 10,
   MELEE_RANGE: 64,

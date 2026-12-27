@@ -57,7 +57,10 @@ class QuestSystem {
       for (const q of player.quests || []) {
         if (!q.completed && q.targetType === 'explore_biome') {
           q.progress = Math.min(q.targetCount, count);
-          if (q.progress >= q.targetCount) q.completed = true;
+          if (q.progress >= q.targetCount) {
+            q.completed = true;
+            this.world.emitToPlayer(player, 'quest:completed', { code: q.code, title: q.title });
+          }
           this.world.repo.savePlayerQuest(player.id, q.questId, q);
           this.world.emitPlayerQuests(player);
         }

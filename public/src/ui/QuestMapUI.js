@@ -251,11 +251,11 @@ export class QuestMapUI {
     ctx.rect(ox, oy, drawSize, drawSize);
     ctx.clip();
 
-    const mapTiles = overview?.mapTiles || 160;
+    const terrainSize = this.app.ui.hud.terrainCanvas?.width || overview?.terrainSize || overview?.mapTiles || 160;
     if (this.app.ui.hud.terrainCanvas) {
-      const srcX = (viewMinX / WORLD_PIXEL_SIZE) * mapTiles;
-      const srcY = (viewMinY / WORLD_PIXEL_SIZE) * mapTiles;
-      const srcSpan = (span / WORLD_PIXEL_SIZE) * mapTiles;
+      const srcX = (viewMinX / WORLD_PIXEL_SIZE) * terrainSize;
+      const srcY = (viewMinY / WORLD_PIXEL_SIZE) * terrainSize;
+      const srcSpan = (span / WORLD_PIXEL_SIZE) * terrainSize;
       ctx.drawImage(this.app.ui.hud.terrainCanvas, srcX, srcY, srcSpan, srcSpan, ox, oy, drawSize, drawSize);
     } else if (overview) {
       const { size, biomes } = overview;
