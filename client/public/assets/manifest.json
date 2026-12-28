@@ -1,5 +1,5 @@
 {
-  "note": "127 Aset 128-Bit HD Lengkap: 54 model 3D .glb + 15 tekstur 128x128 + 5 peta relief bumpMap + 16 ikon 32x32 + 15 sprite sheet + 10 tileset biome + 12 aset UI 9-slice!",
+  "note": "138 Aset 128-Bit HD Lengkap: 58 model 3D .glb + 20 tekstur Hybrid 128x128 + 5 peta relief bumpMap + 15 sprite sheet + 28 tileset autotile & props modular + 12 aset UI 9-slice!",
   "models": {
     "player_ranger": {
       "file": "ranger.glb",
@@ -45,6 +45,118 @@
     },
     "player_builder": {
       "file": "builder.glb",
+      "scale": 1,
+      "animations": {
+        "idle": "Idle",
+        "walk": "Walk",
+        "run": "Run",
+        "attack": "Attack",
+        "gather": "Gather",
+        "build": "Build",
+        "hurt": "Hurt",
+        "death": "Death"
+      }
+    },
+    "player_samurai": {
+      "file": "samurai.glb",
+      "scale": 1,
+      "animations": {
+        "idle": "Idle",
+        "walk": "Walk",
+        "run": "Run",
+        "attack": "Attack",
+        "gather": "Gather",
+        "build": "Build",
+        "hurt": "Hurt",
+        "death": "Death"
+      }
+    },
+    "player_paladin": {
+      "file": "paladin.glb",
+      "scale": 1,
+      "animations": {
+        "idle": "Idle",
+        "walk": "Walk",
+        "run": "Run",
+        "attack": "Attack",
+        "gather": "Gather",
+        "build": "Build",
+        "hurt": "Hurt",
+        "death": "Death"
+      }
+    },
+    "player_tamer": {
+      "file": "tamer.glb",
+      "scale": 1,
+      "animations": {
+        "idle": "Idle",
+        "walk": "Walk",
+        "run": "Run",
+        "attack": "Attack",
+        "gather": "Gather",
+        "build": "Build",
+        "hurt": "Hurt",
+        "death": "Death"
+      }
+    },
+    "player_alchemist": {
+      "file": "alchemist.glb",
+      "scale": 1,
+      "animations": {
+        "idle": "Idle",
+        "walk": "Walk",
+        "run": "Run",
+        "attack": "Attack",
+        "gather": "Gather",
+        "build": "Build",
+        "hurt": "Hurt",
+        "death": "Death"
+      }
+    },
+    "player_engineer": {
+      "file": "engineer.glb",
+      "scale": 1,
+      "animations": {
+        "idle": "Idle",
+        "walk": "Walk",
+        "run": "Run",
+        "attack": "Attack",
+        "gather": "Gather",
+        "build": "Build",
+        "hurt": "Hurt",
+        "death": "Death"
+      }
+    },
+    "player_necromancer": {
+      "file": "necromancer.glb",
+      "scale": 1,
+      "animations": {
+        "idle": "Idle",
+        "walk": "Walk",
+        "run": "Run",
+        "attack": "Attack",
+        "gather": "Gather",
+        "build": "Build",
+        "hurt": "Hurt",
+        "death": "Death"
+      }
+    },
+    "player_dragoon": {
+      "file": "dragoon.glb",
+      "scale": 1,
+      "animations": {
+        "idle": "Idle",
+        "walk": "Walk",
+        "run": "Run",
+        "attack": "Attack",
+        "gather": "Gather",
+        "build": "Build",
+        "hurt": "Hurt",
+        "death": "Death"
+      }
+    },
+    "player_valkyrie": {
+      "file": "valkyrie.glb",
       "scale": 1,
       "animations": {
         "idle": "Idle",
@@ -504,26 +616,14 @@
     "tile_12": "tile_12_64.png",
     "wood_bark": "wood_bark_64.png",
     "wood_plank": "wood_plank_64.png",
-    "stone_block": "stone_block_64.png"
+    "stone_block": "stone_block_64.png",
+    "tile_11": "tile_11_64.png",
+    "tile_13": "tile_13_64.png",
+    "tile_14": "tile_14_64.png",
+    "tile_15": "tile_15_64.png",
+    "tile_16": "tile_16_64.png"
   },
-  "icons": {
-    "wooden_sword": "wooden_sword_32.png",
-    "stone_sword": "stone_sword_32.png",
-    "iron_sword": "iron_sword_32.png",
-    "dragon_blade": "dragon_blade_32.png",
-    "axe": "axe_32.png",
-    "pickaxe": "pickaxe_32.png",
-    "bow": "bow_32.png",
-    "healing_potion": "healing_potion_32.png",
-    "water_flask": "water_flask_32.png",
-    "cooked_meat": "cooked_meat_32.png",
-    "wood": "wood_32.png",
-    "stone": "stone_32.png",
-    "iron_ore": "iron_ore_32.png",
-    "gold_ore": "gold_ore_32.png",
-    "crystal": "crystal_32.png",
-    "campfire": "campfire_32.png"
-  },
+  "icons": {},
   "audio": {},
   "sprites": {
     "anim_slime": "anim_slime_512x64.png",
@@ -552,7 +652,25 @@
     "snow_128": "tileset_snow_512x256.png",
     "desert_128": "tileset_desert_512x256.png",
     "swamp_128": "tileset_swamp_512x256.png",
-    "dungeon_128": "tileset_dungeon_512x256.png"
+    "dungeon_128": "tileset_dungeon_512x256.png",
+    "forest_autotile_128": "tileset_forest_autotile_1024x512.png",
+    "forest_props_128": "props_forest_512x256.png",
+    "snow_autotile_128": "tileset_snow_autotile_1024x512.png",
+    "snow_props_128": "props_snow_512x256.png",
+    "desert_autotile_128": "tileset_desert_autotile_1024x512.png",
+    "desert_props_128": "props_desert_512x256.png",
+    "swamp_autotile_128": "tileset_swamp_autotile_1024x512.png",
+    "swamp_props_128": "props_swamp_512x256.png",
+    "dungeon_autotile_128": "tileset_dungeon_autotile_1024x512.png",
+    "dungeon_props_128": "props_dungeon_512x256.png",
+    "feygrove_autotile_128": "tileset_feygrove_autotile_1024x512.png",
+    "feygrove_props_128": "props_feygrove_512x256.png",
+    "mushroom_autotile_128": "tileset_mushroom_autotile_1024x512.png",
+    "mushroom_props_128": "props_mushroom_512x256.png",
+    "crystal_autotile_128": "tileset_crystal_autotile_1024x512.png",
+    "crystal_props_128": "props_crystal_512x256.png",
+    "firelands_autotile_128": "tileset_firelands_autotile_1024x512.png",
+    "firelands_props_128": "props_firelands_512x256.png"
   },
   "ui": {
     "panel_wood_9slice": "panel_wood_9slice.png",
@@ -575,5 +693,25 @@
     "bump_water_128": "bump_water_128.png",
     "bump_wood_128": "bump_wood_128.png"
   },
-  "_pipeline": "128-Bit Full HD Pixel Art & PBR Relief (128x128 Textures, Icons, Sprites, Tilesets & 2x Retina UI)"
+  "_pipeline": "128-Bit Full HD Pixel Art & PBR Relief (128x128 Textures, Icons, Sprites, Tilesets & 2x Retina UI)",
+  "portraits": {
+    "engineer": "engineer.png",
+    "necromancer": "necromancer.png",
+    "dragoon": "dragoon.png",
+    "valkyrie": "valkyrie.png",
+    "samurai": "samurai.png",
+    "paladin": "paladin.png",
+    "tamer": "tamer.png",
+    "alchemist": "alchemist.png",
+    "ranger": "ranger.png",
+    "knight": "knight.png",
+    "mage": "mage.png",
+    "builder": "builder.png",
+    "forest_guardian": "forest_guardian.png",
+    "frost_king": "frost_king.png",
+    "desert_colossus": "desert_colossus.png",
+    "swamp_abomination": "swamp_abomination.png",
+    "ancient_dragon": "ancient_dragon.png",
+    "elder_guide": "elder_guide.png"
+  }
 }

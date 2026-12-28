@@ -1,4 +1,5 @@
 const express = require('express');
+const { createAuthMiddleware } = require('../middleware/auth');
 const ITEMS = require('../config/items');
 const RECIPES = require('../config/recipes');
 const BUILDINGS = require('../config/buildings');
@@ -8,6 +9,7 @@ const { BIOMES, CHARACTER_CLASSES, SKIN_COLORS, TILE_SIZE, CHUNK_TILES, WORLD_CH
 
 function createRoomRoutes(roomManager, repo) {
   const router = express.Router();
+  const requireAuth = createAuthMiddleware(repo);
 
   // Shared read-only game catalog for UI rendering (zero secrets)
   router.get('/catalog', (_req, res) => {
@@ -33,8 +35,8 @@ function createRoomRoutes(roomManager, repo) {
     res.json({ rooms: roomManager.listPublicRooms() });
   });
 
-  router.get('/worlds', (_req, res) => {
-    res.json({ worlds: repo.listWorlds(20) });
+  router.get('/worlds', requireAuth, (req, res) => {
+    res.json({ worlds: repo.listWorldsByHost(req.user.id, 20) });
   });
 
   return router;

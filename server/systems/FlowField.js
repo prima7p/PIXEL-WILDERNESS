@@ -110,11 +110,13 @@ class FlowField {
     }
 
     this.dist.fill(1e9);
-    const heapIdx = new Int32Array(count * 2);
-    const heapDist = new Float32Array(count * 2);
+    const maxHeap = count * 8;
+    const heapIdx = new Int32Array(maxHeap);
+    const heapDist = new Float32Array(maxHeap);
     let heapLen = 0;
 
     const push = (idx, d) => {
+      if (heapLen >= maxHeap) return;
       let i = heapLen++;
       heapIdx[i] = idx;
       heapDist[i] = d;

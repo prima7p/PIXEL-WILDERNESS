@@ -156,8 +156,8 @@ export class NetworkClient {
         'inventory:update', 'quests:update', 'quest:completed', 'achievement:unlocked',
         'building:placed', 'building:updated', 'building:removed', 'tower:fired',
         'player:attacked', 'player:died', 'player:respawned', 'player:left',
-        'monster:died', 'boss:skill', 'loot:collected', 'loot:removed',
-        'vfx:hit', 'vfx:heal', 'vfx:levelup', 'chat:message'
+        'monster:died', 'boss:skill', 'loot:spawned', 'loot:collected', 'loot:removed',
+        'vfx:hit', 'vfx:heal', 'vfx:levelup', 'vfx:skill', 'chat:message'
       ];
 
       for (const ev of events) {

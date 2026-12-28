@@ -28,12 +28,15 @@ export class GameRenderer {
 
     this.renderer = new THREE.WebGLRenderer({
       antialias: false, // keep crisp pixel edges!
-      powerPreference: 'high-performance'
+      powerPreference: 'high-performance',
+      alpha: false,
+      stencil: false
     });
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
     this.renderer.setSize(container.clientWidth || 1280, container.clientHeight || 720);
     this.renderer.shadowMap.enabled = true;
-    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    // BasicShadowMap gives crisp pixel-art shadow edges and runs ~2x faster than PCFSoft on integrated GPUs!
+    this.renderer.shadowMap.type = THREE.BasicShadowMap;
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.08;

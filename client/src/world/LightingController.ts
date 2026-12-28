@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { BIOME_FOG_COLORS } from '../core/constants.ts';
 
-export type VisualThemeMode = 'classic' | 'neon' | 'obsidian';
+export type VisualThemeMode = 'classic' | 'neon' | 'obsidian' | 'protocol';
 
 /**
  * Dynamic 3D Lighting & Fog Controller.
@@ -19,10 +19,17 @@ export class LightingController {
   private readonly fog: THREE.Fog;
 
   private currentBiome = 'green_forest';
+  private currentWeather = 'clear';
   private timeOfDay = 0.3;
-  public themeMode: VisualThemeMode = 'classic';
+  public themeMode: VisualThemeMode = 'protocol';
   private readonly skyColor = new THREE.Color(0x7cb8d8);
   private readonly targetSkyColor = new THREE.Color(0x7cb8d8);
+  private readonly scratchNightColor = new THREE.Color(0x0b1228);
+  private readonly scratchTintColor = new THREE.Color(0xc26138);
+
+  public setWeather(weather: string): void {
+    this.currentWeather = weather || 'clear';
+  }
 
   public get neonMode(): boolean {
     return this.themeMode === 'neon';
@@ -177,13 +184,22 @@ export class LightingController {
       return;
     }
 
-    // Classic 64-Bit Daylight/Night Lighting (warm golden dawn/dusk + lush teal-emerald bounce!)
-    this.ambient.color.setHex(isDawn ? 0xffe4c4 : isDusk ? 0xffcaa6 : 0xffffff);
-    this.hemi.color.setHex(isDawn ? 0xffdfba : isDusk ? 0xffb380 : 0xccecff);
-    this.hemi.groundColor.setHex(0x3b613c);
+    // Official 128-Bit Survival Protocol Lighting:
+    // Crisp natural sunlight, golden dawn/dusk, vivid biome fog & warm campfire/lantern nights!
+    this.ambient.color.setHex(isDawn ? 0xffe6cc : isDusk ? 0xffcaa6 : 0xf4faff);
+    this.hemi.color.setHex(isDawn ? 0xffdfba : isDusk ? 0xffb380 : 0xcceeff);
+    this.hemi.groundColor.setHex(0x36593c);
     this.playerLantern.color.setHex(0xffd27d);
-    this.neonCyan.intensity = 0;
-    this.neonMagenta.intensity = 0;
+    if (this.themeMode === 'protocol' && !this.lowSpecMode && nightFactor > 0.45) {
+      // Subtle cool tactical rim light at night for crisp silhouette readability
+      this.neonCyan.color.setHex(0x38bdf8);
+      this.neonCyan.position.set(focusX - 5.0, 3.6, focusZ + 3.5);
+      this.neonCyan.intensity = (nightFactor - 0.45) * 1.1;
+      this.neonMagenta.intensity = 0;
+    } else {
+      this.neonCyan.intensity = 0;
+      this.neonMagenta.intensity = 0;
+    }
 
     // Blend light intensities
     this.sun.intensity = THREE.MathUtils.lerp(1.32, 0.38, nightFactor);
@@ -195,19 +211,26 @@ export class LightingController {
     this.playerLantern.position.set(focusX, 1.8, focusZ);
     this.playerLantern.intensity = nightFactor * 2.2;
 
-    // Smooth Sky & Fog transition per biome + time of day
+    // Smooth Sky & Fog transition per biome + time of day + weather (Zero-GC scratch colors!)
     const dayFogHex = BIOME_FOG_COLORS[this.currentBiome] ?? 0x7cb8d8;
-    const nightFogColor = new THREE.Color(isDungeon ? 0x120d1d : 0x0b1228);
-    this.targetSkyColor.setHex(dayFogHex).lerp(nightFogColor, nightFactor * 0.88);
+    this.scratchNightColor.setHex(isDungeon ? 0x120d1d : 0x0b1228);
+    this.targetSkyColor.setHex(dayFogHex).lerp(this.scratchNightColor, nightFactor * 0.88);
     if (isDusk) {
-      this.targetSkyColor.lerp(new THREE.Color(0xc26138), 0.35);
+      this.scratchTintColor.setHex(0xc26138);
+      this.targetSkyColor.lerp(this.scratchTintColor, 0.35);
     } else if (isDawn) {
-      this.targetSkyColor.lerp(new THREE.Color(0xe8a468), 0.24);
+      this.scratchTintColor.setHex(0xe8a468);
+      this.targetSkyColor.lerp(this.scratchTintColor, 0.24);
+    }
+    if (this.currentWeather === 'fog') {
+      this.scratchTintColor.setHex(0x9fb3c4);
+      this.targetSkyColor.lerp(this.scratchTintColor, 0.45);
     }
 
     this.skyColor.lerp(this.targetSkyColor, Math.min(1, dtSec * 3.5));
     this.fog.color.copy(this.skyColor);
-    this.fog.near = this.currentBiome === 'dark_swamp' ? 14 : 28;
-    this.fog.far = this.currentBiome === 'dark_swamp' ? 38 : 64;
+    const isFoggy = this.currentWeather === 'fog';
+    this.fog.near = isFoggy ? 10 : this.currentBiome === 'dark_swamp' ? 14 : 28;
+    this.fog.far = isFoggy ? 28 : this.currentBiome === 'dark_swamp' ? 38 : 64;
   }
 }

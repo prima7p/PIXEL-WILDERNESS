@@ -316,6 +316,10 @@ export class WorldScene extends Phaser.Scene {
       window.PW_APP?.ui.toast(`BOSS SKILL: ${ev.skillName}!`, 'warning');
     });
 
+    net.on('loot:spawned', (drop) => {
+      if (drop?.uid) this._spawnLootSprite(drop);
+    });
+
     net.on('loot:collected', (ev) => {
       const sprite = this.lootDrops.get(ev.uid);
       if (sprite) {
@@ -349,6 +353,10 @@ export class WorldScene extends Phaser.Scene {
     net.on('vfx:levelup', (ev) => {
       this.vfx.spawnLevelUpEffect(ev.x, ev.y, ev.level);
       window.PW_APP?.audio.playSfx('levelup');
+    });
+
+    net.on('vfx:skill', (ev) => {
+      this.vfx.spawnExplosionRing(ev.x, ev.y, Math.max(44, Math.min(180, ev.radius || 110)), ev.color || 0xfde047);
     });
   }
 

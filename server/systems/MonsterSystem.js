@@ -15,6 +15,7 @@ class MonsterSystem {
     this.monsters = new Map(); // uid -> monster
     this.lootDrops = new Map(); // uid -> { uid, x, y, itemId, quantity, createdAt }
     this.waveHordes = []; // 2-Tier Long-Distance Macro Hordes marching from outer Wave Portals (268m)!
+    this.bossRespawnTimers = new Map(); // bossType -> respawnAt timestamp (5 min auto-respawn!)
     this.activeWaveNumber = 0;
     this.lastWaveNightDay = 0;
     this.lastSpawnCheckAt = 0;
@@ -201,14 +202,31 @@ class MonsterSystem {
     return m;
   }
 
+  _findSafeSpawnNear(cx, cy, minDist = 140, maxDist = 210) {
+    const radii = [minDist, Math.round((minDist + maxDist) / 2), maxDist];
+    for (const r of radii) {
+      for (let i = 0; i < 16; i++) {
+        const a = (i / 16) * Math.PI * 2;
+        const x = Math.max(TILE_SIZE * 2, Math.min(WORLD_PIXEL_SIZE - TILE_SIZE * 2, cx + Math.cos(a) * r));
+        const y = Math.max(TILE_SIZE * 2, Math.min(WORLD_PIXEL_SIZE - TILE_SIZE * 2, cy + Math.sin(a) * r));
+        if (!this._isTileBlocked(x, y) && !this.world.buildingSystem?.isBlockedForEntity(x, y, false)) {
+          return { x, y };
+        }
+      }
+    }
+    return { x: cx, y: cy };
+  }
+
   summonBiomeBossNear(player) {
     const biome = this.world.generator.getBiomeAtPixel(player.x, player.y);
     const shrine = this.world.generator.bossShrines.find((s) => s.biome === biome) || this.world.generator.bossShrines[0];
+    const safe = this._findSafeSpawnNear(player.x, player.y, 145, 215);
+    this.bossRespawnTimers.delete(shrine.bossType);
     const existing = Array.from(this.monsters.values()).find((m) => m.type === shrine.bossType && m.hp > 0);
     if (existing) {
-      // Teleport/awaken the boss closer to the summoner
-      existing.x = player.x + 170;
-      existing.y = player.y;
+      // Teleport/awaken the boss onto a guaranteed walkable tile near the summoner!
+      existing.x = safe.x;
+      existing.y = safe.y;
       existing.state = 'chase';
       existing.targetPlayerId = player.id;
       this.world.emitRoomEvent('world:announcement', {
@@ -217,7 +235,7 @@ class MonsterSystem {
       });
       return { ok: true, message: `Awakened ${existing.name}!` };
     }
-    const boss = this.spawnMonster(shrine.bossType, player.x + 170, player.y);
+    const boss = this.spawnMonster(shrine.bossType, safe.x, safe.y);
     this.world.emitRoomEvent('world:announcement', {
       text: `BOSS SUMMONED: ${boss.name} enters the battlefield!`,
       type: 'danger'
@@ -227,18 +245,38 @@ class MonsterSystem {
 
   update(dtSec, now) {
     const isNight = this.world.survivalSystem.isNight();
-    const diffMult = this.world.settings?.difficulty === 'hard' ? 1.3 : this.world.settings?.difficulty === 'easy' ? 0.75 : 1.0;
+    const diff = this.world.settings?.difficulty;
+    const diffMult = diff === 'extreme' ? 1.6 : diff === 'hard' ? 1.3 : diff === 'easy' ? 0.75 : 1.0;
 
-    // 1. Periodic ambient spawning around active players
+    // 1. Periodic ambient spawning around active players + Automatic 5-min Boss Respawn!
     if (now - this.lastSpawnCheckAt > 4500 && this.world.players.size > 0) {
       this.lastSpawnCheckAt = now;
       this._maintainBiomePopulation(isNight);
+      for (const [bossType, respawnAt] of this.bossRespawnTimers.entries()) {
+        if (now < respawnAt) continue;
+        this.bossRespawnTimers.delete(bossType);
+        const alreadyAlive = Array.from(this.monsters.values()).some((m) => m.type === bossType && m.hp > 0);
+        if (alreadyAlive) continue;
+        const shrine = this.world.generator.bossShrines.find((s) => s.bossType === bossType);
+        if (shrine) {
+          const bx = shrine.tileX * TILE_SIZE + TILE_SIZE / 2;
+          const by = shrine.tileY * TILE_SIZE + TILE_SIZE / 2;
+          const boss = this.spawnMonster(bossType, bx, by);
+          if (boss) {
+            this.world.emitRoomEvent('world:announcement', {
+              text: `☠ ${boss.name} has respawned at ${shrine.name}!`,
+              type: 'danger'
+            });
+          }
+        }
+      }
     }
 
-    // 2. Long-Distance Wave Portal Assaults (Tier-1 Macro March -> Tier-2 3D Breach!)
+    // 2. Long-Distance Wave Portal Assaults (keyed by night cycle ID so 00:00 midnight never fires a duplicate full wave!)
     const dayNum = this.world.survivalSystem.dayNumber;
-    if (isNight && this.world.players.size > 0 && this.lastWaveNightDay !== dayNum) {
-      this.lastWaveNightDay = dayNum;
+    const nightId = this.world.survivalSystem.timeOfDay >= 0.78 ? dayNum : dayNum - 1;
+    if (isNight && this.world.players.size > 0 && this.lastWaveNightDay !== nightId) {
+      this.lastWaveNightDay = nightId;
       this.lastNightWaveAt = now;
       this.triggerWaveAssault({ dayNumber: dayNum });
     } else if (isNight && now - this.lastNightWaveAt > 42000 && this.world.players.size > 0 && this.waveHordes.length === 0) {
@@ -490,7 +528,28 @@ class MonsterSystem {
       } else {
         m.state = 'chase';
         const angle = Math.atan2(targetY - m.y, targetX - m.x);
-        this._moveMonster(m, Math.cos(angle) * moveSpeed * dtSec, Math.sin(angle) * moveSpeed * dtSec, targetKind === 'building');
+        const prevX = m.x;
+        const prevY = m.y;
+        // Never allow monsters to phase through solid walls/towers even when targeting a building behind them!
+        this._moveMonster(m, Math.cos(angle) * moveSpeed * dtSec, Math.sin(angle) * moveSpeed * dtSec, false);
+        this._applySeparation(m, dtSec);
+        // If physically blocked by a wall/tower right ahead, attack that blocking structure!
+        if (Math.hypot(m.x - prevX, m.y - prevY) < 0.2) {
+          let blocker = nearestBuilding;
+          let blockerD = nearestBuildingDist;
+          if (!blocker) {
+            for (const b of this.world.buildingSystem.buildings.values()) {
+              if (b.hp <= 0 || b.type === 'floor' || b.type === 'roof') continue;
+              const d = Math.hypot(b.x - m.x, b.y - m.y);
+              if (d < blockerD) { blockerD = d; blocker = b; }
+            }
+          }
+          if (blocker && blockerD <= m.attackRange + 28 && now - m.lastAttackAt >= m.attackCooldownMs) {
+            m.lastAttackAt = now;
+            m.state = 'attack';
+            this.world.buildingSystem.damageBuilding(blocker, Math.round(m.damage * diffMult));
+          }
+        }
       }
       return;
     }
@@ -576,15 +635,60 @@ class MonsterSystem {
     }
   }
 
+  _applySeparation(m, dtSec) {
+    if (m.isBoss) return;
+    let pushX = 0;
+    let pushY = 0;
+    const minDist = 28;
+    for (const other of this.monsters.values()) {
+      if (other.uid === m.uid || other.hp <= 0 || other.sleeping) continue;
+      const dx = m.x - other.x;
+      const dy = m.y - other.y;
+      const d2 = dx * dx + dy * dy;
+      if (d2 > 0.01 && d2 < minDist * minDist) {
+        const d = Math.sqrt(d2);
+        const f = (minDist - d) / minDist;
+        pushX += (dx / d) * f;
+        pushY += (dy / d) * f;
+      }
+    }
+    if (pushX !== 0 || pushY !== 0) {
+      const mag = Math.hypot(pushX, pushY);
+      const step = Math.min(52 * dtSec, mag * 46 * dtSec);
+      this._moveMonster(m, (pushX / mag) * step, (pushY / mag) * step, false);
+    }
+  }
+
   _moveMonster(m, dx, dy, ignoreBuilding = false) {
+    const canOccupy = (x, y) =>
+      !this._isTileBlocked(x, y) && (ignoreBuilding || !this.world.buildingSystem.isBlockedForEntity(x, y, false));
+
     const nx = Math.max(TILE_SIZE * 2, Math.min(WORLD_PIXEL_SIZE - TILE_SIZE * 2, m.x + dx));
     const ny = Math.max(TILE_SIZE * 2, Math.min(WORLD_PIXEL_SIZE - TILE_SIZE * 2, m.y + dy));
 
-    if (!this._isTileBlocked(nx, m.y) && (ignoreBuilding || !this.world.buildingSystem.isBlockedForEntity(nx, m.y, false))) {
+    let moved = false;
+    if (canOccupy(nx, m.y)) {
       m.x = nx;
+      moved = true;
     }
-    if (!this._isTileBlocked(m.x, ny) && (ignoreBuilding || !this.world.buildingSystem.isBlockedForEntity(m.x, ny, false))) {
+    if (canOccupy(m.x, ny)) {
       m.y = ny;
+      moved = true;
+    }
+
+    // Smooth wall-slide steering if head-on blocked by a corner or shoreline
+    if (!moved && (Math.abs(dx) > 0.01 || Math.abs(dy) > 0.01)) {
+      const slide = Math.hypot(dx, dy) * 0.72;
+      const ang = Math.atan2(dy, dx);
+      for (const offset of [Math.PI / 2, -Math.PI / 2]) {
+        const sx = Math.max(TILE_SIZE * 2, Math.min(WORLD_PIXEL_SIZE - TILE_SIZE * 2, m.x + Math.cos(ang + offset) * slide));
+        const sy = Math.max(TILE_SIZE * 2, Math.min(WORLD_PIXEL_SIZE - TILE_SIZE * 2, m.y + Math.sin(ang + offset) * slide));
+        if (canOccupy(sx, sy)) {
+          m.x = sx;
+          m.y = sy;
+          break;
+        }
+      }
     }
   }
 
@@ -662,8 +766,9 @@ class MonsterSystem {
     });
 
     if (monster.isBoss) {
+      this.bossRespawnTimers.set(monster.type, now + 300000); // Auto-respawn in 5 minutes!
       this.world.emitRoomEvent('world:announcement', {
-        text: `VICTORY! ${monster.name} has been defeated! Rare loot dropped!`,
+        text: `VICTORY! ${monster.name} has been defeated! Rare loot dropped (respawns in 5m).`,
         type: 'success'
       });
     }
@@ -680,13 +785,16 @@ class MonsterSystem {
         continue;
       }
 
-      // Automatic pickup when an alive player walks over loot
+      // Automatic pickup when an alive player walks over loot (handles partial stack fit without destroying remainder!)
       for (const p of this.world.players.values()) {
         if (!p.alive) continue;
         if (Math.hypot(p.x - drop.x, p.y - drop.y) <= 46) {
           const added = this.world.inventorySystem.addItem(p, drop.itemId, drop.quantity);
           if (added > 0) {
-            this.lootDrops.delete(uid);
+            drop.quantity -= added;
+            if (drop.quantity <= 0) {
+              this.lootDrops.delete(uid);
+            }
             this.world.emitRoomEvent('loot:collected', {
               uid,
               playerId: p.id,
@@ -695,8 +803,8 @@ class MonsterSystem {
             });
             this.world.emitPlayerInventory(p);
             this.world.savePlayerAsync(p);
+            if (drop.quantity <= 0) break;
           }
-          break;
         }
       }
     }
@@ -835,19 +943,20 @@ class MonsterSystem {
         continue;
       }
 
-      // Advance along cardinal lane waypoints toward the 64x64 Central Base Gate
+      // Advance along cardinal lane waypoints toward the 64x64 Central Base Gate (halt macro advance once breaching outer perimeter!)
       const targetWp = h.waypoints[h.wpIndex] || { x: centerPx, y: centerPx };
       const dx = targetWp.x - h.x;
       const dy = targetWp.y - h.y;
       const distWp = Math.hypot(dx, dy);
 
-      const moveSpeed = h.state === 'breaching' ? h.speedPx * 0.42 : h.speedPx;
-      if (distWp > 18) {
-        const step = Math.min(distWp, moveSpeed * dtSec);
-        h.x += (dx / distWp) * step;
-        h.y += (dy / distWp) * step;
-      } else if (h.wpIndex < h.waypoints.length - 1) {
-        h.wpIndex += 1;
+      if (h.state !== 'breaching') {
+        if (distWp > 18) {
+          const step = Math.min(distWp, h.speedPx * dtSec);
+          h.x += (dx / distWp) * step;
+          h.y += (dy / distWp) * step;
+        } else if (h.wpIndex < h.waypoints.length - 1) {
+          h.wpIndex += 1;
+        }
       }
 
       // Check Tier-2 activation distance (near Central Base Chokepoints OR near any explorer!)
@@ -952,6 +1061,27 @@ class MonsterSystem {
       });
     }
     return out;
+  }
+
+  /**
+   * Spawns a collectible world loot drop on the ground (used by Inventory Drop & events)
+   * and broadcasts `loot:spawned` so all nearby 3D/2D clients render it immediately.
+   */
+  spawnLootDrop(x, y, itemId, quantity = 1) {
+    const qty = Math.max(1, Math.floor(Number(quantity) || 1));
+    const clampedX = Math.max(TILE_SIZE * 2, Math.min(WORLD_PIXEL_SIZE - TILE_SIZE * 2, Number(x) || WORLD_PIXEL_SIZE / 2));
+    const clampedY = Math.max(TILE_SIZE * 2, Math.min(WORLD_PIXEL_SIZE - TILE_SIZE * 2, Number(y) || WORLD_PIXEL_SIZE / 2));
+    const drop = {
+      uid: `loot_${crypto.randomBytes(5).toString('hex')}`,
+      x: Math.round(clampedX),
+      y: Math.round(clampedY),
+      itemId: String(itemId),
+      quantity: qty,
+      createdAt: Date.now()
+    };
+    this.lootDrops.set(drop.uid, drop);
+    this.world.emitRoomEvent('loot:spawned', drop);
+    return drop;
   }
 
   serializeLoot() {

@@ -11,7 +11,13 @@ export class PlayerSprite {
     this.isLocal = isLocal;
     this.characterClass = data.characterClass || 'ranger';
     this.skinColor = data.skinColor || 'emerald';
-    this.textureKey = `player_${this.characterClass}_${this.skinColor}`;
+    const preferredKey = `player_${this.characterClass}_${this.skinColor}`;
+    const fallbackSkinKey = `player_ranger_${this.skinColor}`;
+    this.textureKey = scene.textures.exists(preferredKey)
+      ? preferredKey
+      : scene.textures.exists(fallbackSkinKey)
+      ? fallbackSkinKey
+      : 'player_ranger_emerald';
 
     this.targetX = data.x;
     this.targetY = data.y;

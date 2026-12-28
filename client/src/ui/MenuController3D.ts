@@ -1,17 +1,24 @@
-import { SKIN_HEX } from '../core/constants.ts';
+import { SKIN_HEX, escapeHtml } from '../core/constants.ts';
 import type { GameSettings, RoomState } from '../core/types.ts';
 import type { NetworkClient } from '../network/NetworkClient.ts';
 import type { AudioEngine } from '../systems/AudioEngine.ts';
 import type { GameWorld3D } from '../scenes/GameWorld3D.ts';
-import type { VisualThemeMode } from '../world/LightingController.ts';
 import type { HUD3D } from './HUD3D.ts';
 import type { Panels3D } from './Panels3D.ts';
 
 const CLASS_META: Record<string, { label: string; perks: string[]; accent: string }> = {
-  ranger:  { label: 'RANGER',   perks: ['⚡ +Speed', '🏹 +Bow'],       accent: '#4ade80' },
-  knight:  { label: 'KNIGHT',   perks: ['❤ +Max HP', '⚔ +Melee'],      accent: '#60a5fa' },
-  mage:    { label: 'ARCANIST', perks: ['✨ +Stamina', '📘 +XP'],      accent: '#c084fc' },
-  builder: { label: 'ENGINEER', perks: ['⛏ +Gather', '🏰 +Base HP'],  accent: '#fb923c' }
+  engineer:    { label: 'DWARVEN ENGINEER', perks: ['⚙ +20% Tower SPD', '🏰 +35% Base'],    accent: '#f59e0b' },
+  necromancer: { label: 'SOUL NECROMANCER', perks: ['💀 22% Lifesteal', '✨ +5 ATK'],        accent: '#a855f7' },
+  dragoon:     { label: 'DRAGON KNIGHT',    perks: ['🐉 +25% Boss DMG', '🛡 +35 HP/+3 DEF'], accent: '#f97316' },
+  valkyrie:    { label: 'FROST VALKYRIE',   perks: ['❄ 35% Slow Hit', '⚡ +15% Speed'],     accent: '#38bdf8' },
+  samurai:     { label: 'SHADOW SAMURAI',   perks: ['⚡ +16% Speed', '⚔ +6 Melee'],          accent: '#22d3ee' },
+  paladin:     { label: 'RADIANT PALADIN',  perks: ['❤ +45 Max HP', '🛡 +4 Defense'],       accent: '#fde047' },
+  tamer:       { label: 'BEAST TAMER',      perks: ['🦊 +14% Speed', '📘 +25% XP'],          accent: '#f472b6' },
+  alchemist:   { label: 'CHRONO ALCHEMIST', perks: ['⚗ +4 Gather', '🏰 +25% Base'],         accent: '#a855f7' },
+  ranger:      { label: 'RANGER',           perks: ['⚡ +Speed', '🏹 +Bow'],                 accent: '#4ade80' },
+  knight:      { label: 'KNIGHT',           perks: ['❤ +Max HP', '⚔ +Melee'],               accent: '#60a5fa' },
+  mage:        { label: 'ARCANIST',         perks: ['✨ +Stamina', '📘 +XP'],                accent: '#c084fc' },
+  builder:     { label: 'MASTER BUILDER',   perks: ['⛏ +Gather', '🏰 +Base HP'],            accent: '#fb923c' }
 };
 
 /**
@@ -26,6 +33,7 @@ export class MenuController3D {
   private menuFxRafId: number | null = null;
   private menuFxStep: (() => void) | null = null;
   private menuParticles: Array<{ x: number; y: number; vx: number; vy: number; sz: number; ph: number }> = [];
+  private readonly menuPortraitCache = new Map<string, HTMLImageElement | 'missing'>();
 
   constructor(
     private readonly network: NetworkClient,
@@ -45,6 +53,7 @@ export class MenuController3D {
     this._bindHotkeys();
     this._bindConfirmModal();
     this._bindMenuVisualPolish();
+    document.getElementById('modal-backdrop')?.addEventListener('click', () => this.closeAllModals());
 
     // Wire Inventory & Equipment Low-Spec Performance preset branch with Settings + World3D
     this.panels.bindPresetChangeHandler((preset) => this.setPerformancePreset(preset, true));
@@ -135,7 +144,12 @@ export class MenuController3D {
     const stack = document.getElementById('toast-stack')!;
     const el = document.createElement('div');
     el.className = `toast ${type}`;
-    el.textContent = message;
+    const ico = document.createElement('span');
+    ico.className = 'toast-ico';
+    ico.textContent = type === 'success' ? '✓' : type === 'error' ? '✖' : type === 'warning' ? '⚠' : '✦';
+    const txt = document.createElement('span');
+    txt.textContent = message;
+    el.append(ico, txt);
     stack.appendChild(el);
     setTimeout(() => {
       el.style.opacity = '0';
@@ -156,6 +170,7 @@ export class MenuController3D {
     const el = document.getElementById(id);
     if (!el) return;
     el.classList.remove('hidden', 'panel-anim-paused');
+    document.getElementById('modal-backdrop')?.classList.remove('hidden');
     if (id === 'panel-inventory') {
       this.panels.onInventoryVisibilityChange(true);
       this.panels.renderInventory();
@@ -168,6 +183,9 @@ export class MenuController3D {
     if (id === 'panel-character') this.panels.renderCharacterStats();
     if (id === 'panel-compendium') this.panels.renderCompendium();
     if (id === 'panel-dialog') this.panels.openGuideDialog('intro');
+    if (id === 'panel-journal') this.panels.renderJournal();
+    if (id === 'panel-leaderboard') this.panels.renderLeaderboard();
+    if (id === 'panel-saves') this.panels.renderSaveSlots((wId, wName) => this._launchSavedWorld(wId, wName));
   }
 
   toggleModal(id: string): void {
@@ -182,6 +200,7 @@ export class MenuController3D {
     document.querySelectorAll('.game-modal').forEach((m) => {
       m.classList.add('hidden', 'panel-anim-paused');
     });
+    document.getElementById('modal-backdrop')?.classList.add('hidden');
     if (invWasOpen) this.panels.onInventoryVisibilityChange(false);
   }
 
@@ -253,16 +272,7 @@ export class MenuController3D {
   }
 
   private _bindMenuVisualPolish(): void {
-    // 1. Live 3-Theme Switcher on Main Menu (updates UI + 3D Island Lighting + Floating VFX!)
-    document.querySelectorAll<HTMLElement>('[data-menu-theme]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        const mode = (btn.dataset.menuTheme || 'classic') as VisualThemeMode;
-        this.audio.unlock();
-        this.getWorld()?.setVisualTheme(mode);
-      });
-    });
-
-    // 2. Live Hero Class / Skin Preview sync (updates 64x64 pixel canvas + 3D Hero standing on Island!)
+    // 1. Live Hero Class / Skin Preview sync (updates 128x128 HD portrait + 3D Hero standing on Island!)
     document.getElementById('select-hero-class')?.addEventListener('change', () => {
       this.audio.playSfx('ui_click');
       this._syncHeroPreview();
@@ -300,8 +310,6 @@ export class MenuController3D {
       const W = fxCanvas.width;
       const H = fxCanvas.height;
       ctx.clearRect(0, 0, W, H);
-      const isNeon = document.body.classList.contains('theme-neon');
-      const isObsidian = document.body.classList.contains('theme-obsidian');
       const count = this.settings.vfxIntensity === 'medium' ? 22 : this.menuParticles.length;
 
       for (let i = 0; i < count; i++) {
@@ -313,11 +321,11 @@ export class MenuController3D {
         if (p.x > W + 6) p.x = -4;
 
         const alpha = (0.35 + Math.sin(this.menuFxTick * 0.06 + p.ph) * 0.35).toFixed(2);
-        const col = isNeon
-          ? (i % 2 === 0 ? `rgba(34,211,238,${alpha})` : `rgba(232,121,249,${alpha})`)
-          : isObsidian
-            ? (i % 2 === 0 ? `rgba(192,132,252,${alpha})` : `rgba(251,146,60,${alpha})`)
-            : (i % 3 === 0 ? `rgba(251,146,60,${alpha})` : `rgba(253,224,71,${alpha})`);
+        const col = i % 3 === 0
+          ? `rgba(74,222,128,${alpha})`
+          : i % 3 === 1
+            ? `rgba(56,189,248,${alpha})`
+            : `rgba(253,224,71,${alpha})`;
         ctx.fillStyle = col;
         ctx.fillRect(Math.round(p.x), Math.round(p.y), p.sz, p.sz);
       }
@@ -367,7 +375,46 @@ export class MenuController3D {
 
     const b = breath ? 1 : 0;
     // Soft twilight class backdrop + ground shadow
-    const bgHex = cls === 'mage' ? '#2e1065' : cls === 'knight' ? '#1e293b' : cls === 'builder' ? '#451a03' : '#143326';
+    const bgHex =
+      cls === 'engineer' ? '#36210c' :
+      cls === 'necromancer' ? '#170a26' :
+      cls === 'dragoon' ? '#3b0e0e' :
+      cls === 'valkyrie' ? '#0d2b45' :
+      cls === 'samurai' ? '#0c2233' :
+      cls === 'paladin' ? '#33240d' :
+      cls === 'tamer' ? '#2e1226' :
+      cls === 'alchemist' ? '#1a1336' :
+      cls === 'mage' ? '#2e1065' :
+      cls === 'knight' ? '#1e293b' :
+      cls === 'builder' ? '#451a03' : '#143326';
+
+    // Render forged 128x128 HD Pixel Art portrait if registered in manifest.json (with subtle 1px idle breath!)
+    const portraitFile = this.getWorld()?.assets.manifest?.portraits?.[cls];
+    if (portraitFile) {
+      const cached = this.menuPortraitCache.get(cls);
+      if (cached instanceof HTMLImageElement && cached.complete && cached.naturalWidth > 0) {
+        c.restore();
+        c.fillStyle = bgHex;
+        c.fillRect(0, 0, cv.width, cv.height);
+        c.fillStyle = 'rgba(255,255,255,0.06)';
+        c.fillRect(4, 4, cv.width - 8, cv.height / 2);
+        c.fillStyle = tunic;
+        c.globalAlpha = 0.22;
+        c.fillRect(0, cv.height - 14, cv.width, 14);
+        c.globalAlpha = 1;
+        c.drawImage(cached, 0, b ? 2 : 0, cv.width, cv.height);
+        return;
+      } else if (cached === undefined) {
+        this.menuPortraitCache.set(cls, 'missing');
+        const img = new Image();
+        img.onload = () => {
+          this.menuPortraitCache.set(cls, img);
+          this._drawHeroPortrait(0);
+        };
+        img.onerror = () => this.menuPortraitCache.set(cls, 'missing');
+        img.src = `/assets/portraits/${portraitFile}`;
+      }
+    }
     px(0, 0, 64, 64, bgHex);
     px(4, 4, 56, 26, 'rgba(255,255,255,0.06)');
     px(18, 54, 28, 5, 'rgba(0,0,0,0.48)');
@@ -408,7 +455,70 @@ export class MenuController3D {
     px(35, 18 + b, 1, 1, '#ffffff');
 
     // Class-distinctive headgear & weapon!
-    if (cls === 'ranger') {
+    if (cls === 'engineer') {
+      // Brass Dwarven Tinkerer Helm + Copper Goggles + Hand Blunderbuss!
+      px(18, 7 + b, 28, 8, '#b45309'); px(21, 4 + b, 22, 4, '#f59e0b');
+      px(22, 11 + b, 8, 5, '#0b1120'); px(23, 12 + b, 6, 3, '#22d3ee');
+      px(34, 11 + b, 8, 5, '#0b1120'); px(35, 12 + b, 6, 3, '#22d3ee');
+      px(45, 22 + b, 11, 8, '#1e293b'); px(53, 21 + b, 4, 10, '#f59e0b'); px(55, 23 + b, 2, 6, '#fde047');
+    } else if (cls === 'necromancer') {
+      // Horned Obsidian Lich Hood + Cyan Soul-Skull Staff!
+      px(17, 7 + b, 30, 8, '#1e1033');
+      px(14, 1 + b, 5, 9, '#0f0a1a'); px(45, 1 + b, 5, 9, '#0f0a1a');
+      px(28, 4 + b, 8, 6, '#22d3ee'); px(30, 6 + b, 4, 2, '#ffffff');
+      px(48, 12 + b, 3, 36, '#1e1b2e');
+      px(45, 6 + b, 9, 8, '#22d3ee'); px(47, 8 + b, 5, 4, '#ffffff');
+    } else if (cls === 'dragoon') {
+      // Horned Crimson-Gold Dragon Greathelm + Blazing Dragon Lance!
+      px(18, 7 + b, 28, 10, '#991b1b'); px(20, 9 + b, 24, 3, '#ef4444');
+      px(12, 1 + b, 6, 10, '#fbbf24'); px(46, 1 + b, 6, 10, '#fbbf24');
+      px(29, 3 + b, 6, 6, '#f97316');
+      px(49, 6 + b, 3, 40, '#450a0a');
+      px(47, 2 + b, 7, 12, '#f97316'); px(49, 4 + b, 3, 7, '#fef08a');
+    } else if (cls === 'valkyrie') {
+      // Silver-Azure Winged Valkyrie Helm + Glacial Spear!
+      px(18, 7 + b, 28, 8, '#cbd5e1'); px(21, 5 + b, 22, 3, '#ffffff');
+      px(10, 2 + b, 9, 9, '#38bdf8'); px(45, 2 + b, 9, 9, '#38bdf8');
+      px(12, 4 + b, 5, 5, '#e0f2fe'); px(47, 4 + b, 5, 5, '#e0f2fe');
+      px(49, 8 + b, 3, 38, '#94a3b8');
+      px(47, 2 + b, 7, 11, '#38bdf8'); px(49, 4 + b, 3, 6, '#ffffff');
+    } else if (cls === 'samurai') {
+      // Wide Ronin Kasa straw hat + golden crescent + luminous cyan Katana
+      px(10, 9 + b, 44, 5, '#78350f');
+      px(14, 6 + b, 36, 4, '#d97706');
+      px(20, 3 + b, 24, 4, '#fbbf24');
+      px(29, 2 + b, 6, 4, '#fef08a');
+      px(20, 26 + b, 24, 4, '#dc2626'); // crimson scarf
+      px(49, 8 + b, 3, 28, '#38bdf8');  // glowing cyan katana
+      px(50, 8 + b, 1, 24, '#ffffff');
+      px(46, 35 + b, 9, 3, '#facc15');
+    } else if (cls === 'paladin') {
+      // Winged Radiant Gold-White Greathelm + Solar Greatsword + Aegis Crest
+      px(18, 7 + b, 28, 10, '#e2e8f0');
+      px(20, 9 + b, 24, 3, '#ffffff');
+      px(11, 4 + b, 8, 8, '#fde047'); // left wing
+      px(45, 4 + b, 8, 8, '#fde047'); // right wing
+      px(29, 3 + b, 6, 6, '#38bdf8');
+      px(48, 10 + b, 5, 26, '#fde047'); // radiant blade
+      px(49, 11 + b, 2, 22, '#ffffff');
+      px(44, 34 + b, 13, 4, '#f59e0b');
+    } else if (cls === 'tamer') {
+      // Fox-Spirit Eared Hood + Glowing Scarf + Ancestral Spirit Staff
+      px(18, 8 + b, 28, 7, '#9d174d');
+      px(17, 2 + b, 7, 8, '#f472b6'); px(19, 4 + b, 3, 4, '#fdf2f8'); // left fox ear
+      px(40, 2 + b, 7, 8, '#f472b6'); px(42, 4 + b, 3, 4, '#fdf2f8'); // right fox ear
+      px(19, 26 + b, 26, 4, '#22d3ee'); // glowing cyan spirit scarf
+      px(48, 13 + b, 3, 34, '#78350f');
+      px(45, 8 + b, 9, 7, '#4ade80'); px(48, 10 + b, 3, 3, '#ffffff');
+    } else if (cls === 'alchemist') {
+      // Chrono-Alchemist Goggles + Neon Potion Vial + Arcane Wrench
+      px(18, 7 + b, 28, 8, '#4c1d95');
+      px(21, 5 + b, 22, 4, '#7c3aed');
+      px(22, 11 + b, 8, 5, '#0b1120'); px(23, 12 + b, 6, 3, '#22d3ee');
+      px(34, 11 + b, 8, 5, '#0b1120'); px(35, 12 + b, 6, 3, '#22d3ee');
+      px(47, 16 + b, 7, 11, '#22c55e'); px(49, 13 + b, 3, 3, '#fde047'); // glowing elixir flask
+      px(49, 18 + b, 2, 5, '#ffffff');
+    } else if (cls === 'ranger') {
       px(18, 8 + b, 28, 7, '#166534');
       px(22, 5 + b, 20, 4, '#22c55e');
       px(40, 4 + b, 4, 6, '#ef4444'); // feather
@@ -468,30 +578,45 @@ export class MenuController3D {
       } catch (err) { this.toast((err as Error).message, 'error'); }
     });
 
-    document.getElementById('btn-auth-register')!.addEventListener('click', async () => {
+    const regBtn = document.getElementById('btn-auth-register')!;
+    regBtn.addEventListener('click', () => {
       this.audio.unlock();
-      try {
-        await this.network.register({
-          username: (document.getElementById('input-reg-user') as HTMLInputElement).value.trim(),
-          password: (document.getElementById('input-reg-pass') as HTMLInputElement).value,
-          characterClass: (document.getElementById('select-hero-class') as HTMLSelectElement).value,
-          skinColor: this.selectedSkin
-        });
-        this.syncAuthStatus();
-        this.toast('Account registered cleanly!', 'success');
-      } catch (err) { this.toast((err as Error).message, 'error'); }
+      this._runBtnState(regBtn, async () => {
+        try {
+          await this.network.register({
+            username: (document.getElementById('input-reg-user') as HTMLInputElement).value.trim(),
+            password: (document.getElementById('input-reg-pass') as HTMLInputElement).value,
+            characterClass: (document.getElementById('select-hero-class') as HTMLSelectElement).value,
+            skinColor: this.selectedSkin
+          });
+          this.syncAuthStatus();
+          this.toast('Account registered cleanly!', 'success');
+          return true;
+        } catch (err) {
+          this.toast((err as Error).message, 'error');
+          return false;
+        }
+      });
     });
 
-    document.getElementById('btn-save-profile')!.addEventListener('click', async () => {
-      try {
-        await this.network.updateProfile({
-          name: (document.getElementById('input-hero-name') as HTMLInputElement).value.trim(),
-          characterClass: (document.getElementById('select-hero-class') as HTMLSelectElement).value,
-          skinColor: this.selectedSkin
-        });
-        this.syncAuthStatus();
-        this.toast('Character profile saved!', 'success');
-      } catch (err) { this.toast((err as Error).message, 'error'); }
+    const saveProfileBtn = document.getElementById('btn-save-profile')!;
+    saveProfileBtn.addEventListener('click', () => {
+      this.audio.playSfx('ui_click');
+      this._runBtnState(saveProfileBtn, async () => {
+        try {
+          await this.network.updateProfile({
+            name: (document.getElementById('input-hero-name') as HTMLInputElement).value.trim(),
+            characterClass: (document.getElementById('select-hero-class') as HTMLSelectElement).value,
+            skinColor: this.selectedSkin
+          });
+          this.syncAuthStatus();
+          this.toast('Character profile saved!', 'success');
+          return true;
+        } catch (err) {
+          this.toast((err as Error).message, 'error');
+          return false;
+        }
+      });
     });
 
     document.getElementById('btn-signout')!.addEventListener('click', () => {
@@ -558,8 +683,70 @@ export class MenuController3D {
       this.toast('Customize your Hero Name, Voxel Class, and Skin Color on the right panel!', 'info');
     });
 
+    document.getElementById('btn-randomize-hero')?.addEventListener('click', () => {
+      this.audio.playSfx('ui_click');
+      const names = ['Aegis', 'Kuro', 'Lyra', 'Thorin', 'Vex', 'Sora', 'Draco', 'Freya', 'Ronan', 'Nova'];
+      const classes = Object.keys(CLASS_META);
+      const skins = Object.keys(SKIN_HEX);
+      const nameEl = document.getElementById('input-hero-name') as HTMLInputElement | null;
+      const clsEl = document.getElementById('select-hero-class') as HTMLSelectElement | null;
+      if (nameEl) nameEl.value = `${names[Math.floor(Math.random() * names.length)]}${Math.floor(10 + Math.random() * 89)}`;
+      if (clsEl) clsEl.value = classes[Math.floor(Math.random() * classes.length)];
+      this._selectSkin(skins[Math.floor(Math.random() * skins.length)]);
+      this.toast('🎲 Hero diacak secara otomatis!', 'info');
+    });
+
+    document.getElementById('btn-menu-continue')?.addEventListener('click', async () => {
+      this.audio.unlock();
+      this.audio.playSfx('ui_click');
+      try {
+        const lastRaw = localStorage.getItem('pw_last_world');
+        if (lastRaw) {
+          const last = JSON.parse(lastRaw);
+          if (last?.worldId) {
+            await this._launchSavedWorld(Number(last.worldId), String(last.name || 'Saved World'));
+            return;
+          }
+        }
+      } catch {}
+      this.openModal('panel-saves');
+    });
+
+    document.getElementById('btn-menu-saves')?.addEventListener('click', async () => {
+      this.audio.unlock();
+      await this.ensureSignedIn();
+      this.openModal('panel-saves');
+    });
+    document.getElementById('btn-menu-howto')?.addEventListener('click', () => {
+      this.audio.playSfx('ui_click');
+      this.openModal('panel-howto');
+    });
+
     document.getElementById('btn-menu-settings')!.addEventListener('click', () => this.openModal('panel-settings'));
     document.getElementById('btn-menu-credits')!.addEventListener('click', () => this.openModal('panel-credits'));
+
+    // Show Continue button if a previous world bookmark exists
+    try {
+      if (localStorage.getItem('pw_last_world')) {
+        document.getElementById('btn-menu-continue')?.classList.remove('hidden');
+      }
+    } catch {}
+  }
+
+  private async _launchSavedWorld(worldId: number, worldName: string): Promise<void> {
+    if (!(await this.ensureSignedIn())) return;
+    this.closeAllModals();
+    const res = await this.network.send('room:create', {
+      name: worldName,
+      worldId,
+      maxPlayers: 4,
+      difficulty: (document.getElementById('create-difficulty') as HTMLSelectElement | null)?.value || 'normal',
+      displayName: (document.getElementById('input-hero-name') as HTMLInputElement).value.trim() || this.network.profile?.name,
+      characterClass: (document.getElementById('select-hero-class') as HTMLSelectElement).value,
+      skinColor: this.selectedSkin,
+      autoStart: true
+    });
+    if (!res.ok) this.toast(res.error || 'Could not load world.', 'error');
   }
 
   private _bindRooms(): void {
@@ -572,6 +759,7 @@ export class MenuController3D {
         seed: seedVal ? Number(seedVal) : undefined,
         maxPlayers: Number((document.getElementById('create-max-players') as HTMLSelectElement).value),
         difficulty: (document.getElementById('create-difficulty') as HTMLSelectElement).value,
+        startingLocation: (document.getElementById('create-start-loc') as HTMLSelectElement | null)?.value || 'shelter_center',
         dayLengthSec: Number((document.getElementById('create-day-length') as HTMLSelectElement).value),
         worldId: worldIdVal ? Number(worldIdVal) : undefined,
         displayName: (document.getElementById('input-hero-name') as HTMLInputElement).value.trim() || this.network.profile?.name,
@@ -608,14 +796,19 @@ export class MenuController3D {
       this.showScreen('screen-main-menu');
     });
 
-    document.getElementById('btn-apply-lobby-settings')!.addEventListener('click', async () => {
-      const res = await this.network.send('room:settings', {
-        difficulty: (document.getElementById('lobby-set-difficulty') as HTMLSelectElement).value,
-        dayLengthSec: Number((document.getElementById('lobby-set-daylen') as HTMLSelectElement).value),
-        maxPlayers: Number((document.getElementById('lobby-set-max') as HTMLSelectElement).value)
+    const applyLobbyBtn = document.getElementById('btn-apply-lobby-settings')!;
+    applyLobbyBtn.addEventListener('click', () => {
+      this.audio.playSfx('ui_click');
+      this._runBtnState(applyLobbyBtn, async () => {
+        const res = await this.network.send('room:settings', {
+          difficulty: (document.getElementById('lobby-set-difficulty') as HTMLSelectElement).value,
+          dayLengthSec: Number((document.getElementById('lobby-set-daylen') as HTMLSelectElement).value),
+          maxPlayers: Number((document.getElementById('lobby-set-max') as HTMLSelectElement).value)
+        });
+        if (res.ok) { this.toast('Host settings applied!', 'success'); return true; }
+        this.toast(res.error, 'error');
+        return false;
       });
-      if (res.ok) this.toast('Host settings applied!', 'success');
-      else this.toast(res.error, 'error');
     });
 
     document.getElementById('btn-start-game')!.addEventListener('click', async () => {
@@ -639,8 +832,8 @@ export class MenuController3D {
         card.className = 'room-card';
         card.innerHTML = `
           <div>
-            <strong>${r.name}</strong> <span class="code-pill-sm">${r.code}</span>
-            <div class="muted-text" style="margin:2px 0">World: ${r.worldName} • ${r.difficulty.toUpperCase()} • ${r.playerCount}/${r.maxPlayers} Players</div>
+            <strong>${escapeHtml(r.name)}</strong> <span class="code-pill-sm">${escapeHtml(r.code)}</span>
+            <div class="muted-text" style="margin:2px 0">World: ${escapeHtml(r.worldName)} • ${escapeHtml(r.difficulty).toUpperCase()} • ${r.playerCount}/${r.maxPlayers} Players</div>
           </div>
           <button class="px-btn px-btn-primary px-btn-sm">JOIN</button>
         `;
@@ -648,7 +841,7 @@ export class MenuController3D {
         el.appendChild(card);
       }
     } catch (err) {
-      el.innerHTML = `<p class="muted-text">Error: ${(err as Error).message}</p>`;
+      el.innerHTML = `<p class="muted-text">Error: ${escapeHtml((err as Error).message)}</p>`;
     }
   }
 
@@ -676,7 +869,7 @@ export class MenuController3D {
 
     const isHost = room.hostUserId === this.network.user?.id;
     (document.getElementById('lobby-set-difficulty') as HTMLSelectElement).value = room.settings?.difficulty || 'normal';
-    (document.getElementById('lobby-set-daylen') as HTMLSelectElement).value = String(room.settings?.dayLengthSec || 240);
+    (document.getElementById('lobby-set-daylen') as HTMLSelectElement).value = String(room.settings?.dayLengthSec || 1440);
     (document.getElementById('lobby-set-max') as HTMLSelectElement).value = String(room.maxPlayers || 4);
 
     ['lobby-set-difficulty', 'lobby-set-daylen', 'lobby-set-max', 'btn-apply-lobby-settings'].forEach((id) => {
@@ -690,7 +883,7 @@ export class MenuController3D {
     for (const p of room.players) {
       const row = document.createElement('div');
       row.className = 'lobby-player-row';
-      row.innerHTML = `<span><span style="display:inline-block;width:10px;height:10px;background:${SKIN_HEX[p.skinColor] || '#48c774'};margin-right:6px"></span><strong>${p.displayName}</strong> (${p.characterClass}) ${p.isHost ? '👑 HOST' : '✓ READY'}</span>`;
+      row.innerHTML = `<span><span style="display:inline-block;width:10px;height:10px;background:${SKIN_HEX[p.skinColor] || '#48c774'};margin-right:6px"></span><strong>${escapeHtml(p.displayName)}</strong> (${escapeHtml(p.characterClass)}) ${p.isHost ? '👑 HOST' : '✓ READY'}</span>`;
       if (isHost && !p.isHost) {
         const kick = document.createElement('button');
         kick.className = 'px-btn px-btn-danger px-btn-xs';
@@ -737,6 +930,44 @@ export class MenuController3D {
       this.audio.playSfx('ui_click');
       this.toggleModal('panel-compendium');
     });
+    document.getElementById('btn-hud-journal')?.addEventListener('click', () => {
+      this.audio.playSfx('ui_click');
+      this.toggleModal('panel-journal');
+    });
+    document.getElementById('btn-hud-leaderboard')?.addEventListener('click', () => {
+      this.audio.playSfx('ui_click');
+      this.toggleModal('panel-leaderboard');
+    });
+    document.getElementById('btn-refresh-leaderboard')?.addEventListener('click', () => {
+      this.audio.playSfx('ui_click');
+      this.panels.renderLeaderboard();
+    });
+    document.querySelectorAll<HTMLElement>('[data-journal-tab]').forEach((tab) => {
+      tab.addEventListener('click', () => {
+        this.audio.playSfx('ui_click');
+        this.panels.setJournalTab((tab.dataset.journalTab || 'history') as 'history' | 'locations' | 'bestiary' | 'recipes');
+      });
+    });
+    document.querySelectorAll<HTMLElement>('[data-build-tab]').forEach((tab) => {
+      tab.addEventListener('click', () => {
+        this.audio.playSfx('ui_click');
+        this.panels.setBuildTab((tab.dataset.buildTab === 'command' ? 'command' : 'palette'));
+      });
+    });
+    document.getElementById('btn-base-repair-all')?.addEventListener('click', () => {
+      this.audio.playSfx('ui_click');
+      this.panels.repairDamagedNearby();
+    });
+    document.getElementById('btn-death-respawn')?.addEventListener('click', async () => {
+      this.audio.playSfx('levelup');
+      const res = await this.network.send('player:respawn', {});
+      if (res.ok) this.panels.hideDeathScreen();
+      else this.toast(res.error || 'Respawning...', 'info');
+    });
+    document.getElementById('btn-death-summary')?.addEventListener('click', () => {
+      this.audio.playSfx('ui_click');
+      this.panels.showMatchResult('defeat', this.panels.getLastDeathCause());
+    });
     document.getElementById('btn-hud-guide')!.addEventListener('click', () => {
       this.audio.playSfx('ui_click');
       this.toggleModal('panel-dialog');
@@ -745,8 +976,37 @@ export class MenuController3D {
       this.audio.playSfx('ui_click');
       this.closeAllModals();
     });
+    document.getElementById('btn-result-respawn')?.addEventListener('click', async () => {
+      this.audio.playSfx('levelup');
+      const res = await this.network.send('player:respawn', {});
+      if (res.ok) this.closeAllModals();
+      else this.toast(res.error || 'Respawning...', 'info');
+    });
+    document.getElementById('btn-result-load')?.addEventListener('click', () => {
+      this.audio.playSfx('ui_click');
+      this.openModal('panel-saves');
+    });
+    document.getElementById('btn-result-menu')?.addEventListener('click', async () => {
+      await this.network.send('game:save');
+      await this.network.send('room:leave');
+      this.network.currentRoom = null;
+      this.audio.stopBgm();
+      this.getWorld()?.resetWorld();
+      const chatEl = document.getElementById('chat-messages');
+      if (chatEl) chatEl.innerHTML = '';
+      this.showScreen('screen-main-menu');
+    });
     document.getElementById('btn-hud-pause')!.addEventListener('click', () => this.toggleModal('panel-pause'));
     document.getElementById('btn-pause-resume')!.addEventListener('click', () => this.closeAllModals());
+    document.getElementById('btn-pause-load')?.addEventListener('click', () => this.openModal('panel-saves'));
+    document.getElementById('btn-pause-restart')?.addEventListener('click', () => {
+      this.confirmAction('RETURN TO SHELTER?', 'Kembali ke Shelter Pusat? (Saat masih hidup, HP tidak dipulihkan • cooldown 30 dtk.)', async () => {
+        const res = await this.network.send('player:respawn', {});
+        if (!res.ok) this.toast(res.error || 'Cannot return to shelter yet.', 'warning');
+        else this.toast(res.message || 'Returned to shelter.', 'success');
+        this.closeAllModals();
+      });
+    });
     document.getElementById('btn-pause-settings')!.addEventListener('click', () => this.openModal('panel-settings'));
     document.getElementById('btn-pause-leave')!.addEventListener('click', () => {
       this.confirmAction('LEAVE TO MAIN MENU?', 'Progres dunia & inventaris akan disimpan otomatis sebelum keluar.', async () => {
@@ -762,6 +1022,22 @@ export class MenuController3D {
   }
 
   private _bindSettings(): void {
+    const syncSliderVisuals = () => {
+      const sliders: Array<[string, string]> = [
+        ['set-master-vol', 'val-master-vol'],
+        ['set-bgm-vol', 'val-bgm-vol'],
+        ['set-sfx-vol', 'val-sfx-vol']
+      ];
+      for (const [inputId, labelId] of sliders) {
+        const inp = document.getElementById(inputId) as HTMLInputElement | null;
+        const lbl = document.getElementById(labelId);
+        if (!inp) continue;
+        const pct = Math.round(Number(inp.value) * 100);
+        if (lbl) lbl.textContent = `${pct}%`;
+        inp.style.background = `linear-gradient(90deg, #d97706 0%, #fde047 ${pct}%, #111827 ${pct}%)`;
+      }
+    };
+
     const apply = () => {
       this.settings.masterVolume = Number((document.getElementById('set-master-vol') as HTMLInputElement).value);
       this.settings.bgmVolume = Number((document.getElementById('set-bgm-vol') as HTMLInputElement).value);
@@ -775,46 +1051,144 @@ export class MenuController3D {
       this.settings.reducedMotion = (document.getElementById('set-reduced-motion') as HTMLInputElement).checked;
       this.settings.showPerfOverlay = (document.getElementById('set-perf-overlay') as HTMLInputElement).checked;
 
+      syncSliderVisuals();
       this.audio.updateSettings(this.settings);
       this.panels.setPerformancePreset(this.settings.vfxIntensity);
-      try { localStorage.setItem('pw_perf_preset', this.settings.vfxIntensity); } catch {}
+      try {
+        localStorage.setItem('pw_perf_preset', this.settings.vfxIntensity);
+        localStorage.setItem('pw_perf_preset_manual', '1');
+      } catch {}
+      const perfBtn = document.getElementById('btn-hud-perf');
+      if (perfBtn) {
+        perfBtn.textContent = this.settings.vfxIntensity === 'low' ? '⚡ Perf: LOW' : this.settings.vfxIntensity === 'high' ? '⚡ Perf: HIGH' : '⚡ Perf: MED';
+      }
       this.getWorld()?.applyVisualSettings(this.settings);
       this._syncMenuFxLoop();
     };
+    syncSliderVisuals();
     [
       'set-master-vol', 'set-bgm-vol', 'set-sfx-vol', 'set-mute',
       'set-ui-scale', 'set-vfx-intensity', 'set-reduced-motion', 'set-perf-overlay',
       'set-shadows', 'set-minimap', 'set-dmg-nums'
     ].forEach((id) => {
       document.getElementById(id)!.addEventListener('input', apply);
-      document.getElementById(id)!.addEventListener('change', apply);
-    });
-
-    // Radio button groups in Settings: Theme & Camera Mode
-    document.querySelectorAll<HTMLInputElement>('input[name="set-theme"]').forEach((radio) => {
-      radio.addEventListener('change', () => {
-        if (radio.checked) this.getWorld()?.setVisualTheme(radio.value as VisualThemeMode);
+      document.getElementById(id)!.addEventListener('change', () => {
+        apply();
+        if (!id.endsWith('-vol')) this.audio.playSfx('ui_click');
       });
     });
+
+    // Radio button group in Settings: 3D Camera Mode
     document.querySelectorAll<HTMLInputElement>('input[name="set-camera"]').forEach((radio) => {
       radio.addEventListener('change', () => {
         const w = this.getWorld();
         if (radio.checked && w) {
+          this.audio.playSfx('ui_click');
           const targetMode = radio.value === 'orbit' ? 'orbit' : 'topdown';
           if (w.camera.mode !== targetMode) w.toggleCameraMode();
         }
       });
     });
+
+    // Language Switcher (Indonesia / English), Fullscreen, Touch Controls & Reset Default!
+    const applyLang = (lang: 'id' | 'en') => {
+      const dict: Record<string, [string, string]> = {
+        'btn-menu-play': ['▶ MAIN CEPAT (QUICK START)', '▶ PLAY (QUICK START)'],
+        'btn-menu-continue': ['⏩ LANJUTKAN DUNIA TERAKHIR', '⏩ CONTINUE LAST WORLD'],
+        'btn-menu-create': ['🌍 DUNIA BARU & SETUP', '🌍 NEW WORLD & SETUP'],
+        'btn-menu-saves': ['💾 SLOT SIMPAN / LOAD', '💾 LOAD / SAVE SLOTS'],
+        'btn-menu-howto': ['📘 CARA MAIN', '📘 HOW TO PLAY'],
+        'btn-menu-settings': ['⚙ PENGATURAN', '⚙ SETTINGS'],
+        'btn-pause-resume': ['▶ LANJUTKAN DUNIA 3D', '▶ RESUME 3D WORLD'],
+        'btn-pause-save': ['💾 SIMPAN DUNIA & TAS', '💾 SAVE WORLD & INVENTORY']
+      };
+      for (const [elId, [idTxt, enTxt]] of Object.entries(dict)) {
+        const el = document.getElementById(elId);
+        if (!el) continue;
+        if (elId === 'btn-menu-play') {
+          el.innerHTML = `<span class="btn-sheen"></span>${lang === 'id' ? idTxt : enTxt}`;
+        } else {
+          el.textContent = lang === 'id' ? idTxt : enTxt;
+        }
+      }
+      try { localStorage.setItem('pw_lang', lang); } catch {}
+    };
+    const langSel = document.getElementById('set-language') as HTMLSelectElement | null;
+    if (langSel) {
+      try {
+        const savedLang = localStorage.getItem('pw_lang');
+        if (savedLang === 'en' || savedLang === 'id') {
+          langSel.value = savedLang;
+          applyLang(savedLang);
+        }
+      } catch {}
+      langSel.addEventListener('change', () => {
+        const val = langSel.value === 'en' ? 'en' : 'id';
+        applyLang(val);
+        this.audio.playSfx('ui_click');
+        this.toast(val === 'id' ? 'Bahasa: Indonesia' : 'Language: English', 'info');
+      });
+    }
+
+    const touchChk = document.getElementById('set-touch-controls') as HTMLInputElement | null;
+    const touchWrap = document.getElementById('mobile-touch-controls');
+    const isCoarseTouch = typeof window !== 'undefined' && (window.matchMedia?.('(pointer: coarse)').matches || navigator.maxTouchPoints > 0);
+    if (touchChk && touchWrap) {
+      if (isCoarseTouch) {
+        touchChk.checked = true;
+        touchWrap.classList.remove('hidden');
+      }
+      touchChk.addEventListener('change', () => {
+        touchWrap.classList.toggle('hidden', !touchChk.checked);
+        this.audio.playSfx('ui_click');
+      });
+    }
+
+    document.getElementById('btn-set-fullscreen')?.addEventListener('click', () => {
+      this.audio.playSfx('ui_click');
+      if (!document.fullscreenElement) {
+        document.documentElement.requestFullscreen?.().catch(() => {});
+      } else {
+        document.exitFullscreen?.().catch(() => {});
+      }
+    });
+
+    document.getElementById('btn-settings-reset')?.addEventListener('click', () => {
+      this.audio.playSfx('ui_click');
+      (document.getElementById('set-master-vol') as HTMLInputElement).value = '0.55';
+      (document.getElementById('set-bgm-vol') as HTMLInputElement).value = '0.35';
+      (document.getElementById('set-sfx-vol') as HTMLInputElement).value = '0.75';
+      (document.getElementById('set-mute') as HTMLInputElement).checked = false;
+      (document.getElementById('set-ui-scale') as HTMLSelectElement).value = '1';
+      (document.getElementById('set-vfx-intensity') as HTMLSelectElement).value = 'medium';
+      (document.getElementById('set-shadows') as HTMLInputElement).checked = true;
+      (document.getElementById('set-reduced-motion') as HTMLInputElement).checked = false;
+      (document.getElementById('set-perf-overlay') as HTMLInputElement).checked = false;
+      (document.getElementById('set-minimap') as HTMLInputElement).checked = true;
+      (document.getElementById('set-dmg-nums') as HTMLInputElement).checked = true;
+      if (langSel) { langSel.value = 'id'; applyLang('id'); }
+      if (touchChk && touchWrap) { touchChk.checked = isCoarseTouch; touchWrap.classList.toggle('hidden', !isCoarseTouch); }
+      const camRadio = document.querySelector<HTMLInputElement>('input[name="set-camera"][value="topdown"]');
+      if (camRadio) camRadio.checked = true;
+      const w = this.getWorld();
+      if (w && w.camera.mode !== 'topdown') w.toggleCameraMode();
+      apply();
+      w?.setVisualTheme('protocol', true);
+      this.toast('Settings reset to default!', 'success');
+    });
   }
 
   private _bindHotkeys(): void {
     window.addEventListener('keydown', (e) => {
-      if (this.activeScreen !== 'playing') return;
       const tag = document.activeElement?.tagName;
       const typing = tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT';
 
       if (e.key === 'Escape') {
         if (typing) { (document.activeElement as HTMLElement).blur(); return; }
+        if (this.activeScreen !== 'playing') {
+          if (this.hasOpenModal()) this.closeAllModals();
+          return;
+        }
         const world = this.getWorld();
         if (world?.buildPreview.activeType) {
           world.buildPreview.cancel();
@@ -825,7 +1199,7 @@ export class MenuController3D {
         else this.openModal('panel-pause');
         return;
       }
-      if (typing) return;
+      if (this.activeScreen !== 'playing' || typing) return;
 
       if (e.key === 'Enter') {
         e.preventDefault();
@@ -841,6 +1215,10 @@ export class MenuController3D {
         return;
       }
 
+      const blockingModalOpen = !document.getElementById('panel-pause')?.classList.contains('hidden') ||
+        !document.getElementById('panel-result')?.classList.contains('hidden') ||
+        !document.getElementById('panel-confirm')?.classList.contains('hidden');
+
       const k = e.key.toLowerCase();
       if (k === 'i') this.toggleModal('panel-inventory');
       else if (k === 'c') this.toggleModal('panel-crafting');
@@ -848,16 +1226,24 @@ export class MenuController3D {
       else if (k === 'b') this.toggleModal('panel-building');
       else if (k === 'q') this.toggleModal('panel-quests');
       else if (k === 'k') this.toggleModal('panel-compendium');
+      else if (k === 'j') this.toggleModal('panel-journal');
+      else if (k === 'l') this.toggleModal('panel-leaderboard');
       else if (k === 'm') this.toggleModal('panel-map');
       else if (k === 'p') this.toggleModal('panel-character');
       else if (k === 'g') this.toggleModal('panel-dialog');
-      else if (k === 'f') this.quickConsume(['cooked_meat', 'berries', 'raw_meat', 'water_flask'], 'No food/water in backpack!');
-      else if (k === 'h') this.quickConsume(['healing_potion', 'cooked_meat', 'berries'], 'No healing potion or food!');
-      else if (e.key >= '1' && e.key <= '8') {
+      else if (!blockingModalOpen && k === 'f') this.quickConsume(['ember_stew', 'cooked_meat', 'herb_bread', 'starlight_tea', 'berries', 'raw_meat', 'water_flask'], 'No food or drink in backpack!');
+      else if (!blockingModalOpen && k === 'x') this.quickConsume(['healing_potion', 'antidote_elixir', 'stamina_tonic', 'rage_elixir', 'spirit_bell_relic'], 'No potion or elixir in backpack!');
+      else if (!blockingModalOpen && e.key >= '1' && e.key <= '8') {
         const idx = Number(e.key) - 1;
         this.hud.selectedHotbarIndex = idx;
-        this.hud.triggerHotbarCooldown(idx);
-        this.panels.useSlot(idx);
+        const row = document.getElementById('hotbar-slots');
+        if (row) {
+          Array.from(row.children).forEach((el, i) => el.classList.toggle('selected', i === idx));
+          if (row.children[idx]?.querySelector('img')) {
+            this.hud.triggerHotbarCooldown(idx);
+            this.panels.useSlot(idx);
+          }
+        }
       }
     });
   }

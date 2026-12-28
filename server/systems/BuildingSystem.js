@@ -56,8 +56,10 @@ class BuildingSystem {
   }
 
   canPlaceAt(type, gx, gy) {
+    if (typeof type !== 'string' || !Object.hasOwn(BUILDINGS, type)) {
+      return { ok: false, error: 'Unknown building type.' };
+    }
     const def = BUILDINGS[type];
-    if (!def) return { ok: false, error: 'Unknown building type.' };
     if (!Number.isInteger(gx) || !Number.isInteger(gy)) return { ok: false, error: 'Invalid grid coordinates.' };
     if (gx < 2 || gy < 2 || gx >= WORLD_TILES - 2 || gy >= WORLD_TILES - 2) {
       return { ok: false, error: 'Cannot build at world border.' };
@@ -66,6 +68,20 @@ class BuildingSystem {
     const tile = this.world.generator.getTileAt(gx, gy);
     if (tile === TILES.WATER || tile === TILES.OASIS_WATER || tile === TILES.DUNGEON_WALL || tile === TILES.SWAMP_POISON) {
       return { ok: false, error: 'Cannot build on water, poison, or solid walls.' };
+    }
+
+    // Prevent wall-trapping the exact Central Shelter spawn tile or Fast-Travel Waystone pads
+    if (def.solid) {
+      const centerTile = Math.floor(WORLD_TILES / 2);
+      if (gx === centerTile && gy === centerTile) {
+        return { ok: false, error: 'Keep the Central Shelter spawn pad clear.' };
+      }
+      const waystones = this.world.generator.waystones || [];
+      for (const ws of waystones) {
+        if (gx === ws.tileX && gy === ws.tileY) {
+          return { ok: false, error: 'Cannot block a Fast-Travel Waystone.' };
+        }
+      }
     }
 
     const key = this._slotKey(type, gx, gy);
@@ -86,8 +102,10 @@ class BuildingSystem {
 
   placeBuilding(player, { type, gridX, gridY, rotation = 0 }, now) {
     if (!player.alive) return { ok: false, error: 'Cannot build while defeated.' };
+    if (typeof type !== 'string' || !Object.hasOwn(BUILDINGS, type)) {
+      return { ok: false, error: 'Unknown building type.' };
+    }
     const def = BUILDINGS[type];
-    if (!def) return { ok: false, error: 'Unknown building type.' };
 
     const check = this.canPlaceAt(type, gridX, gridY);
     if (!check.ok) return check;
@@ -160,30 +178,59 @@ class BuildingSystem {
     return { ok: true, building: this.serialize(building), message: `Built ${def.name}!` };
   }
 
+  computeUpgradeCost(def, currentLevel) {
+    const lv = Math.max(1, currentLevel || 1);
+    const maxLv = def.maxLevel || 5;
+    if (lv >= maxLv) return null;
+
+    const cost = {};
+    const mult = 1 + (lv - 1) * 0.45;
+    for (const [itemId, qty] of Object.entries(def.upgradeCost || def.cost)) {
+      cost[itemId] = Math.ceil(qty * mult);
+    }
+
+    // Tiered survival exploration materials for Tower Defense Lv.5 -> Lv.10!
+    if (def.isTower) {
+      if (lv >= 4) {
+        const tierMid = (lv - 3) * 2;
+        cost.gold_ore = Math.max(cost.gold_ore || 0, tierMid);
+        cost.crystal = Math.max(cost.crystal || 0, tierMid);
+      }
+      if (lv >= 7) {
+        const tierHigh = (lv - 6) * 2;
+        cost.mythril_ore = (cost.mythril_ore || 0) + tierHigh;
+        cost.obsidian_shard = (cost.obsidian_shard || 0) + tierHigh;
+      }
+      if (lv === 9) {
+        cost.rare_material = (cost.rare_material || 0) + 1;
+      }
+    }
+    return cost;
+  }
+
   upgradeBuilding(player, uid) {
     if (!player.alive) return { ok: false, error: 'Cannot upgrade while defeated.' };
     const b = this.buildings.get(uid);
     if (!b) return { ok: false, error: 'Building not found.' };
-    const def = BUILDINGS[b.type];
+    if (Math.hypot(player.x - b.x, player.y - b.y) > PLAYER_DEFAULTS.BUILD_RANGE + 64) {
+      return { ok: false, error: 'Move closer to upgrade this structure.' };
+    }
+    const def = Object.hasOwn(BUILDINGS, b.type) ? BUILDINGS[b.type] : null;
     if (!def) return { ok: false, error: 'Invalid building.' };
-    if (b.level >= (def.maxLevel || 5)) {
-      return { ok: false, error: `${def.name} is already at max level (${def.maxLevel}).` };
+    const maxLv = def.maxLevel || 5;
+    if (b.level >= maxLv) {
+      return { ok: false, error: `${def.name} is already at max level (${maxLv}).` };
     }
 
-    // Scale upgrade cost gently by current level
-    const cost = {};
-    for (const [itemId, qty] of Object.entries(def.upgradeCost || def.cost)) {
-      cost[itemId] = Math.ceil(qty * (1 + (b.level - 1) * 0.5));
-    }
-
+    const cost = this.computeUpgradeCost(def, b.level);
     const inv = this.world.inventorySystem;
-    if (!inv.hasItems(player, cost)) {
+    if (!cost || !inv.hasItems(player, cost)) {
       return { ok: false, error: 'Not enough resources to upgrade.' };
     }
     inv.consumeItems(player, cost);
 
     b.level += 1;
-    const hpGain = Math.round(def.maxHp * 0.35);
+    const hpGain = Math.round(def.maxHp * (b.level >= 8 ? 0.42 : 0.32));
     b.maxHp += hpGain;
     b.hp = b.maxHp;
 
@@ -196,12 +243,25 @@ class BuildingSystem {
     this.world.emitRoomEvent('building:updated', this.serialize(b));
     this.world.savePlayerAsync(player);
 
-    return { ok: true, building: this.serialize(b), message: `Upgraded ${def.name} to Lv.${b.level}!` };
+    const evoIdx = b.level >= 10 ? 4 : b.level >= 7 ? 3 : b.level >= 5 ? 2 : b.level >= 3 ? 1 : 0;
+    const evoName = def.evolutionNames?.[evoIdx];
+    const msg =
+      b.isTower && b.level === 10
+        ? `👑 APEX PARAGON! ${evoName || def.name} reached MAX Lv.10!`
+        : b.isTower && b.level === 5
+        ? `⚡ EVOLUTION! ${def.name} evolved into ${evoName || def.name} (Lv.5)!`
+        : `Upgraded ${evoName || def.name} to Lv.${b.level}!`;
+
+    return { ok: true, building: this.serialize(b), message: msg };
   }
 
   repairBuilding(player, uid) {
+    if (!player.alive) return { ok: false, error: 'Cannot repair while defeated.' };
     const b = this.buildings.get(uid);
     if (!b) return { ok: false, error: 'Building not found.' };
+    if (Math.hypot(player.x - b.x, player.y - b.y) > PLAYER_DEFAULTS.BUILD_RANGE + 64) {
+      return { ok: false, error: 'Move closer to repair this structure.' };
+    }
     if (b.hp >= b.maxHp) return { ok: false, error: 'Structure is already at full health.' };
 
     const inv = this.world.inventorySystem;
@@ -215,6 +275,7 @@ class BuildingSystem {
     this.world.repo.saveBuilding(this.world.worldId, b);
     this.world.emitPlayerInventory(player);
     this.world.emitRoomEvent('building:updated', this.serialize(b));
+    this.world.savePlayerAsync(player);
     return { ok: true, message: `Repaired ${b.name}!` };
   }
 
@@ -231,24 +292,33 @@ class BuildingSystem {
   }
 
   demolishBuilding(player, uid, isRoomHost = false) {
+    if (!player.alive) return { ok: false, error: 'Cannot demolish while defeated.' };
     const b = this.buildings.get(uid);
     if (!b) return { ok: false, error: 'Building not found.' };
+    if (Math.hypot(player.x - b.x, player.y - b.y) > PLAYER_DEFAULTS.BUILD_RANGE + 96) {
+      return { ok: false, error: 'Move closer to demolish this structure.' };
+    }
     if (b.ownerPlayerId && b.ownerPlayerId !== player.id && !isRoomHost) {
       return { ok: false, error: 'Only the owner or room host can demolish this structure.' };
     }
 
-    // Refund 50% of base resources
-    const def = BUILDINGS[b.type];
+    // Refund 50% of base resources (floor without Math.max(1) to prevent Torch/Floor infinite material+XP loop!)
+    const def = Object.hasOwn(BUILDINGS, b.type) ? BUILDINGS[b.type] : null;
     if (def?.cost) {
       for (const [itemId, qty] of Object.entries(def.cost)) {
-        const refund = Math.max(1, Math.floor(qty * 0.5));
-        this.world.inventorySystem.addItem(player, itemId, refund);
+        const refund = Math.floor(qty * 0.5);
+        if (refund <= 0) continue;
+        const added = this.world.inventorySystem.addItem(player, itemId, refund);
+        if (added < refund) {
+          this.world.monsterSystem?.spawnLootDrop(itemId, refund - added, b.x, b.y, Date.now());
+        }
       }
     }
 
     this._removeBuildingInternal(b);
     this.world.emitPlayerInventory(player);
-    return { ok: true, message: `Demolished ${b.name} (50% materials refunded).` };
+    this.world.savePlayerAsync(player);
+    return { ok: true, message: `Demolished ${b.name} (materials refunded).` };
   }
 
   damageBuilding(building, damage) {
@@ -271,6 +341,15 @@ class BuildingSystem {
   }
 
   _removeBuildingInternal(b) {
+    // Drop any stored items on the ground so demolishing/destroying a chest never permanently erases loot!
+    if (b.type === 'storage_chest' && Array.isArray(b.storage)) {
+      const now = Date.now();
+      for (const slot of b.storage) {
+        if (slot && slot.itemId && slot.quantity > 0) {
+          this.world.monsterSystem?.spawnLootDrop(slot.itemId, slot.quantity, b.x, b.y, now);
+        }
+      }
+    }
     this.buildings.delete(b.uid);
     this.gridIndex.delete(this._slotKey(b.type, b.gridX, b.gridY));
     this.world.flowField?.markDirty();
@@ -280,8 +359,10 @@ class BuildingSystem {
 
   // === STORAGE CHEST OPERATIONS ===
   transferStorage(player, { buildingUid, direction, slotIndex, itemId, quantity = 1 }) {
+    if (!player.alive) return { ok: false, error: 'Cannot access storage while defeated.' };
     const b = this.buildings.get(buildingUid);
     if (!b || b.type !== 'storage_chest') return { ok: false, error: 'Storage chest not found.' };
+    if (!Number.isInteger(slotIndex) || slotIndex < 0) return { ok: false, error: 'Invalid slot index.' };
     const dist = Math.hypot(player.x - b.x, player.y - b.y);
     if (dist > 140) return { ok: false, error: 'Move closer to the Storage Chest.' };
 
@@ -384,6 +465,7 @@ class BuildingSystem {
   }
 
   serialize(b) {
+    const def = BUILDINGS[b.type];
     return {
       uid: b.uid,
       type: b.type,
@@ -401,6 +483,7 @@ class BuildingSystem {
       maxHp: Math.round(b.maxHp),
       targetMode: b.targetMode,
       kills: b.kills || 0,
+      nextUpgradeCost: def ? this.computeUpgradeCost(def, b.level) : null,
       storage: b.type === 'storage_chest' ? b.storage : undefined,
       state: b.state
     };

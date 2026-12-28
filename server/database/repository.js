@@ -1,5 +1,15 @@
 const { PLAYER_DEFAULTS, WORLD_PIXEL_SIZE } = require('../config/gameConfig');
 
+function safeJsonParse(raw, fallback) {
+  if (!raw || typeof raw !== 'string') return fallback;
+  try {
+    const parsed = JSON.parse(raw);
+    return parsed !== null && parsed !== undefined ? parsed : fallback;
+  } catch {
+    return fallback;
+  }
+}
+
 /**
  * Prepared-statement data access layer for users, players, worlds,
  * chunks, rooms, inventories, buildings, towers, monsters, and quests.
@@ -41,46 +51,49 @@ class GameRepository {
     const characterClass = defaults.characterClass || 'ranger';
     const skinColor = defaults.skinColor || 'emerald';
 
-    const res = this.db.run(
-      `INSERT INTO players (user_id, name, character_class, skin_color, pos_x, pos_y, equipment_json, stats_json)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-      [
-        userId,
-        name,
-        characterClass,
-        skinColor,
-        center,
-        center,
-        JSON.stringify({ weapon: null, armor: null, tool: null }),
-        JSON.stringify({ kills: 0, bossesKilled: 0, built: 0, visitedBiomes: ['green_forest'] })
-      ]
-    );
-
-    const playerId = Number(res.lastInsertRowid);
-    this.db.run(
-      `INSERT OR IGNORE INTO inventories (player_id, capacity, hotbar_json) VALUES (?, ?, ?)`,
-      [playerId, PLAYER_DEFAULTS.INVENTORY_SLOTS, JSON.stringify([0, 1, 2, 3, 4, 5, 6, 7])]
-    );
-
-    // Give helpful starter supplies so new players can immediately explore, gather, and build
-    const inv = this.db.get('SELECT id FROM inventories WHERE player_id = ?', [playerId]);
-    const starterItems = [
-      [0, 'wooden_sword', 1],
-      [1, 'axe', 1],
-      [2, 'pickaxe', 1],
-      [3, 'berries', 6],
-      [4, 'water_flask', 2],
-      [5, 'wood', 16],
-      [6, 'stone', 10],
-      [7, 'fiber', 6]
-    ];
-    for (const [slot, itemId, qty] of starterItems) {
-      this.db.run(
-        `INSERT OR IGNORE INTO player_items (inventory_id, slot_index, item_id, quantity)
-         VALUES (?, ?, ?, ?)`,
-        [inv.id, slot, itemId, qty]
+    const playerId = this.db.transaction(() => {
+      const res = this.db.run(
+        `INSERT INTO players (user_id, name, character_class, skin_color, pos_x, pos_y, equipment_json, stats_json)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+        [
+          userId,
+          name,
+          characterClass,
+          skinColor,
+          center,
+          center,
+          JSON.stringify({ weapon: null, armor: null, tool: null }),
+          JSON.stringify({ kills: 0, bossesKilled: 0, built: 0, visitedBiomes: ['green_forest'] })
+        ]
       );
-    }
+
+      const pid = Number(res.lastInsertRowid);
+      this.db.run(
+        `INSERT OR IGNORE INTO inventories (player_id, capacity, hotbar_json) VALUES (?, ?, ?)`,
+        [pid, PLAYER_DEFAULTS.INVENTORY_SLOTS, JSON.stringify([0, 1, 2, 3, 4, 5, 6, 7])]
+      );
+
+      // Give helpful starter supplies so new players can immediately explore, gather, and build
+      const inv = this.db.get('SELECT id FROM inventories WHERE player_id = ?', [pid]);
+      const starterItems = [
+        [0, 'wooden_sword', 1],
+        [1, 'axe', 1],
+        [2, 'pickaxe', 1],
+        [3, 'berries', 6],
+        [4, 'water_flask', 2],
+        [5, 'wood', 16],
+        [6, 'stone', 10],
+        [7, 'fiber', 6]
+      ];
+      for (const [slot, itemId, qty] of starterItems) {
+        this.db.run(
+          `INSERT OR IGNORE INTO player_items (inventory_id, slot_index, item_id, quantity)
+           VALUES (?, ?, ?, ?)`,
+          [inv.id, slot, itemId, qty]
+        );
+      }
+      return pid;
+    });
 
     player = this.db.get('SELECT * FROM players WHERE id = ?', [playerId]);
     return this._hydratePlayer(player);
@@ -105,8 +118,8 @@ class GameRepository {
       x: row.pos_x,
       y: row.pos_y,
       worldId: row.world_id,
-      equipment: JSON.parse(row.equipment_json || '{}'),
-      stats: JSON.parse(row.stats_json || '{}')
+      equipment: safeJsonParse(row.equipment_json, {}),
+      stats: safeJsonParse(row.stats_json, {})
     };
   }
 
@@ -161,14 +174,14 @@ class GameRepository {
         slots[r.slot_index] = {
           itemId: r.item_id,
           quantity: r.quantity,
-          metadata: JSON.parse(r.metadata_json || '{}')
+          metadata: safeJsonParse(r.metadata_json, {})
         };
       }
     }
     return {
       inventoryId: inv.id,
       capacity: inv.capacity,
-      hotbar: JSON.parse(inv.hotbar_json || '[0,1,2,3,4,5,6,7]'),
+      hotbar: safeJsonParse(inv.hotbar_json, [0, 1, 2, 3, 4, 5, 6, 7]),
       slots
     };
   }
@@ -213,6 +226,13 @@ class GameRepository {
     return this.db.all('SELECT * FROM worlds ORDER BY updated_at DESC LIMIT ?', [limit]);
   }
 
+  listWorldsByHost(hostUserId, limit = 20) {
+    return this.db.all(
+      'SELECT * FROM worlds WHERE host_user_id = ? ORDER BY updated_at DESC LIMIT ?',
+      [hostUserId, limit]
+    );
+  }
+
   updateWorldState(worldId, { dayNumber, timeOfDay, weather }) {
     this.db.run(
       `UPDATE worlds SET day_number = ?, time_of_day = ?, weather = ?, updated_at = CURRENT_TIMESTAMP
@@ -241,7 +261,7 @@ class GameRepository {
       chunkX: row.chunk_x,
       chunkY: row.chunk_y,
       biome: row.biome,
-      data: JSON.parse(row.data_json)
+      data: safeJsonParse(row.data_json, null)
     };
   }
 
@@ -259,66 +279,68 @@ class GameRepository {
 
   // === BUILDINGS & TOWERS ===
   saveBuilding(worldId, building) {
-    const existing = this.db.get('SELECT id FROM buildings WHERE uid = ?', [building.uid]);
-    let buildingId;
-    if (existing) {
-      buildingId = existing.id;
-      this.db.run(
-        `UPDATE buildings SET
-           rotation = ?, level = ?, hp = ?, max_hp = ?, storage_json = ?, state_json = ?
-         WHERE id = ?`,
-        [
-          building.rotation || 0,
-          building.level || 1,
-          building.hp,
-          building.maxHp,
-          JSON.stringify(building.storage || []),
-          JSON.stringify(building.state || {}),
-          buildingId
-        ]
-      );
-    } else {
-      const res = this.db.run(
-        `INSERT INTO buildings
-         (uid, world_id, owner_player_id, type, grid_x, grid_y, rotation, level, hp, max_hp, storage_json, state_json)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        [
-          building.uid,
-          worldId,
-          building.ownerPlayerId || null,
-          building.type,
-          building.gridX,
-          building.gridY,
-          building.rotation || 0,
-          building.level || 1,
-          building.hp,
-          building.maxHp,
-          JSON.stringify(building.storage || []),
-          JSON.stringify(building.state || {})
-        ]
-      );
-      buildingId = Number(res.lastInsertRowid);
-    }
+    return this.db.transaction(() => {
+      const existing = this.db.get('SELECT id FROM buildings WHERE uid = ?', [building.uid]);
+      let buildingId;
+      if (existing) {
+        buildingId = existing.id;
+        this.db.run(
+          `UPDATE buildings SET
+             rotation = ?, level = ?, hp = ?, max_hp = ?, storage_json = ?, state_json = ?
+           WHERE id = ?`,
+          [
+            building.rotation || 0,
+            building.level || 1,
+            building.hp,
+            building.maxHp,
+            JSON.stringify(building.storage || []),
+            JSON.stringify(building.state || {}),
+            buildingId
+          ]
+        );
+      } else {
+        const res = this.db.run(
+          `INSERT INTO buildings
+           (uid, world_id, owner_player_id, type, grid_x, grid_y, rotation, level, hp, max_hp, storage_json, state_json)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          [
+            building.uid,
+            worldId,
+            building.ownerPlayerId || null,
+            building.type,
+            building.gridX,
+            building.gridY,
+            building.rotation || 0,
+            building.level || 1,
+            building.hp,
+            building.maxHp,
+            JSON.stringify(building.storage || []),
+            JSON.stringify(building.state || {})
+          ]
+        );
+        buildingId = Number(res.lastInsertRowid);
+      }
 
-    if (building.isTower) {
-      this.db.run(
-        `INSERT INTO towers (building_id, world_id, tower_type, level, target_mode, kills, total_damage)
-         VALUES (?, ?, ?, ?, ?, ?, ?)
-         ON CONFLICT(building_id)
-         DO UPDATE SET level = excluded.level, target_mode = excluded.target_mode,
-           kills = excluded.kills, total_damage = excluded.total_damage`,
-        [
-          buildingId,
-          worldId,
-          building.type,
-          building.level || 1,
-          building.targetMode || 'nearest',
-          building.kills || 0,
-          building.totalDamage || 0
-        ]
-      );
-    }
-    return buildingId;
+      if (building.isTower) {
+        this.db.run(
+          `INSERT INTO towers (building_id, world_id, tower_type, level, target_mode, kills, total_damage)
+           VALUES (?, ?, ?, ?, ?, ?, ?)
+           ON CONFLICT(building_id)
+           DO UPDATE SET level = excluded.level, target_mode = excluded.target_mode,
+             kills = excluded.kills, total_damage = excluded.total_damage`,
+          [
+            buildingId,
+            worldId,
+            building.type,
+            building.level || 1,
+            building.targetMode || 'nearest',
+            building.kills || 0,
+            building.totalDamage || 0
+          ]
+        );
+      }
+      return buildingId;
+    });
   }
 
   deleteBuilding(uid) {
@@ -327,9 +349,10 @@ class GameRepository {
 
   loadBuildings(worldId) {
     const rows = this.db.all(
-      `SELECT b.*, t.target_mode, t.kills, t.total_damage
+      `SELECT b.*, t.target_mode, t.kills, t.total_damage, p.name AS owner_name
        FROM buildings b
        LEFT JOIN towers t ON t.building_id = b.id
+       LEFT JOIN players p ON p.id = b.owner_player_id
        WHERE b.world_id = ?`,
       [worldId]
     );
@@ -338,6 +361,7 @@ class GameRepository {
       uid: r.uid,
       worldId: r.world_id,
       ownerPlayerId: r.owner_player_id,
+      ownerName: r.owner_name || null,
       type: r.type,
       gridX: r.grid_x,
       gridY: r.grid_y,
@@ -345,8 +369,8 @@ class GameRepository {
       level: r.level,
       hp: r.hp,
       maxHp: r.max_hp,
-      storage: JSON.parse(r.storage_json || '[]'),
-      state: JSON.parse(r.state_json || '{}'),
+      storage: safeJsonParse(r.storage_json, []),
+      state: safeJsonParse(r.state_json, {}),
       targetMode: r.target_mode || 'nearest',
       kills: r.kills || 0,
       totalDamage: r.total_damage || 0
@@ -393,7 +417,7 @@ class GameRepository {
         targetKey: q.target_key,
         targetCount: q.target_count,
         rewardXp: q.reward_xp,
-        rewardItems: JSON.parse(q.reward_items_json || '{}'),
+        rewardItems: safeJsonParse(q.reward_items_json, {}),
         progress: p ? p.progress : 0,
         completed: p ? Boolean(p.completed) : false,
         claimed: p ? Boolean(p.claimed) : false

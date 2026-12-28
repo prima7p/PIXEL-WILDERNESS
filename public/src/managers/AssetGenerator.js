@@ -98,7 +98,11 @@ export class AssetGenerator {
       { id: 9, base: '#41384f', dark: '#2d2538', deeper: '#1f1929', hi: '#584d6b', hi2: '#8d72bf', pattern: 'brick' },
       { id: 10, base: '#282133', dark: '#181321', deeper: '#0f0b14', hi: '#413754', hi2: '#685985', pattern: 'wall' },
       { id: 11, base: '#43364d', dark: '#2b2233', deeper: '#1d1624', hi: '#a39ab0', hi2: '#ece7f5', pattern: 'trap' },
-      { id: 12, base: '#9b9486', dark: '#787164', deeper: '#5c564c', hi: '#bab3a4', hi2: '#dbd5c7', pattern: 'cobble' }
+      { id: 12, base: '#9b9486', dark: '#787164', deeper: '#5c564c', hi: '#bab3a4', hi2: '#dbd5c7', pattern: 'cobble' },
+      { id: 13, base: '#4b2d69', dark: '#341d4d', deeper: '#211033', hi: '#7c4da8', hi2: '#e879f9', pattern: 'swamp' },
+      { id: 14, base: '#cce9fc', dark: '#9ecff2', deeper: '#6ea8d9', hi: '#eef8ff', hi2: '#f43f5e', pattern: 'ice' },
+      { id: 15, base: '#241b1e', dark: '#140f12', deeper: '#0a0709', hi: '#ea580c', hi2: '#fde047', pattern: 'sand' },
+      { id: 16, base: '#3d9c5a', dark: '#297542', deeper: '#1b522d', hi: '#6ee794', hi2: '#f9a8d4', pattern: 'grass' }
     ];
 
     for (const s of specs) {
@@ -592,6 +596,93 @@ export class AssetGenerator {
       this._bevelBox(ctx, 16, 16, 8, 8, '#451a03', '#fbbf24', '#fef08a', '#b45309');
       this._px(ctx, 19, 19, 2, 3, '#24140a');
     });
+
+    // 10 Expanded Flora, Sub-Biome Trees & Deep Mountain Ore Nodes (synced with 3D!)
+    draw('res_sakura_tree', 56, 68, (ctx) => {
+      this._ellipse(ctx, 28, 60, 16, 5, 'rgba(0,0,0,0.34)');
+      this._bevelBox(ctx, 23, 36, 10, 24, '#291512', '#523127', '#7a4b3d', '#361e18');
+      this._circle(ctx, 28, 24, 18, '#be185d');
+      this._circle(ctx, 24, 21, 14, '#f472b6');
+      this._circle(ctx, 33, 25, 12, '#f9a8d4');
+      this._circle(ctx, 26, 15, 8, '#fdf2f8');
+    });
+
+    draw('res_autumn_tree', 56, 68, (ctx) => {
+      this._ellipse(ctx, 28, 60, 16, 5, 'rgba(0,0,0,0.34)');
+      this._bevelBox(ctx, 23, 36, 10, 24, '#29170b', '#6e4425', '#945f38', '#422714');
+      this._circle(ctx, 28, 24, 18, '#9a3412');
+      this._circle(ctx, 24, 21, 14, '#ea580c');
+      this._circle(ctx, 33, 25, 12, '#f59e0b');
+      this._circle(ctx, 26, 15, 8, '#fde047');
+    });
+
+    draw('res_apple_tree', 56, 68, (ctx) => {
+      this._ellipse(ctx, 28, 60, 16, 5, 'rgba(0,0,0,0.34)');
+      this._bevelBox(ctx, 23, 36, 10, 24, '#29170b', '#6e4425', '#945f38', '#422714');
+      this._circle(ctx, 28, 24, 18, '#166534');
+      this._circle(ctx, 25, 20, 14, '#2e8a38');
+      this._circle(ctx, 33, 24, 11, '#4ade80');
+      for (const [ax, ay] of [[18, 22], [32, 18], [26, 29], [36, 28]]) this._circle(ctx, ax, ay, 3, '#ef4444');
+    });
+
+    draw('res_willow_tree', 56, 68, (ctx) => {
+      this._ellipse(ctx, 28, 60, 18, 5, 'rgba(0,0,0,0.34)');
+      this._bevelBox(ctx, 22, 34, 12, 26, '#29170b', '#5c3c22', '#805532', '#382212');
+      this._circle(ctx, 28, 22, 19, '#365314');
+      this._circle(ctx, 28, 20, 16, '#4d7c0f');
+      for (let x = 12; x <= 44; x += 6) this._px(ctx, x, 24, 3, 26, '#84cc16');
+    });
+
+    draw('res_giant_mushroom', 48, 52, (ctx) => {
+      this._ellipse(ctx, 24, 46, 14, 4, 'rgba(0,0,0,0.34)');
+      this._bevelBox(ctx, 18, 24, 12, 22, '#475569', '#e2e8f0', '#ffffff', '#94a3b8');
+      this._ellipse(ctx, 24, 20, 20, 13, '#581c87');
+      this._ellipse(ctx, 24, 18, 17, 10, '#a855f7');
+      this._circle(ctx, 16, 16, 3, '#f0abfc');
+      this._circle(ctx, 31, 15, 3, '#a5f3fc');
+      this._circle(ctx, 24, 12, 2.5, '#ffffff');
+    });
+
+    draw('res_mossy_boulder', 44, 40, (ctx) => {
+      this._ellipse(ctx, 22, 33, 16, 5, 'rgba(0,0,0,0.34)');
+      this._ellipse(ctx, 21, 22, 15, 12, '#334155');
+      this._ellipse(ctx, 20, 20, 13, 10, '#64748b');
+      this._ellipse(ctx, 18, 13, 10, 5, '#22c55e');
+      this._px(ctx, 25, 22, 5, 4, '#d97736');
+      this._px(ctx, 26, 22, 2, 2, '#fed7aa');
+    });
+
+    draw('res_hollow_log', 44, 32, (ctx) => {
+      this._ellipse(ctx, 22, 26, 16, 4, 'rgba(0,0,0,0.32)');
+      this._bevelBox(ctx, 6, 13, 32, 13, '#24140a', '#6e4425', '#945f38', '#452814');
+      this._px(ctx, 12, 11, 18, 4, '#22c55e');
+      this._px(ctx, 15, 7, 6, 4, '#ef4444');
+      this._px(ctx, 28, 8, 5, 4, '#c084fc');
+    });
+
+    draw('res_mythril_vein', 44, 44, (ctx) => {
+      this._ellipse(ctx, 22, 36, 16, 5, 'rgba(0,0,0,0.36)');
+      this._ellipse(ctx, 22, 24, 15, 12, '#1e293b');
+      this._ellipse(ctx, 21, 22, 13, 10, '#475569');
+      this._px(ctx, 12, 15, 7, 9, '#38bdf8'); this._px(ctx, 13, 16, 3, 5, '#e0f2fe');
+      this._px(ctx, 24, 12, 8, 12, '#a855f7'); this._px(ctx, 26, 13, 3, 6, '#f3e8ff');
+    });
+
+    draw('res_obsidian_vein', 44, 48, (ctx) => {
+      this._ellipse(ctx, 22, 41, 15, 5, 'rgba(0,0,0,0.4)');
+      this._bevelBox(ctx, 13, 10, 18, 30, '#09070d', '#241b2e', '#4c3a63', '#140f1a');
+      this._px(ctx, 17, 17, 5, 6, '#f43f5e'); this._px(ctx, 18, 18, 2, 3, '#fde047');
+      this._px(ctx, 23, 26, 4, 5, '#ef4444');
+    });
+
+    draw('res_herb_patch', 38, 36, (ctx) => {
+      this._ellipse(ctx, 19, 29, 12, 4, 'rgba(0,0,0,0.28)');
+      this._circle(ctx, 19, 22, 10, '#15803d');
+      this._circle(ctx, 13, 17, 4, '#f472b6');
+      this._circle(ctx, 24, 16, 4, '#38bdf8');
+      this._circle(ctx, 19, 12, 4, '#f97316');
+      this._circle(ctx, 19, 12, 1.5, '#fef08a');
+    });
   }
 
   // === 4. 32-BIT BUILDINGS & 4-FRAME ANIMATED DEFENSIVE TOWERS (48x60) ===
@@ -822,6 +913,20 @@ export class AssetGenerator {
   // === 5. 32-BIT MONSTERS (44-52px) & COLOSSAL 32-BIT BOSSES (96-112px) ===
   _generateMonstersAndBosses32() {
     const monsterVisuals = {
+      // Passive / Neutral / Tameable Wildlife (8 species)
+      rabbit: { body: '#f5f5f4', hi: '#fecdd3', dark: '#d6d3d1', eye: '#111827', shape: 'rabbit', size: 38 },
+      deer: { body: '#a16207', hi: '#fef3c7', dark: '#713f12', eye: '#111827', shape: 'deer', size: 48 },
+      wild_boar: { body: '#5c3a21', hi: '#92400e', dark: '#2e1b0f', eye: '#f97316', shape: 'boar', size: 44 },
+      wolf_pup: { body: '#94a3b8', hi: '#e2e8f0', dark: '#475569', eye: '#38bdf8', shape: 'pup', size: 40 },
+      wild_horse: { body: '#9a5b32', hi: '#fef3c7', dark: '#542f18', eye: '#111827', shape: 'horse', size: 52 },
+      frost_bear: { body: '#e2e8f0', hi: '#bae6fd', dark: '#94a3b8', eye: '#0284c7', shape: 'bear', size: 54 },
+      crystal_lizard: { body: '#06b6d4', hi: '#67e8f9', dark: '#0e7490', eye: '#fde047', shape: 'lizard', size: 44 },
+      crystal_wisp: { body: '#38bdf8', hi: '#c084fc', dark: '#0284c7', eye: '#ffffff', shape: 'wisp', size: 40 },
+      // Aggressive Elites (3 species)
+      forest_spider: { body: '#1e293b', hi: '#475569', dark: '#0f172a', eye: '#ef4444', shape: 'spider', size: 44 },
+      dark_mage: { body: '#3b0764', hi: '#9333ea', dark: '#1e0536', eye: '#e879f9', shape: 'mage', size: 48 },
+      young_wyvern: { body: '#334155', hi: '#38bdf8', dark: '#1e293b', eye: '#fde047', shape: 'wyvern', size: 58 },
+      // Classic Biome Monsters (15 species)
       slime: { body: '#22c55e', hi: '#86efac', dark: '#15803d', eye: '#052e16', shape: 'slime', size: 42 },
       ice_slime: { body: '#0ea5e9', hi: '#bae6fd', dark: '#0369a1', eye: '#082f49', shape: 'slime', size: 42 },
       poison_slime: { body: '#84cc16', hi: '#ecfccb', dark: '#4d7c0f', eye: '#1a2e05', shape: 'slime', size: 42 },
@@ -939,6 +1044,106 @@ export class AssetGenerator {
         // Fiery snout glow
         this._px(ctx, 48, 43, 16, 4, '#f97316');
         this._px(ctx, 52, 44, 8, 2, '#fef08a');
+      } else if (v.shape === 'rabbit') {
+        this._ellipse(ctx, 19, 25, 9, 7, '#1e293b');
+        this._ellipse(ctx, 19, 24, 8, 6, v.body);
+        this._bevelBox(ctx, 13, 6, 4, 11, '#475569', v.body, '#ffffff', v.dark);
+        this._bevelBox(ctx, 21, 6, 4, 11, '#475569', v.body, '#ffffff', v.dark);
+        this._px(ctx, 14, 8, 2, 7, v.hi);
+        this._px(ctx, 22, 8, 2, 7, v.hi);
+        this._px(ctx, 15, 22, 2, 2, v.eye);
+        this._px(ctx, 22, 22, 2, 2, v.eye);
+        this._px(ctx, 18, 24, 2, 2, v.hi);
+        this._circle(ctx, 10, 26, 3, '#ffffff');
+      } else if (v.shape === 'deer') {
+        this._bevelBox(ctx, 10, 21, 24, 11, '#1c1208', v.body, '#ca8a04', v.dark);
+        this._px(ctx, 14, 24, 3, 2, v.hi);
+        this._px(ctx, 21, 25, 3, 2, v.hi);
+        this._bevelBox(ctx, 28, 12, 11, 11, '#1c1208', v.body, '#ca8a04', v.dark);
+        // Golden antlers
+        this._px(ctx, 30, 4, 2, 9, '#fbbf24');
+        this._px(ctx, 35, 4, 2, 9, '#fbbf24');
+        this._px(ctx, 27, 6, 4, 2, '#fde047');
+        this._px(ctx, 36, 6, 4, 2, '#fde047');
+        this._px(ctx, 34, 15, 2, 2, v.eye);
+        this._px(ctx, 12, 32, 3, 10, v.dark);
+        this._px(ctx, 29, 32, 3, 10, v.dark);
+      } else if (v.shape === 'boar') {
+        this._bevelBox(ctx, 7, 17, 26, 15, '#120a05', v.body, v.hi, v.dark);
+        this._bevelBox(ctx, 28, 21, 9, 9, '#120a05', v.hi, '#b45309', v.dark);
+        this._px(ctx, 34, 26, 4, 2, '#fef3c7');
+        this._px(ctx, 35, 23, 2, 4, '#ffffff');
+        this._px(ctx, 29, 21, 2, 2, v.eye);
+        this._px(ctx, 10, 32, 4, 6, v.dark);
+        this._px(ctx, 26, 32, 4, 6, v.dark);
+      } else if (v.shape === 'pup') {
+        this._bevelBox(ctx, 8, 18, 20, 10, '#1e293b', v.body, v.hi, v.dark);
+        this._bevelBox(ctx, 22, 12, 11, 10, '#1e293b', v.hi, '#ffffff', v.body);
+        this._px(ctx, 23, 8, 3, 4, v.dark);
+        this._px(ctx, 28, 8, 3, 4, v.dark);
+        this._px(ctx, 21, 20, 5, 3, '#22d3ee');
+        this._px(ctx, 28, 15, 2, 2, v.eye);
+        this._px(ctx, 10, 28, 3, 6, v.dark);
+        this._px(ctx, 23, 28, 3, 6, v.dark);
+      } else if (v.shape === 'horse') {
+        this._bevelBox(ctx, 8, 22, 30, 14, '#1a0e06', v.body, '#c27844', v.dark);
+        this._bevelBox(ctx, 32, 11, 13, 13, '#1a0e06', v.body, '#c27844', v.dark);
+        this._px(ctx, 29, 12, 4, 12, v.hi);
+        this._px(ctx, 39, 15, 3, 2, v.eye);
+        this._px(ctx, 5, 24, 4, 11, v.dark);
+        this._px(ctx, 11, 36, 4, 10, v.dark);
+        this._px(ctx, 32, 36, 4, 10, v.dark);
+      } else if (v.shape === 'bear') {
+        this._bevelBox(ctx, 7, 16, 34, 22, '#1e293b', v.body, '#ffffff', v.dark);
+        this._bevelBox(ctx, 34, 14, 14, 14, '#1e293b', v.hi, '#ffffff', v.body);
+        this._px(ctx, 36, 11, 4, 3, v.dark);
+        this._px(ctx, 41, 18, 3, 3, v.eye);
+        this._px(ctx, 10, 38, 6, 10, v.dark);
+        this._px(ctx, 31, 38, 6, 10, v.dark);
+      } else if (v.shape === 'lizard') {
+        this._bevelBox(ctx, 8, 22, 24, 10, '#083344', v.body, v.hi, v.dark);
+        this._px(ctx, 3, 25, 7, 4, v.dark);
+        this._px(ctx, 13, 17, 4, 6, '#67e8f9');
+        this._px(ctx, 20, 16, 4, 7, '#a5f3fc');
+        this._px(ctx, 27, 18, 4, 5, '#67e8f9');
+        this._bevelBox(ctx, 29, 20, 10, 9, '#083344', v.body, v.hi, v.dark);
+        this._px(ctx, 34, 22, 3, 2, v.eye);
+      } else if (v.shape === 'wisp') {
+        this._circle(ctx, 20, 19, 12, 'rgba(56,189,248,0.28)');
+        this._circle(ctx, 20, 19, 8, v.body);
+        this._circle(ctx, 20, 18, 5, v.hi);
+        this._circle(ctx, 20, 17, 2.5, '#ffffff');
+        this._px(ctx, 8, 12, 3, 3, '#c084fc');
+        this._px(ctx, 30, 23, 3, 3, '#7dd3fc');
+      } else if (v.shape === 'spider') {
+        this._ellipse(ctx, 22, 24, 11, 8, '#020617');
+        this._ellipse(ctx, 22, 23, 9, 6.5, v.body);
+        this._ellipse(ctx, 22, 20, 6, 3, v.hi);
+        this._px(ctx, 17, 25, 2, 2, v.eye);
+        this._px(ctx, 21, 26, 2, 2, v.eye);
+        this._px(ctx, 25, 25, 2, 2, v.eye);
+        for (const dy of [-5, -1, 3, 7]) {
+          this._px(ctx, 5, 20 + dy, 9, 2, v.dark);
+          this._px(ctx, 30, 20 + dy, 9, 2, v.dark);
+        }
+      } else if (v.shape === 'mage') {
+        this._bevelBox(ctx, 14, 18, 20, 24, '#09030f', v.body, v.hi, v.dark);
+        this._bevelBox(ctx, 16, 8, 16, 11, '#09030f', '#0f172a', '#1e293b', '#020617');
+        this._bevelBox(ctx, 11, 5, 26, 4, '#09030f', v.hi, '#c084fc', v.body);
+        this._px(ctx, 20, 1, 8, 5, v.hi);
+        this._px(ctx, 19, 12, 3, 2, v.eye);
+        this._px(ctx, 26, 12, 3, 2, v.eye);
+        this._px(ctx, 37, 10, 3, 30, '#78350f');
+        this._circle(ctx, 38.5, 9, 4, '#e879f9');
+        this._circle(ctx, 38.5, 9, 2, '#ffffff');
+      } else if (v.shape === 'wyvern') {
+        this._bevelBox(ctx, 4, 16, 17, 22, '#0f172a', '#0284c7', v.hi, v.dark);
+        this._bevelBox(ctx, 37, 16, 17, 22, '#0f172a', '#0284c7', v.hi, v.dark);
+        this._bevelBox(ctx, 19, 14, 20, 30, '#0f172a', v.body, '#64748b', v.dark);
+        this._px(ctx, 22, 8, 4, 7, '#fbbf24');
+        this._px(ctx, 32, 8, 4, 7, '#fbbf24');
+        this._px(ctx, 23, 20, 4, 3, v.eye);
+        this._px(ctx, 31, 20, 4, 3, v.eye);
       }
 
       this.scene.textures.addCanvas(`mon_${id}`, canvas);
@@ -1003,20 +1208,40 @@ export class AssetGenerator {
       coal: ['#27272a', '#111114', '#71717a', 'rock'],
       rare_material: ['#9333ea', '#581c87', '#fde047', 'crystal'],
       slime_gel: ['#22c55e', '#15803d', '#bbf7d0', 'orb'],
+      copper_ore: ['#c25e28', '#6b2f10', '#fed7aa', 'ore'],
+      silver_ore: ['#cbd5e1', '#64748b', '#ffffff', 'ore'],
+      mythril_ore: ['#38bdf8', '#1e3a8a', '#e0f2fe', 'ore'],
+      obsidian_shard: ['#312e42', '#110f1a', '#a855f7', 'crystal'],
+      amethyst: ['#a855f7', '#581c87', '#f3e8ff', 'crystal'],
+      ruby_gem: ['#ef4444', '#7f1d1d', '#fecaca', 'crystal'],
+      spirit_stone: ['#2dd4bf', '#115e59', '#fef08a', 'orb'],
+      moonpetal: ['#f472b6', '#9d174d', '#fdf2f8', 'fiber'],
+      glowcap: ['#c084fc', '#581c87', '#a5f3fc', 'orb'],
+      spiritroot: ['#b45309', '#451a03', '#86efac', 'fiber'],
+      emberbloom: ['#f97316', '#9a3412', '#fef08a', 'fiber'],
       berries: ['#dc2626', '#7f1d1d', '#fca5a5', 'orb'],
       cooked_meat: ['#b45309', '#78350f', '#fde047', 'meat'],
       raw_meat: ['#dc2626', '#7f1d1d', '#fecaca', 'meat'],
       water_flask: ['#0ea5e9', '#0369a1', '#e0f2fe', 'potion'],
+      herb_bread: ['#d97706', '#78350f', '#fef3c7', 'meat'],
+      ember_stew: ['#ea580c', '#451a03', '#fde047', 'orb'],
+      starlight_tea: ['#38bdf8', '#1e3a8a', '#f0f9ff', 'potion'],
       healing_potion: ['#ef4444', '#991b1b', '#fecaca', 'potion'],
+      stamina_tonic: ['#22c55e', '#14532d', '#dcfce7', 'potion'],
+      antidote_elixir: ['#84cc16', '#365314', '#ecfccb', 'potion'],
+      rage_elixir: ['#f43f5e', '#881337', '#fde047', 'potion'],
+      spirit_bell_relic: ['#facc15', '#854d0e', '#fef9c3', 'orb'],
       wooden_sword: ['#a66d3f', '#5c3b21', '#e3b282', 'sword'],
       stone_sword: ['#94a3b8', '#475569', '#f1f5f9', 'sword'],
       iron_sword: ['#cbd5e1', '#475569', '#ffffff', 'sword'],
+      mythril_sword: ['#38bdf8', '#1d4ed8', '#f0f9ff', 'sword'],
       dragon_blade: ['#f97316', '#991b1b', '#fef08a', 'sword'],
       bow: ['#92400e', '#451a03', '#fde68a', 'bow'],
       pickaxe: ['#94a3b8', '#78350f', '#ffffff', 'pick'],
       axe: ['#cbd5e1', '#78350f', '#ffffff', 'axe'],
       leather_armor: ['#a16207', '#713f12', '#facc15', 'armor'],
       iron_armor: ['#94a3b8', '#475569', '#f8fafc', 'armor'],
+      obsidian_armor: ['#312e42', '#110e1c', '#f43f5e', 'armor'],
       wooden_wall: ['#8a5832', '#5c3b21', '#c78c56', 'block'],
       stone_wall: ['#7d8591', '#4b515c', '#c7cfde', 'block'],
       gate: ['#9e6b3b', '#54351c', '#fde047', 'block'],

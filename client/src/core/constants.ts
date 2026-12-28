@@ -26,6 +26,16 @@ export function toServerY(worldZ: number): number {
   return worldZ * SERVER_TILE_PX;
 }
 
+/** Escape untrusted user/server strings before inserting into HTML templates. */
+export function escapeHtml(raw: unknown): string {
+  return String(raw ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
 export const SKIN_HEX: Record<string, string> = {
   emerald: '#48c774',
   crimson: '#e05252',

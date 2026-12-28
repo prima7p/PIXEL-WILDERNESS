@@ -1,0 +1,120 @@
+{
+  "schema": "codeart2d.fx.v1",
+  "canvas": [64, 64],
+  "origin": [32, 32],
+  "palette": {
+    "white": "#ffffff",
+    "cream": "#fef08a",
+    "gold": "#fbbf24",
+    "amber": "#f97316",
+    "ember": "#ea580c",
+    "crimson": "#dc2626",
+    "ice": "#e0f2fe",
+    "sky": "#7dd3fc",
+    "cyan": "#22d3ee",
+    "frost": "#0284c7",
+    "volt": "#facc15",
+    "arc": "#38bdf8",
+    "emerald": "#4ade80",
+    "mint": "#bbf7d0",
+    "dust-hi": "#e5d5b7",
+    "dust-mid": "#b8a384",
+    "dust-lo": "#786652",
+    "ink": "#0b101d"
+  },
+  "routes": ["pixel"],
+  "effects": [
+    {
+      "id": "vfx_slash",
+      "durationMs": 300,
+      "impactMs": 100,
+      "frameMs": 50,
+      "seed": 17,
+      "outline": "ink",
+      "ramps": {
+        "blade": ["white", "cream", "gold", "amber"],
+        "spark": ["white", "gold", "ember"]
+      },
+      "primitives": [
+        { "type": "slash", "ramp": "blade", "center": [30, 32], "radius": 20, "from": -145, "to": 35, "width": 9, "trail": 0.85 },
+        { "type": "flash", "ramp": "spark", "origin": [46, 40], "radius": 3, "rays": 4, "rayLength": 9, "rotation": 45, "lifeMs": 100 },
+        { "type": "sparks", "ramp": "spark", "origin": [44, 38], "count": 8, "angle": 25, "spread": 140, "speed": 65, "lifeMs": 180, "length": 4, "gravity": 40 }
+      ]
+    },
+    {
+      "id": "vfx_fire",
+      "durationMs": 300,
+      "impactMs": 50,
+      "frameMs": 50,
+      "seed": 23,
+      "outline": "ink",
+      "ramps": {
+        "flame": ["white", "cream", "amber", "ember", "crimson"]
+      },
+      "primitives": [
+        { "type": "ring", "ramp": "flame", "atMs": 0, "radius": [5, 22], "width": [5, 2], "lifeMs": 260 },
+        { "type": "flash", "ramp": "flame", "atMs": 50, "radius": 6, "rays": 6, "rayLength": 14, "rotation": 15, "lifeMs": 140 },
+        { "type": "sparks", "ramp": "flame", "atMs": 50, "count": 12, "spread": 360, "speed": 65, "lifeMs": 220, "length": 5, "gravity": -35 }
+      ]
+    },
+    {
+      "id": "vfx_lightning",
+      "durationMs": 300,
+      "impactMs": 50,
+      "frameMs": 50,
+      "seed": 31,
+      "outline": "ink",
+      "ramps": {
+        "bolt": ["white", "volt", "cyan", "arc"]
+      },
+      "primitives": [
+        { "type": "flash", "ramp": "bolt", "atMs": 0, "radius": 5, "rays": 8, "rayLength": 20, "rotation": 22, "lifeMs": 150 },
+        { "type": "ring", "ramp": "bolt", "atMs": 50, "radius": [6, 22], "width": [4, 1], "lifeMs": 220 },
+        { "type": "sparks", "ramp": "bolt", "atMs": 50, "count": 14, "spread": 360, "speed": 85, "lifeMs": 200, "length": 6 }
+      ]
+    },
+    {
+      "id": "vfx_frost",
+      "durationMs": 300,
+      "impactMs": 50,
+      "frameMs": 50,
+      "seed": 41,
+      "outline": "ink",
+      "ramps": {
+        "glacial": ["white", "ice", "sky", "cyan", "frost"]
+      },
+      "primitives": [
+        { "type": "ring", "ramp": "glacial", "atMs": 0, "radius": [4, 21], "width": [5, 2], "lifeMs": 260 },
+        { "type": "flash", "ramp": "glacial", "atMs": 50, "radius": 5, "rays": 6, "rayLength": 15, "rotation": 0, "lifeMs": 160 },
+        { "type": "sparks", "ramp": "glacial", "atMs": 50, "count": 10, "spread": 360, "speed": 58, "lifeMs": 220, "length": 5 }
+      ]
+    },
+    {
+      "id": "vfx_levelup",
+      "durationMs": 300,
+      "impactMs": 50,
+      "frameMs": 50,
+      "seed": 53,
+      "outline": "ink",
+      "ramps": {
+        "radiant": ["white", "cream", "gold", "emerald", "mint"]
+      },
+      "primitives": [
+        { "type": "ring", "ramp": "radiant", "atMs": 0, "origin": [32, 42], "radius": [5, 23], "width": [4, 2], "squash": 0.48, "lifeMs": 260 },
+        { "type": "flash", "ramp": "radiant", "atMs": 50, "origin": [32, 28], "radius": 5, "rays": 4, "rayLength": 16, "rotation": 0, "lifeMs": 180 },
+        { "type": "sparks", "ramp": "radiant", "atMs": 50, "origin": [32, 36], "count": 12, "angle": -90, "spread": 140, "speed": 70, "lifeMs": 230, "length": 5, "gravity": -40 }
+      ]
+    },
+    {
+      "id": "vfx_dust",
+      "durationMs": 300,
+      "impactMs": 0,
+      "frameMs": 50,
+      "seed": 61,
+      "outline": "ink",
+      "primitives": [
+        { "type": "dust", "colors": ["dust-hi", "dust-mid", "dust-lo"], "origin": [32, 46], "count": 8, "spread": 24, "rise": 12, "drift": 7, "radius": [2.0, 4.2], "lifeMs": 280 }
+      ]
+    }
+  ]
+}

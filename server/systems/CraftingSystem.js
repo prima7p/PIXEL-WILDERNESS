@@ -24,11 +24,11 @@ class CraftingSystem {
       return { ok: false, error: 'Not enough materials to craft this item.' };
     }
 
-    // Verify player has room before consuming
-    const outputItem = ITEMS[recipe.outputItem];
+    // Verify player has room AFTER simulating ingredient consumption (handles full 24/24 bag with exact mats!)
+    const outputItem = Object.hasOwn(ITEMS, recipe.outputItem) ? ITEMS[recipe.outputItem] : null;
     if (!outputItem) return { ok: false, error: 'Invalid output item.' };
 
-    const hasSpace = this._canFit(player, recipe.outputItem, recipe.outputQty);
+    const hasSpace = this._canFit(player, recipe.outputItem, recipe.outputQty, recipe.ingredients);
     if (!hasSpace) {
       return { ok: false, error: 'Inventory is full! Free a slot before crafting.' };
     }
@@ -48,11 +48,24 @@ class CraftingSystem {
     };
   }
 
-  _canFit(player, itemId, qty) {
+  _canFit(player, itemId, qty, ingredients = {}) {
     const def = ITEMS[itemId];
     const maxStack = def?.maxStack || 1;
+    // Clone slot counts and simulate removing ingredients first
+    const sim = player.inventory.slots.map((s) => (s ? { itemId: s.itemId, quantity: s.quantity } : null));
+    for (const [reqId, reqQty] of Object.entries(ingredients || {})) {
+      let need = Math.floor(reqQty);
+      for (let i = sim.length - 1; i >= 0 && need > 0; i--) {
+        if (sim[i] && sim[i].itemId === reqId) {
+          const take = Math.min(sim[i].quantity, need);
+          sim[i].quantity -= take;
+          need -= take;
+          if (sim[i].quantity <= 0) sim[i] = null;
+        }
+      }
+    }
     let remaining = qty;
-    for (const s of player.inventory.slots) {
+    for (const s of sim) {
       if (!s) {
         remaining -= maxStack;
       } else if (s.itemId === itemId && s.quantity < maxStack) {
