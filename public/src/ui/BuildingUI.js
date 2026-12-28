@@ -66,19 +66,23 @@ export class BuildingUI {
     const items = this.app.network.catalog?.items || {};
     document.getElementById('inspect-title').textContent = `${b.name} (Level ${b.level}/${def.maxLevel || 5})`;
 
-    const nextCost = {};
-    for (const [k, v] of Object.entries(def.upgradeCost || def.cost || {})) {
-      nextCost[k] = Math.ceil(v * (1 + (b.level - 1) * 0.5));
-    }
+    const nextCost = b.nextUpgradeCost || (() => {
+      const c = {};
+      for (const [k, v] of Object.entries(def.upgradeCost || def.cost || {})) {
+        c[k] = Math.ceil(v * (1 + (b.level - 1) * 0.45));
+      }
+      return c;
+    })();
     const costLabel = Object.entries(nextCost)
       .map(([k, v]) => `${items[k]?.name || k} x${v}`)
       .join(', ');
 
+    const esc = (v) => String(v ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
     const body = document.getElementById('inspect-body');
     const towerStatsHtml = b.isTower
       ? `
-        <p><strong>Damage:</strong> ${Math.round(def.damage * (1 + (b.level - 1) * 0.35))} •
-           <strong>Range:</strong> ${Math.round(def.range * (1 + (b.level - 1) * 0.08))} •
+        <p><strong>Damage:</strong> ${Math.round(def.damage * (1 + (b.level - 1) * 0.30))} •
+           <strong>Range:</strong> ${Math.round(def.range * (1 + (b.level - 1) * 0.06))} •
            <strong>Kills:</strong> ${b.kills || 0}</p>
         <label>Target Priority
           <select id="inspect-target-mode">
@@ -91,7 +95,7 @@ export class BuildingUI {
       : '';
 
     body.innerHTML = `
-      <p><strong>HP:</strong> ${b.hp} / ${b.maxHp} • <strong>Owner:</strong> ${b.ownerName || 'Survivor'}</p>
+      <p><strong>HP:</strong> ${b.hp} / ${b.maxHp} • <strong>Owner:</strong> ${esc(b.ownerName || 'Survivor')}</p>
       ${towerStatsHtml}
       <p class="muted-text">Upgrade Cost: ${b.level >= (def.maxLevel || 5) ? 'MAX LEVEL' : costLabel}</p>
       <div class="inline-btns" style="margin-bottom:12px">
@@ -178,14 +182,14 @@ export class BuildingUI {
             direction: 'withdraw',
             slotIndex: idx,
             quantity: slot.quantity
-          });
+          }).then((res) => { if (res && !res.ok) this.app.ui.toast(res.error || 'Transfer failed.', 'error'); });
         });
       }
       chestGrid.appendChild(box);
     });
 
     const pGrid = container.querySelector('#chest-player-grid');
-    (this.app.state.inventory?.slots || []).slice(0, 16).forEach((slot, idx) => {
+    (this.app.state.inventory?.slots || []).forEach((slot, idx) => {
       const box = document.createElement('div');
       box.className = 'slot-box';
       if (slot) {
@@ -198,7 +202,7 @@ export class BuildingUI {
             direction: 'deposit',
             slotIndex: idx,
             quantity: slot.quantity
-          });
+          }).then((res) => { if (res && !res.ok) this.app.ui.toast(res.error || 'Transfer failed.', 'error'); });
         });
       }
       pGrid.appendChild(box);

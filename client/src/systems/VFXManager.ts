@@ -489,6 +489,40 @@ export class VFXManager {
     this.spawnPixelBurst(wx, wy + 0.15, wz, 0xf97316, 8, 3.4);
   }
 
+  spawnWeaponSlashArc(wx: number, wz: number, yaw: number, colorHex = 0xfef08a): void {
+    const lim = this._limits();
+    if (!lim.particlesEnabled) return;
+    const steps = Math.max(4, Math.round(7 * this._intensityScale()));
+    for (let i = 0; i < steps; i++) {
+      if (this.particles.length >= lim.maxParticles) {
+        const oldest = this.particles.shift()!;
+        this._releaseParticleMesh(oldest.mesh);
+      }
+      const frac = i / Math.max(1, steps - 1);
+      const a = yaw - 1.15 + frac * 2.3;
+      const r = 1.05 + Math.sin(frac * Math.PI) * 0.35;
+      const mesh = this._acquireParticleMesh(i % 2 === 0 ? colorHex : 0xffffff);
+      mesh.position.set(wx + Math.sin(a) * r, 0.85, wz + Math.cos(a) * r);
+      mesh.scale.setScalar(1.25 - Math.abs(frac - 0.5) * 0.6);
+      this.particles.push({
+        mesh,
+        vx: Math.sin(a) * 2.2,
+        vy: 0.4 + Math.random() * 0.6,
+        vz: Math.cos(a) * 2.2,
+        life: 0.16 + frac * 0.08,
+        maxLife: 0.24,
+        gravity: 0
+      });
+    }
+  }
+
+  spawnBossDangerZone(wx: number, wz: number, radius: number): void {
+    const lim = this._limits();
+    if (lim.maxRings <= 0) return;
+    this.spawnRing(wx, wz, radius, 0xef4444);
+    this.spawnRing(wx, wz, radius * 0.68, 0xfde047);
+  }
+
   spawnWaterSplash(wx: number, wz: number): void {
     const lim = this._limits();
     if (!lim.particlesEnabled) return;

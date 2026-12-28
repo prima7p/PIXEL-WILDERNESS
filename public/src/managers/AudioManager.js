@@ -81,6 +81,7 @@ export class AudioManager {
       clearInterval(this.bgmTimer);
       this.bgmTimer = null;
     }
+    this.setWeatherAmbience('clear');
   }
 
   setWeatherAmbience(weather) {

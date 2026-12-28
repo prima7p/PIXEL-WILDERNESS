@@ -87,7 +87,7 @@ function addHeroAnimations(glb, kind, nodes) {
       bakeTrack(capeIdx, 'rotation', 0.46, 16, (u) => [0.22 + bell(u, 0.70, 0.3) * 0.38, 0, 0])
     ]);
   } else if (kind === 'knight') {
-    // Heroic shield brace + high wind-up -> powerful diagonal broadsword cleave + follow-through
+    // Heroic shield brace + high wind-up -> powerful diagonal broadsword/lance cleave + follow-through
     glb.addAnimation('Attack', [
       bakeTrack(bodyIdx, 'rotation', 0.48, 16, (u) => {
         const wind = bell(u, 0.24, 0.24);
@@ -105,8 +105,8 @@ function addHeroAnimations(glb, kind, nodes) {
       }),
       bakeTrack(capeIdx, 'rotation', 0.48, 16, (u) => [0.18 + bell(u, 0.62, 0.32) * 0.55, 0, 0])
     ]);
-  } else if (kind === 'mage') {
-    // Arcane staff lift + skyward energy charge + forward spell burst!
+  } else if (kind === 'mage' || kind === 'necromancer' || kind === 'tamer') {
+    // Arcane/Soul/Spirit staff lift + skyward energy charge + forward spell burst!
     glb.addAnimation('Attack', [
       bakeTrack(bodyIdx, 'translation', 0.52, 16, (u) => [0, 0.48 + bell(u, 0.36, 0.34) * 0.14, 0]),
       bakeTrack(bodyIdx, 'rotation', 0.52, 16, (u) => [-0.18 * bell(u, 0.32, 0.30) + 0.22 * bell(u, 0.68, 0.28), 0, 0]),
@@ -182,10 +182,18 @@ function buildHeroClass(kind) {
   addCommonTiles(atlas);
 
   const pal = {
-    ranger: { main: '#2d6a3e', hi: '#3f8f54', dark: '#1a4225', tunic: '#7c4a26', accent: '#eab308', boots: '#4a2d18', glow: [0.3, 0.9, 0.5] },
-    knight: { main: '#94a3b8', hi: '#cbd5e1', dark: '#475569', tunic: '#64748b', accent: '#dc2626', boots: '#334155', glow: [0.95, 0.3, 0.2] },
-    mage: { main: '#4c2c8c', hi: '#7c4dff', dark: '#291552', tunic: '#3b2070', accent: '#f59e0b', boots: '#2e1d12', glow: [0.3, 0.85, 1.0] },
-    builder: { main: '#d97706', hi: '#fbbf24', dark: '#92400e', tunic: '#7c4a26', accent: '#38bdf8', boots: '#452815', glow: [0.22, 0.8, 1.0] }
+    ranger:      { main: '#2d6a3e', hi: '#3f8f54', dark: '#1a4225', tunic: '#7c4a26', accent: '#eab308', boots: '#4a2d18', glow: [0.3, 0.9, 0.5] },
+    knight:      { main: '#94a3b8', hi: '#cbd5e1', dark: '#475569', tunic: '#64748b', accent: '#dc2626', boots: '#334155', glow: [0.95, 0.3, 0.2] },
+    mage:        { main: '#4c2c8c', hi: '#7c4dff', dark: '#291552', tunic: '#3b2070', accent: '#f59e0b', boots: '#2e1d12', glow: [0.3, 0.85, 1.0] },
+    builder:     { main: '#d97706', hi: '#fbbf24', dark: '#92400e', tunic: '#7c4a26', accent: '#38bdf8', boots: '#452815', glow: [0.22, 0.8, 1.0] },
+    samurai:     { main: '#1e293b', hi: '#38bdf8', dark: '#0f172a', tunic: '#991b1b', accent: '#22d3ee', boots: '#1c1917', glow: [0.18, 0.88, 1.0] },
+    paladin:     { main: '#f1f5f9', hi: '#ffffff', dark: '#94a3b8', tunic: '#f59e0b', accent: '#fde047', boots: '#78350f', glow: [1.0, 0.88, 0.35] },
+    tamer:       { main: '#9d174d', hi: '#f472b6', dark: '#500724', tunic: '#6b4226', accent: '#22d3ee', boots: '#3b2010', glow: [0.2, 0.9, 0.85] },
+    alchemist:   { main: '#581c87', hi: '#9333ea', dark: '#2e1065', tunic: '#1e293b', accent: '#4ade80', boots: '#334155', glow: [0.3, 0.98, 0.55] },
+    engineer:    { main: '#b45309', hi: '#f59e0b', dark: '#78350f', tunic: '#475569', accent: '#22d3ee', boots: '#292524', glow: [1.0, 0.65, 0.15] },
+    necromancer: { main: '#1e1033', hi: '#6b21a8', dark: '#090514', tunic: '#3b0764', accent: '#22d3ee', boots: '#111827', glow: [0.25, 0.92, 1.0] },
+    dragoon:     { main: '#991b1b', hi: '#ef4444', dark: '#450a0a', tunic: '#1c1917', accent: '#fbbf24', boots: '#292524', glow: [1.0, 0.45, 0.12] },
+    valkyrie:    { main: '#e0f2fe', hi: '#ffffff', dark: '#7dd3fc', tunic: '#0284c7', accent: '#38bdf8', boots: '#1e3a5f', glow: [0.32, 0.88, 1.0] }
   }[kind];
 
   atlas.defineTile('cloth', ({ fill, px }) => {
@@ -199,15 +207,22 @@ function buildHeroClass(kind) {
     px(2, 3, 2, 7, pal.dark); px(12, 3, 2, 7, pal.dark);
   });
   atlas.defineTile('face', ({ fill, px }) => {
-    if (kind === 'knight') {
-      fill('#94a3b8'); px(0, 0, 16, 3, '#cbd5e1'); px(2, 6, 12, 3, '#0f172a');
+    if (kind === 'knight' || kind === 'paladin') {
+      fill(kind === 'paladin' ? '#f8fafc' : '#94a3b8');
+      px(0, 0, 16, 3, kind === 'paladin' ? '#fde047' : '#cbd5e1');
+      px(2, 6, 12, 3, '#0f172a');
+      if (kind === 'paladin') { px(4, 7, 2, 1, '#38bdf8'); px(10, 7, 2, 1, '#38bdf8'); }
       px(7, 6, 2, 8, '#334155'); px(4, 11, 2, 2, '#1e293b'); px(10, 11, 2, 2, '#1e293b');
       return;
     }
     fill('#f0c299'); px(0, 0, 16, 4, pal.main); px(2, 4, 12, 2, '#5e3a20');
     px(3, 7, 3, 3, '#1e293b'); px(4, 7, 1, 1, '#ffffff');
     px(10, 7, 3, 3, '#1e293b'); px(11, 7, 1, 1, '#ffffff');
-    px(6, 12, 4, 1, '#c98a63');
+    if (kind === 'samurai') {
+      px(0, 11, 16, 5, '#991b1b'); // crimson shinobi/ronin face scarf
+    } else {
+      px(6, 12, 4, 1, '#c98a63');
+    }
   });
   atlas.defineTile('boots', ({ fill, px }) => { fill(pal.boots); px(0, 0, 16, 4, pal.tunic); px(0, 13, 16, 3, '#1c120a'); });
   atlas.defineTile('sleeve', ({ fill, px }) => { fill(pal.main); px(0, 10, 16, 4, pal.boots); px(0, 14, 16, 2, kind === 'knight' ? '#cbd5e1' : '#f0c299'); });
@@ -223,8 +238,37 @@ function buildHeroClass(kind) {
     torso.addBox(0.14, 0.42, 0.12, 0.14, 0.34, -0.2, 'boots', [0, 0, -0.35]);
     torso.addBox(0.05, 0.14, 0.05, 0.22, 0.56, -0.2, 'iron', [0, 0, -0.35]);
     torso.addBox(0.05, 0.14, 0.05, 0.17, 0.58, -0.21, 'gold', [0, 0, -0.35]);
-  } else if (kind === 'knight') {
-    torso.addBox(0.50, 0.34, 0.34, 0, 0.36, 0, 'iron');
+  } else if (kind === 'knight' || kind === 'paladin') {
+    torso.addBox(0.50, 0.36, 0.34, 0, 0.36, 0, kind === 'paladin' ? 'gold' : 'iron');
+  } else if (kind === 'samurai') {
+    torso.addBox(0.50, 0.28, 0.32, 0, 0.36, 0, 'obsidian');
+    torso.addBox(0.52, 0.12, 0.34, 0, 0.52, 0, 'tunic'); // red samurai neck scarf
+  } else if (kind === 'tamer') {
+    torso.addBox(0.50, 0.14, 0.34, 0, 0.52, 0, 'accent_glow'); // luminous spirit scarf
+  } else if (kind === 'alchemist') {
+    torso.addBox(0.36, 0.38, 0.18, 0, 0.34, -0.22, 'dark_stone');
+    torso.addBox(0.12, 0.34, 0.12, -0.10, 0.42, -0.24, 'accent_glow'); // glowing emerald potion tank
+    torso.addBox(0.12, 0.34, 0.12, 0.10, 0.42, -0.24, 'accent_glow');
+  } else if (kind === 'engineer') {
+    // Dwarven Engineer copper gear-pack + dual brass steam pipes!
+    torso.addBox(0.50, 0.36, 0.34, 0, 0.34, 0, 'iron');
+    torso.addBox(0.36, 0.36, 0.22, 0, 0.34, -0.24, 'gold');
+    torso.addBox(0.08, 0.34, 0.08, -0.14, 0.56, -0.24, 'iron');
+    torso.addBox(0.08, 0.34, 0.08, 0.14, 0.56, -0.24, 'iron');
+  } else if (kind === 'necromancer') {
+    // Soul Necromancer dark obsidian mantle + glowing cyan soul-core medallion!
+    torso.addBox(0.52, 0.20, 0.34, 0, 0.46, 0, 'obsidian');
+    torso.addBox(0.14, 0.16, 0.08, 0, 0.36, 0.18, 'accent_glow');
+  } else if (kind === 'dragoon') {
+    // Dragon Knight crimson-gold breastplate + sweeping twin mini dragon wings!
+    torso.addBox(0.50, 0.38, 0.34, 0, 0.36, 0, 'cloth');
+    torso.addBox(0.28, 0.14, 0.36, 0, 0.38, 0, 'gold');
+    torso.addBox(0.42, 0.30, 0.07, -0.34, 0.44, -0.24, 'cloth', [0, -0.38, 0.32]);
+    torso.addBox(0.42, 0.30, 0.07, 0.34, 0.44, -0.24, 'cloth', [0, 0.38, -0.32]);
+  } else if (kind === 'valkyrie') {
+    // Frost Valkyrie silver-azure cuirass + crystalline back cape clasp!
+    torso.addBox(0.50, 0.36, 0.34, 0, 0.36, 0, 'cloth');
+    torso.addBox(0.18, 0.18, 0.08, 0, 0.38, 0.18, 'accent_glow');
   } else if (kind === 'mage') {
     torso.addBox(0.50, 0.22, 0.34, 0, 0.08, 0, 'cloth');
   } else {
@@ -236,12 +280,80 @@ function buildHeroClass(kind) {
   const head = glb.mesh(0);
   const headGlow = glb.mesh(glowMat);
   head.addBox(0.44, 0.42, 0.42, 0, 0.22, 0, { front: 'face', back: 'cloth', side: 'cloth', top: 'cloth', bottom: 'boots' });
-  if (kind === 'ranger') {
+  if (kind === 'samurai') {
+    // Iconic wide conical Ronin Kasa hat + golden crescent crest!
+    head.addBox(0.86, 0.08, 0.86, 0, 0.44, 0, 'plank');
+    head.addBox(0.58, 0.10, 0.58, 0, 0.53, 0, 'gold');
+    head.addBox(0.30, 0.10, 0.30, 0, 0.62, 0, 'plank');
+    headGlow.addBox(0.24, 0.10, 0.06, 0, 0.54, 0.34, 'accent_glow');
+  } else if (kind === 'paladin') {
+    // Radiant Winged Gold-White Paladin Greathelm!
+    head.addBox(0.48, 0.46, 0.46, 0, 0.24, 0, { front: 'face', side: 'cloth', back: 'cloth', top: 'gold', bottom: 'dark_stone' });
+    headGlow.addBox(0.10, 0.32, 0.24, -0.30, 0.38, -0.04, 'accent_glow', [0, 0, 0.35]);
+    headGlow.addBox(0.10, 0.32, 0.24, 0.30, 0.38, -0.04, 'accent_glow', [0, 0, -0.35]);
+    head.addBox(0.10, 0.22, 0.40, 0, 0.56, -0.04, 'gold');
+  } else if (kind === 'tamer') {
+    // Fox-Spirit Eared Hood with glowing inner ears!
+    head.addBox(0.50, 0.16, 0.48, 0, 0.42, 0, 'cloth');
+    head.addBox(0.14, 0.28, 0.12, -0.18, 0.56, 0.02, 'cloth', [0, 0, 0.18]);
+    head.addBox(0.14, 0.28, 0.12, 0.18, 0.56, 0.02, 'cloth', [0, 0, -0.18]);
+    headGlow.addBox(0.08, 0.16, 0.06, -0.18, 0.56, 0.07, 'accent_glow', [0, 0, 0.18]);
+    headGlow.addBox(0.08, 0.16, 0.06, 0.18, 0.56, 0.07, 'accent_glow', [0, 0, -0.18]);
+  } else if (kind === 'alchemist') {
+    // Chrono-Alchemist Hooded Cap + Glowing Cyan/Emerald Goggles!
+    head.addBox(0.50, 0.22, 0.48, 0, 0.42, 0, 'cloth');
+    headGlow.addBox(0.15, 0.13, 0.08, -0.12, 0.36, 0.24, 'accent_glow');
+    headGlow.addBox(0.15, 0.13, 0.08, 0.12, 0.36, 0.24, 'accent_glow');
+  } else if (kind === 'engineer') {
+    // Brass Dwarven Tinkerer Helm + Glowing Copper Goggles + Chimney Vent!
+    head.addBox(0.52, 0.24, 0.50, 0, 0.42, 0, 'gold');
+    head.addBox(0.14, 0.20, 0.14, 0.18, 0.58, -0.10, 'iron');
+    headGlow.addBox(0.15, 0.13, 0.10, -0.11, 0.34, 0.24, 'accent_glow');
+    headGlow.addBox(0.15, 0.13, 0.10, 0.11, 0.34, 0.24, 'accent_glow');
+  } else if (kind === 'necromancer') {
+    // Obsidian Horned Lich Hood + Floating Cyan Soul Crown!
+    head.addBox(0.50, 0.22, 0.50, 0, 0.42, 0, 'obsidian');
+    head.addBox(0.10, 0.34, 0.10, -0.24, 0.56, 0.04, 'obsidian', [0, 0, 0.32]);
+    head.addBox(0.10, 0.34, 0.10, 0.24, 0.56, 0.04, 'obsidian', [0, 0, -0.32]);
+    headGlow.addBox(0.16, 0.16, 0.08, 0, 0.52, 0.22, 'accent_glow');
+  } else if (kind === 'dragoon') {
+    // Horned Crimson-Gold Dragon Greathelm!
+    head.addBox(0.48, 0.46, 0.46, 0, 0.24, 0, { front: 'face', side: 'cloth', back: 'cloth', top: 'gold', bottom: 'obsidian' });
+    head.addBox(0.10, 0.36, 0.12, -0.24, 0.54, -0.06, 'gold', [-0.25, 0, 0.28]);
+    head.addBox(0.10, 0.36, 0.12, 0.24, 0.54, -0.06, 'gold', [-0.25, 0, -0.28]);
+    headGlow.addBox(0.12, 0.20, 0.38, 0, 0.56, -0.04, 'accent_glow');
+  } else if (kind === 'valkyrie') {
+    // Frost Valkyrie Silver Winged Helm + Glacial Crest!
+    head.addBox(0.48, 0.22, 0.48, 0, 0.42, 0, 'iron');
+    headGlow.addBox(0.10, 0.36, 0.26, -0.30, 0.46, -0.04, 'accent_glow', [0, 0, 0.42]);
+    headGlow.addBox(0.10, 0.36, 0.26, 0.30, 0.46, -0.04, 'accent_glow', [0, 0, -0.42]);
+    headGlow.addBox(0.14, 0.18, 0.10, 0, 0.52, 0.20, 'accent_glow');
+  } else if (kind === 'ranger') {
     head.addBox(0.50, 0.14, 0.48, 0, 0.42, -0.02, 'cloth');
     head.addBox(0.30, 0.14, 0.22, 0, 0.36, -0.26, 'cape');
   } else if (kind === 'knight') {
     head.addBox(0.48, 0.46, 0.46, 0, 0.24, 0, { front: 'face', side: 'iron', back: 'iron', top: 'iron', bottom: 'dark_stone' });
     head.addBox(0.12, 0.24, 0.44, 0, 0.56, -0.04, 'accent_glow');
+  } else if (kind === 'engineer') {
+    // Dwarven Engineer copper gear-pack + dual brass steam pipes!
+    torso.addBox(0.50, 0.36, 0.34, 0, 0.34, 0, 'iron');
+    torso.addBox(0.36, 0.36, 0.22, 0, 0.34, -0.24, 'gold');
+    torso.addBox(0.08, 0.34, 0.08, -0.14, 0.56, -0.24, 'iron');
+    torso.addBox(0.08, 0.34, 0.08, 0.14, 0.56, -0.24, 'iron');
+  } else if (kind === 'necromancer') {
+    // Soul Necromancer dark obsidian mantle + glowing cyan soul-core medallion!
+    torso.addBox(0.52, 0.20, 0.34, 0, 0.46, 0, 'obsidian');
+    torso.addBox(0.14, 0.16, 0.08, 0, 0.36, 0.18, 'accent_glow');
+  } else if (kind === 'dragoon') {
+    // Dragon Knight crimson-gold breastplate + sweeping twin mini dragon wings!
+    torso.addBox(0.50, 0.38, 0.34, 0, 0.36, 0, 'cloth');
+    torso.addBox(0.28, 0.14, 0.36, 0, 0.38, 0, 'gold');
+    torso.addBox(0.42, 0.30, 0.07, -0.34, 0.44, -0.24, 'cloth', [0, -0.38, 0.32]);
+    torso.addBox(0.42, 0.30, 0.07, 0.34, 0.44, -0.24, 'cloth', [0, 0.38, -0.32]);
+  } else if (kind === 'valkyrie') {
+    // Frost Valkyrie silver-azure cuirass + crystalline back cape clasp!
+    torso.addBox(0.50, 0.36, 0.34, 0, 0.36, 0, 'cloth');
+    torso.addBox(0.18, 0.18, 0.08, 0, 0.38, 0.18, 'accent_glow');
   } else if (kind === 'mage') {
     head.addBox(0.74, 0.09, 0.74, 0, 0.42, 0, 'cloth');
     head.addBox(0.44, 0.14, 0.44, 0, 0.52, 0, 'gold');
@@ -261,17 +373,55 @@ function buildHeroClass(kind) {
   const lArm = glb.mesh(0);
   lArm.addBox(0.18, 0.16, 0.22, 0, -0.04, 0, kind === 'knight' ? 'iron' : 'cloth');
   lArm.addBox(0.15, 0.46, 0.16, 0, -0.26, 0, 'sleeve');
-  if (kind === 'knight') {
-    lArm.addBox(0.10, 0.52, 0.42, -0.12, -0.30, 0.14, 'iron');
-    lArm.addBox(0.12, 0.20, 0.18, -0.13, -0.30, 0.14, 'gold');
+  if (kind === 'knight' || kind === 'paladin') {
+    lArm.addBox(0.10, 0.54, 0.44, -0.12, -0.30, 0.14, kind === 'paladin' ? 'gold' : 'iron');
+    lArm.addBox(0.12, 0.22, 0.20, -0.13, -0.30, 0.14, kind === 'paladin' ? 'accent_glow' : 'gold');
   }
   const leftArmIdx = glb.addNode({ name: 'leftArm', parent: bodyIdx, translation: [-0.32, 0.50, 0], primitives: [lArm] });
 
   const rArm = glb.mesh(0);
   const rArmGlow = glb.mesh(glowMat);
-  rArm.addBox(0.18, 0.16, 0.22, 0, -0.04, 0, kind === 'knight' ? 'iron' : 'cloth');
+  rArm.addBox(0.18, 0.16, 0.22, 0, -0.04, 0, kind === 'knight' || kind === 'paladin' ? 'iron' : 'cloth');
   rArm.addBox(0.15, 0.46, 0.16, 0, -0.26, 0, 'sleeve');
-  if (kind === 'ranger') {
+  if (kind === 'samurai') {
+    // Glowing Cyan-Edged Ronin Katana!
+    rArm.addBox(0.06, 0.06, 0.28, 0, -0.42, 0.08, 'obsidian');
+    rArm.addBox(0.18, 0.07, 0.06, 0, -0.42, 0.22, 'gold');
+    rArmGlow.addBox(0.06, 0.05, 0.88, 0, -0.42, 0.68, 'accent_glow');
+  } else if (kind === 'paladin') {
+    // Radiant Solar Greatsword!
+    rArm.addBox(0.08, 0.08, 0.24, 0, -0.42, 0.10, 'bark');
+    rArm.addBox(0.32, 0.09, 0.08, 0, -0.42, 0.22, 'gold');
+    rArmGlow.addBox(0.14, 0.06, 0.78, 0, -0.42, 0.64, 'accent_glow');
+  } else if (kind === 'tamer') {
+    // Ancestral Spirit Staff with glowing jade orb!
+    rArm.addBox(0.07, 1.24, 0.07, 0, -0.12, 0.20, 'bark');
+    rArmGlow.addBox(0.22, 0.22, 0.22, 0, 0.56, 0.20, 'accent_glow');
+  } else if (kind === 'alchemist') {
+    // Arcane Elixir Wrench-Blaster!
+    rArm.addBox(0.08, 0.08, 0.56, 0, -0.42, 0.26, 'dark_stone');
+    rArmGlow.addBox(0.18, 0.18, 0.22, 0, -0.42, 0.54, 'accent_glow');
+  } else if (kind === 'engineer') {
+    // Heavy Copper-Banded Blunderbuss Hand-Cannon!
+    rArm.addBox(0.16, 0.16, 0.66, 0, -0.40, 0.32, 'obsidian');
+    rArm.addBox(0.22, 0.22, 0.12, 0, -0.40, 0.62, 'gold');
+    rArmGlow.addBox(0.14, 0.14, 0.08, 0, -0.40, 0.68, 'accent_glow');
+  } else if (kind === 'necromancer') {
+    // Obsidian Soul-Skull Staff with Cyan Ectoplasm Orb!
+    rArm.addBox(0.07, 1.38, 0.07, 0, -0.08, 0.20, 'obsidian');
+    rArm.addBox(0.26, 0.08, 0.10, 0, 0.54, 0.20, 'iron');
+    rArmGlow.addBox(0.24, 0.26, 0.22, 0, 0.72, 0.20, 'accent_glow');
+  } else if (kind === 'dragoon') {
+    // Blazing Crimson-Gold Dragon Lance!
+    rArm.addBox(0.08, 0.08, 1.36, 0, -0.40, 0.44, 'obsidian');
+    rArm.addBox(0.24, 0.24, 0.14, 0, -0.40, 0.22, 'gold');
+    rArmGlow.addBox(0.14, 0.14, 0.46, 0, -0.40, 1.24, 'accent_glow');
+  } else if (kind === 'valkyrie') {
+    // Glacial Crystal Valkyrie Spear!
+    rArm.addBox(0.07, 0.07, 1.32, 0, -0.40, 0.40, 'iron');
+    rArm.addBox(0.24, 0.08, 0.08, 0, -0.40, 0.96, 'gold');
+    rArmGlow.addBox(0.14, 0.08, 0.44, 0, -0.40, 1.20, 'accent_glow');
+  } else if (kind === 'ranger') {
     rArm.addBox(0.06, 0.64, 0.07, 0, -0.44, 0.24, 'bark');
     rArm.addBox(0.05, 0.14, 0.14, 0, -0.14, 0.18, 'plank');
     rArm.addBox(0.05, 0.14, 0.14, 0, -0.74, 0.18, 'plank');
@@ -279,6 +429,26 @@ function buildHeroClass(kind) {
     rArm.addBox(0.08, 0.08, 0.24, 0, -0.42, 0.10, 'bark');
     rArm.addBox(0.28, 0.08, 0.08, 0, -0.42, 0.22, 'gold');
     rArm.addBox(0.12, 0.06, 0.72, 0, -0.42, 0.60, 'iron');
+  } else if (kind === 'engineer') {
+    // Dwarven Engineer copper gear-pack + dual brass steam pipes!
+    torso.addBox(0.50, 0.36, 0.34, 0, 0.34, 0, 'iron');
+    torso.addBox(0.36, 0.36, 0.22, 0, 0.34, -0.24, 'gold');
+    torso.addBox(0.08, 0.34, 0.08, -0.14, 0.56, -0.24, 'iron');
+    torso.addBox(0.08, 0.34, 0.08, 0.14, 0.56, -0.24, 'iron');
+  } else if (kind === 'necromancer') {
+    // Soul Necromancer dark obsidian mantle + glowing cyan soul-core medallion!
+    torso.addBox(0.52, 0.20, 0.34, 0, 0.46, 0, 'obsidian');
+    torso.addBox(0.14, 0.16, 0.08, 0, 0.36, 0.18, 'accent_glow');
+  } else if (kind === 'dragoon') {
+    // Dragon Knight crimson-gold breastplate + sweeping twin mini dragon wings!
+    torso.addBox(0.50, 0.38, 0.34, 0, 0.36, 0, 'cloth');
+    torso.addBox(0.28, 0.14, 0.36, 0, 0.38, 0, 'gold');
+    torso.addBox(0.42, 0.30, 0.07, -0.34, 0.44, -0.24, 'cloth', [0, -0.38, 0.32]);
+    torso.addBox(0.42, 0.30, 0.07, 0.34, 0.44, -0.24, 'cloth', [0, 0.38, -0.32]);
+  } else if (kind === 'valkyrie') {
+    // Frost Valkyrie silver-azure cuirass + crystalline back cape clasp!
+    torso.addBox(0.50, 0.36, 0.34, 0, 0.36, 0, 'cloth');
+    torso.addBox(0.18, 0.18, 0.08, 0, 0.38, 0.18, 'accent_glow');
   } else if (kind === 'mage') {
     rArm.addBox(0.08, 1.32, 0.08, 0, -0.10, 0.20, 'bark');
     rArmGlow.addBox(0.20, 0.26, 0.20, 0, 0.62, 0.20, 'accent_glow');
@@ -340,49 +510,119 @@ function addCrystalOrbitAnimation(glb, crystalIdx, baseY, period = 2.4) {
 function buildWoodenWall() {
   const atlas = new PixelAtlas(4, 16);
   addCommonTiles(atlas);
+  atlas.defineTile('rope', ({ fill, px, S }) => {
+    fill('#c49a5c');
+    for (let x = 0; x < S; x += 3) {
+      px(x, 0, 1, S, '#7c5a2b');
+      px((x + 1) % S, 4, 2, 4, '#e3be82');
+    }
+  });
+  atlas.defineTile('moss_base', ({ fill, px }) => {
+    fill('#615847'); px(0, 0, 16, 4, '#4c9944'); px(3, 3, 5, 3, '#63b856'); px(10, 4, 4, 2, '#3d7d36');
+  });
   const glb = new GLBModelBuilder('wooden_wall', atlas);
   const m = glb.mesh(0);
-  for (const lx of [-0.37, -0.125, 0.125, 0.37]) {
-    m.addBox(0.22, 0.96, 0.24, lx, 0.48, 0, { top: 'log_end', bottom: 'log_end', side: 'bark' });
-    m.addBox(0.14, 0.18, 0.16, lx, 1.05, 0, 'plank');
+  // Tier 1 Wilderness Palisade: grounded mossy earth berm + staggered sharpened logs + rope lashings!
+  m.addBox(1.0, 0.14, 0.42, 0, 0.07, 0, 'moss_base');
+  const logSpecs = [
+    [-0.37, 0.96],
+    [-0.125, 1.08],
+    [0.125, 1.00],
+    [0.37, 1.12]
+  ];
+  for (const [lx, h] of logSpecs) {
+    m.addBox(0.22, h, 0.24, lx, h / 2 + 0.06, 0, { top: 'log_end', bottom: 'log_end', side: 'bark' });
+    m.addBox(0.14, 0.16, 0.16, lx, h + 0.12, 0, 'plank');
+    m.addBox(0.08, 0.10, 0.08, lx, h + 0.22, 0, 'log_end');
   }
-  m.addBox(1.0, 0.14, 0.30, 0, 0.34, 0, 'plank');
-  m.addBox(1.0, 0.14, 0.30, 0, 0.76, 0, 'plank');
+  // Twin crossbars + braided hemp rope bindings + diagonal brace
+  m.addBox(1.0, 0.14, 0.30, 0, 0.36, 0, 'plank');
+  m.addBox(1.0, 0.14, 0.30, 0, 0.78, 0, 'plank');
+  for (const rx of [-0.36, 0.0, 0.36]) {
+    m.addBox(0.09, 0.18, 0.33, rx, 0.36, 0, 'rope');
+    m.addBox(0.09, 0.18, 0.33, rx, 0.78, 0, 'rope');
+  }
+  m.addBox(0.10, 0.48, 0.10, -0.22, 0.28, 0.22, 'bark', [-0.52, 0, 0]);
+  m.addBox(0.10, 0.48, 0.10, 0.22, 0.28, 0.22, 'bark', [-0.52, 0, 0]);
   const rootIdx = glb.addNode({ name: 'wooden_wall_root', primitives: [m] });
-  addSubtleIdlePulse(glb, rootIdx, 0.006, 3.2);
+  addSubtleIdlePulse(glb, rootIdx, 0.005, 3.2);
   return glb.buildGLB();
 }
 
 function buildStoneWall() {
   const atlas = new PixelAtlas(4, 16);
   addCommonTiles(atlas);
+  atlas.defineTile('sand_stone', ({ fill, px, S }) => {
+    fill('#b8aa8f');
+    for (let y = 0; y < S; y += 4) {
+      px(0, y, S, 1, '#6e6351');
+      px(0, y + 1, S, 1, '#ded2b8');
+      const off = y % 8 === 0 ? 0 : 4;
+      for (let x = off; x < S; x += 8) px(x, y, 1, 4, '#6e6351');
+    }
+  });
+  atlas.defineTile('sconce_flame', ({ fill, px }) => {
+    fill('#f97316'); px(3, 2, 10, 8, '#fde047'); px(5, 3, 6, 4, '#ffffff');
+  });
   const glb = new GLBModelBuilder('stone_wall', atlas);
+  const glowMat = glb.addEmissiveMaterial('wall_torch_glow', [1.0, 0.68, 0.22]);
   const m = glb.mesh(0);
-  m.addBox(1.0, 1.12, 0.92, 0, 0.56, 0, 'stone');
-  m.addBox(1.0, 0.14, 0.98, 0, 0.07, 0, 'dark_stone');
-  for (const [cx, cz, tile] of [[-0.32, -0.28, 'stone'], [0.32, 0.28, 'stone'], [0.32, -0.28, 'dark_stone'], [-0.32, 0.28, 'dark_stone']]) {
-    m.addBox(0.32, 0.24, 0.32, cx, 1.24, cz, tile);
+  // Tier 2 Medieval Sandstone Castle Rampart: stepped foundation, warm ashlar stone, arrow slit & battlements!
+  m.addBox(1.0, 0.18, 0.98, 0, 0.09, 0, 'dark_stone');
+  m.addBox(1.0, 0.96, 0.88, 0, 0.64, 0, 'sand_stone');
+  m.addBox(1.0, 0.12, 0.96, 0, 1.14, 0, 'stone');
+  // Recessed arrow slit embrasure on both faces
+  m.addBox(0.10, 0.42, 0.92, 0, 0.68, 0, 'obsidian');
+  m.addBox(0.24, 0.08, 0.92, 0, 0.72, 0, 'obsidian');
+  // 4 sculpted medieval castle battlement merlons
+  for (const [cx, cz] of [[-0.33, -0.30], [0.33, 0.30], [0.33, -0.30], [-0.33, 0.30]]) {
+    m.addBox(0.32, 0.26, 0.28, cx, 1.32, cz, 'sand_stone');
+    m.addBox(0.35, 0.06, 0.31, cx, 1.47, cz, 'stone');
   }
+  // Iron wall torch sconce bracket
+  m.addBox(0.08, 0.18, 0.14, 0.28, 0.82, 0.48, 'iron');
   const rootIdx = glb.addNode({ name: 'stone_wall_root', primitives: [m] });
-  addSubtleIdlePulse(glb, rootIdx, 0.004, 3.6);
+  const flame = glb.mesh(glowMat);
+  flame.addBox(0.10, 0.14, 0.10, 0, 0.07, 0, 'sconce_flame');
+  const flameIdx = glb.addNode({ name: 'sconce', parent: rootIdx, translation: [0.28, 0.92, 0.50], primitives: [flame] });
+  addFlameAnimation(glb, flameIdx, 0.65);
   return glb.buildGLB();
 }
 
 function buildGate() {
   const atlas = new PixelAtlas(4, 16);
   addCommonTiles(atlas);
+  atlas.defineTile('sand_stone', ({ fill, px, S }) => {
+    fill('#b8aa8f');
+    for (let y = 0; y < S; y += 4) {
+      px(0, y, S, 1, '#6e6351');
+      px(0, y + 1, S, 1, '#ded2b8');
+      const off = y % 8 === 0 ? 0 : 4;
+      for (let x = off; x < S; x += 8) px(x, y, 1, 4, '#6e6351');
+    }
+  });
+  atlas.defineTile('lantern', ({ fill, px }) => { fill('#f59e0b'); px(3, 3, 10, 10, '#fef08a'); px(5, 5, 6, 6, '#ffffff'); });
   const glb = new GLBModelBuilder('gate', atlas);
+  const glowMat = glb.addEmissiveMaterial('gate_lantern_glow', [1.0, 0.78, 0.28]);
   const m = glb.mesh(0);
-  m.addBox(0.24, 1.38, 0.32, -0.38, 0.69, 0, 'bark');
-  m.addBox(0.24, 1.38, 0.32, 0.38, 0.69, 0, 'bark');
-  m.addBox(1.02, 0.24, 0.36, 0, 1.36, 0, 'bark');
-  const rootIdx = glb.addNode({ name: 'gate_root', primitives: [m] });
+  // Frontier Fortified Gatehouse: sandstone footings, twin timber gateposts, pitched archway + hanging lantern!
+  m.addBox(0.30, 0.24, 0.40, -0.38, 0.12, 0, 'sand_stone');
+  m.addBox(0.30, 0.24, 0.40, 0.38, 0.12, 0, 'sand_stone');
+  m.addBox(0.24, 1.24, 0.30, -0.38, 0.84, 0, 'bark');
+  m.addBox(0.24, 1.24, 0.30, 0.38, 0.84, 0, 'bark');
+  m.addBox(1.06, 0.22, 0.38, 0, 1.46, 0, 'bark');
+  m.addBox(0.86, 0.14, 0.42, 0, 1.62, 0, 'plank');
+  m.addBox(0.10, 0.10, 0.18, 0, 1.32, 0.22, 'iron');
+  const lamp = glb.mesh(glowMat);
+  lamp.addBox(0.14, 0.18, 0.14, 0, 1.20, 0.26, 'lantern');
+  const rootIdx = glb.addNode({ name: 'gate_root', primitives: [m, lamp] });
 
   const door = glb.mesh(0);
-  door.addBox(0.56, 0.92, 0.14, 0, 0.48, 0, 'plank');
-  door.addBox(0.56, 0.10, 0.18, 0, 0.32, 0, 'iron');
-  door.addBox(0.56, 0.10, 0.18, 0, 0.72, 0, 'iron');
-  door.addBox(0.10, 0.12, 0.20, 0.14, 0.52, 0, 'gold');
+  door.addBox(0.56, 0.96, 0.14, 0, 0.50, 0, 'plank');
+  door.addBox(0.56, 0.10, 0.18, 0, 0.28, 0, 'iron');
+  door.addBox(0.56, 0.10, 0.18, 0, 0.76, 0, 'iron');
+  door.addBox(0.08, 0.96, 0.16, 0, 0.50, 0, 'bark');
+  door.addBox(0.10, 0.12, 0.22, 0.15, 0.52, 0, 'gold');
   const doorIdx = glb.addNode({ name: 'gate_door', parent: rootIdx, primitives: [door] });
   glb.addAnimation('Idle', [
     bakeTrack(doorIdx, 'rotation', 3.0, 12, (u) => [0, Math.sin(u * TAU) * 0.03, 0])
@@ -558,6 +798,13 @@ function buildFarmPlot() {
 function buildArcherTower() {
   const atlas = new PixelAtlas(4, 16);
   addCommonTiles(atlas);
+  atlas.defineTile('sand_stone', ({ fill, px, S }) => {
+    fill('#b8aa8f');
+    for (let y = 0; y < S; y += 4) {
+      px(0, y, S, 1, '#6e6351'); px(0, y + 1, S, 1, '#ded2b8');
+      for (let x = y % 8 === 0 ? 0 : 4; x < S; x += 8) px(x, y, 1, 4, '#6e6351');
+    }
+  });
   atlas.defineTile('roof_red', ({ fill, px, S }) => {
     fill('#a83c2f');
     for (let y = 0; y < S; y += 4) {
@@ -565,32 +812,56 @@ function buildArcherTower() {
       for (let x = y % 8 === 0 ? 0 : 4; x < S; x += 8) px(x, y, 1, 4, '#73251d');
     }
   });
+  atlas.defineTile('banner_em', ({ fill, px }) => {
+    fill('#15803d'); px(0, 0, 16, 2, '#fde047'); px(0, 13, 16, 3, '#fde047');
+    px(6, 4, 4, 7, '#fbbf24'); px(4, 6, 8, 2, '#fbbf24');
+  });
   const glb = new GLBModelBuilder('archer_tower', atlas);
   const base = glb.mesh(0);
-  base.addBox(0.94, 0.30, 0.94, 0, 0.15, 0, 'stone');
-  for (const [lx, lz] of [[-0.32, -0.32], [0.32, -0.32], [-0.32, 0.32], [0.32, 0.32]]) base.addBox(0.16, 1.30, 0.16, lx, 0.95, lz, 'bark');
-  base.addBox(0.68, 0.88, 0.68, 0, 0.74, 0, 'plank');
-  base.addBox(0.98, 0.14, 0.98, 0, 1.54, 0, 'plank');
-  base.addBox(0.12, 0.24, 0.94, -0.42, 1.72, 0, 'plank');
-  base.addBox(0.12, 0.24, 0.94, 0.42, 1.72, 0, 'plank');
-  base.addBox(0.94, 0.24, 0.12, 0, 1.72, -0.42, 'plank');
-  base.addBox(0.94, 0.24, 0.12, 0, 1.72, 0.42, 'plank');
-  for (const [px2, pz2] of [[-0.36, -0.36], [0.36, -0.36], [-0.36, 0.36], [0.36, 0.36]]) base.addBox(0.10, 0.68, 0.10, px2, 2.04, pz2, 'bark');
-  base.addBox(1.06, 0.16, 1.06, 0, 2.42, 0, 'roof_red');
-  base.addBox(0.76, 0.16, 0.76, 0, 2.58, 0, 'roof_red');
-  base.addBox(0.42, 0.16, 0.42, 0, 2.74, 0, 'roof_red');
-  base.addBox(0.14, 0.14, 0.14, 0, 2.88, 0, 'gold');
+  // Tier 1 Wilderness Timber Watchtower: sandstone foundation, braced corner logs, crenellated parapet & shingled roof!
+  base.addBox(0.98, 0.34, 0.98, 0, 0.17, 0, 'sand_stone');
+  for (const [lx, lz] of [[-0.34, -0.34], [0.34, -0.34], [-0.34, 0.34], [0.34, 0.34]]) {
+    base.addBox(0.16, 1.32, 0.16, lx, 0.96, lz, 'bark');
+  }
+  base.addBox(0.68, 0.86, 0.68, 0, 0.76, 0, 'plank');
+  // Diagonal timber cross-bracing struts
+  base.addBox(0.70, 0.08, 0.08, 0, 0.78, 0.36, 'bark', [0, 0, 0.65]);
+  base.addBox(0.70, 0.08, 0.08, 0, 0.78, -0.36, 'bark', [0, 0, -0.65]);
+  // Lookout gallery deck & crenelated timber parapet
+  base.addBox(1.04, 0.14, 1.04, 0, 1.56, 0, 'plank');
+  base.addBox(0.12, 0.24, 0.98, -0.44, 1.74, 0, 'plank');
+  base.addBox(0.12, 0.24, 0.98, 0.44, 1.74, 0, 'plank');
+  base.addBox(0.98, 0.24, 0.12, 0, 1.74, -0.44, 'plank');
+  base.addBox(0.98, 0.24, 0.12, 0, 1.74, 0.44, 'plank');
+  for (const [px2, pz2] of [[-0.38, -0.38], [0.38, -0.38], [-0.38, 0.38], [0.38, 0.38]]) {
+    base.addBox(0.10, 0.68, 0.10, px2, 2.08, pz2, 'bark');
+  }
+  // Pitched shingled watchtower roof + golden finial
+  base.addBox(1.12, 0.16, 1.12, 0, 2.46, 0, 'roof_red');
+  base.addBox(0.80, 0.16, 0.80, 0, 2.62, 0, 'roof_red');
+  base.addBox(0.46, 0.16, 0.46, 0, 2.78, 0, 'roof_red');
+  base.addBox(0.14, 0.18, 0.14, 0, 2.94, 0, 'gold');
   const rootIdx = glb.addNode({ name: 'archer_tower_root', primitives: [base] });
 
-  const turretPivot = glb.addNode({ name: 'turretHead', parent: rootIdx, translation: [0, 1.76, 0] });
+  // Fluttering frontier emerald-gold heraldic banner on the front balcony!
+  const banner = glb.mesh(0);
+  banner.addBox(0.32, 0.46, 0.04, 0, -0.23, 0, 'banner_em');
+  const bannerIdx = glb.addNode({ name: 'banner', parent: rootIdx, translation: [0, 1.52, 0.54], primitives: [banner] });
+
+  // Heavy Timber Ballista Turret with curved bow prod, iron tips & loaded bolt!
+  const turretPivot = glb.addNode({ name: 'turretHead', parent: rootIdx, translation: [0, 1.78, 0] });
   const turret = glb.mesh(0);
-  turret.addBox(0.16, 0.14, 0.64, 0, 0.08, 0.06, 'bark');
-  turret.addBox(0.66, 0.08, 0.10, 0, 0.10, 0.22, 'plank');
-  turret.addBox(0.06, 0.06, 0.72, 0, 0.15, 0.18, 'iron');
+  turret.addBox(0.20, 0.16, 0.20, 0, 0.06, 0, 'iron');
+  turret.addBox(0.16, 0.14, 0.72, 0, 0.14, 0.10, 'bark');
+  turret.addBox(0.78, 0.09, 0.10, 0, 0.16, 0.28, 'plank');
+  turret.addBox(0.10, 0.11, 0.12, -0.40, 0.16, 0.24, 'iron');
+  turret.addBox(0.10, 0.11, 0.12, 0.40, 0.16, 0.24, 'iron');
+  turret.addBox(0.06, 0.06, 0.80, 0, 0.21, 0.22, 'iron');
+  turret.addBox(0.10, 0.08, 0.12, 0, 0.21, 0.62, 'gold');
   const crossbowIdx = glb.addNode({ name: 'crossbow', parent: turretPivot, primitives: [turret] });
-  // Gentle sentry radar scan on child node so turretHead yaw stays free for aiming!
   glb.addAnimation('Idle', [
-    bakeTrack(crossbowIdx, 'rotation', 3.6, 16, (u) => [Math.sin(u * TAU * 2) * 0.04, Math.sin(u * TAU) * 0.38, 0])
+    bakeTrack(crossbowIdx, 'rotation', 3.6, 16, (u) => [Math.sin(u * TAU * 2) * 0.04, Math.sin(u * TAU) * 0.36, 0]),
+    bakeTrack(bannerIdx, 'rotation', 2.2, 16, (u) => [0.08 + Math.sin(u * TAU) * 0.16, 0, Math.cos(u * TAU) * 0.04])
   ]);
   return glb.buildGLB();
 }
@@ -598,23 +869,53 @@ function buildArcherTower() {
 function buildCannonTower() {
   const atlas = new PixelAtlas(4, 16);
   addCommonTiles(atlas);
+  atlas.defineTile('sand_stone', ({ fill, px, S }) => {
+    fill('#b8aa8f');
+    for (let y = 0; y < S; y += 4) {
+      px(0, y, S, 1, '#6e6351'); px(0, y + 1, S, 1, '#ded2b8');
+      for (let x = y % 8 === 0 ? 0 : 4; x < S; x += 8) px(x, y, 1, 4, '#6e6351');
+    }
+  });
+  atlas.defineTile('bronze', ({ fill, px, border }) => {
+    fill('#b45309'); border('#451a03'); px(2, 2, 10, 4, '#f59e0b'); px(3, 3, 5, 2, '#fde68a');
+  });
+  atlas.defineTile('fuse_spark', ({ fill, px }) => { fill('#f97316'); px(4, 4, 8, 8, '#fef08a'); });
   const glb = new GLBModelBuilder('cannon_tower', atlas);
+  const glowMat = glb.addEmissiveMaterial('cannon_fuse_glow', [1.0, 0.55, 0.14]);
   const base = glb.mesh(0);
-  base.addBox(1.00, 0.38, 1.00, 0, 0.19, 0, 'dark_stone');
-  base.addBox(0.80, 1.12, 0.80, 0, 0.94, 0, 'stone');
-  base.addBox(0.98, 0.20, 0.98, 0, 1.58, 0, 'dark_stone');
-  for (const [cx, cz] of [[-0.40, -0.40], [0.40, -0.40], [-0.40, 0.40], [0.40, 0.40]]) base.addBox(0.20, 0.22, 0.20, cx, 1.78, cz, 'stone');
+  // Tier 2 Medieval Sandstone Fortress Bastion: buttressed masonry, castle merlons & stacked cannonballs!
+  base.addBox(1.06, 0.38, 1.06, 0, 0.19, 0, 'dark_stone');
+  base.addBox(0.84, 1.12, 0.84, 0, 0.94, 0, 'sand_stone');
+  // 4 heavy corner stone buttresses
+  for (const [bx, bz] of [[-0.44, -0.44], [0.44, -0.44], [-0.44, 0.44], [0.44, 0.44]]) {
+    base.addBox(0.18, 0.96, 0.18, bx, 0.78, bz, 'stone');
+  }
+  base.addBox(1.04, 0.22, 1.04, 0, 1.60, 0, 'dark_stone');
+  for (const [cx, cz] of [[-0.42, -0.42], [0.42, -0.42], [-0.42, 0.42], [0.42, 0.42]]) {
+    base.addBox(0.22, 0.24, 0.22, cx, 1.82, cz, 'sand_stone');
+    base.addBox(0.25, 0.06, 0.25, cx, 1.96, cz, 'stone');
+  }
+  // Stacked iron cannonballs on the corner bastion deck!
+  for (const [ox, oy, oz] of [[-0.26, 1.76, -0.26], [-0.14, 1.76, -0.26], [-0.20, 1.76, -0.15], [-0.20, 1.86, -0.22]]) {
+    base.addBox(0.11, 0.11, 0.11, ox, oy, oz, 'obsidian');
+  }
   const rootIdx = glb.addNode({ name: 'cannon_tower_root', primitives: [base] });
 
-  const turretPivot = glb.addNode({ name: 'turretHead', parent: rootIdx, translation: [0, 1.68, 0] });
+  // Heavy Bronze-Banded Medieval Siege Cannon on timber-and-iron wheeled carriage!
+  const turretPivot = glb.addNode({ name: 'turretHead', parent: rootIdx, translation: [0, 1.72, 0] });
   const turret = glb.mesh(0);
-  turret.addBox(0.56, 0.34, 0.56, 0, 0.17, 0, 'obsidian');
-  turret.addBox(0.28, 0.28, 0.86, 0, 0.30, 0.36, 'obsidian', [-0.12, 0, 0]);
-  turret.addBox(0.32, 0.32, 0.10, 0, 0.33, 0.58, 'gold', [-0.12, 0, 0]);
-  turret.addBox(0.32, 0.32, 0.10, 0, 0.27, 0.16, 'iron', [-0.12, 0, 0]);
-  const barrelIdx = glb.addNode({ name: 'barrel', parent: turretPivot, primitives: [turret] });
+  turret.addBox(0.56, 0.24, 0.56, 0, 0.12, 0, 'plank');
+  turret.addBox(0.62, 0.16, 0.16, 0, 0.10, -0.18, 'iron');
+  turret.addBox(0.62, 0.16, 0.16, 0, 0.10, 0.18, 'iron');
+  turret.addBox(0.30, 0.30, 0.94, 0, 0.32, 0.32, 'obsidian', [-0.12, 0, 0]);
+  turret.addBox(0.36, 0.36, 0.11, 0, 0.36, 0.68, 'bronze', [-0.12, 0, 0]); // flared bronze muzzle
+  turret.addBox(0.34, 0.34, 0.10, 0, 0.30, 0.28, 'bronze', [-0.12, 0, 0]); // mid bronze ring
+  turret.addBox(0.20, 0.20, 0.14, 0, 0.25, -0.18, 'bronze'); // breech cascabel knob
+  const spark = glb.mesh(glowMat);
+  spark.addBox(0.08, 0.10, 0.08, 0, 0.44, -0.04, 'fuse_spark');
+  const barrelIdx = glb.addNode({ name: 'barrel', parent: turretPivot, primitives: [turret, spark] });
   glb.addAnimation('Idle', [
-    bakeTrack(barrelIdx, 'rotation', 4.2, 16, (u) => [Math.sin(u * TAU) * 0.04, Math.sin(u * TAU) * 0.28, 0])
+    bakeTrack(barrelIdx, 'rotation', 4.2, 16, (u) => [Math.sin(u * TAU) * 0.04, Math.sin(u * TAU) * 0.26, 0])
   ]);
   return glb.buildGLB();
 }
@@ -622,30 +923,53 @@ function buildCannonTower() {
 function buildMagicTower() {
   const atlas = new PixelAtlas(4, 16);
   addCommonTiles(atlas);
+  atlas.defineTile('ivory_stone', ({ fill, px, S }) => {
+    fill('#d6cbb8');
+    for (let y = 0; y < S; y += 4) {
+      px(0, y, S, 1, '#8c806c'); px(0, y + 1, S, 1, '#f0e7d5');
+      for (let x = y % 8 === 0 ? 0 : 4; x < S; x += 8) px(x, y, 1, 4, '#8c806c');
+    }
+  });
   atlas.defineTile('arcane_stone', ({ fill, px }) => {
     fill('#3b2f5c'); px(0, 0, 16, 1, '#1e1633'); px(0, 8, 16, 1, '#1e1633');
-    px(7, 0, 1, 8, '#1e1633'); px(2, 2, 4, 2, '#5a488a'); px(5, 11, 6, 2, '#a855f7');
+    px(7, 0, 1, 8, '#1e1633'); px(2, 2, 4, 2, '#5a488a'); px(5, 11, 6, 2, '#c084fc');
   });
   atlas.defineTile('arcane_crystal', ({ fill, px }) => {
-    fill('#a855f7'); px(0, 0, 16, 5, '#e9d5ff'); px(2, 5, 6, 7, '#c084fc'); px(10, 8, 6, 8, '#6b21a8');
+    fill('#a855f7'); px(0, 0, 16, 5, '#f3e8ff'); px(2, 5, 6, 7, '#c084fc'); px(10, 8, 6, 8, '#6b21a8');
   });
   const glb = new GLBModelBuilder('magic_tower', atlas);
-  const glowMat = glb.addEmissiveMaterial('arcane_glow', [0.78, 0.35, 1.0]);
+  const glowMat = glb.addEmissiveMaterial('arcane_glow', [0.82, 0.38, 1.0]);
+  const goldGlowMat = glb.addEmissiveMaterial('arcane_gold_glow', [1.0, 0.80, 0.24]);
   const base = glb.mesh(0);
-  base.addBox(0.96, 0.32, 0.96, 0, 0.16, 0, 'dark_stone');
-  base.addBox(0.72, 1.08, 0.72, 0, 0.86, 0, 'arcane_stone');
-  base.addBox(0.88, 0.18, 0.88, 0, 1.48, 0, 'dark_stone');
-  for (const [sx, sz] of [[-0.36, -0.36], [0.36, -0.36], [-0.36, 0.36], [0.36, 0.36]]) {
-    base.addBox(0.14, 0.38, 0.14, sx, 1.72, sz, 'arcane_stone');
-    base.addBox(0.10, 0.12, 0.10, sx, 1.96, sz, 'gold');
+  // Tier 3 Ivory & Amethyst Arcane Spire: warm marble-sandstone plinth + rune-etched spire + 4 gilded finials!
+  base.addBox(1.00, 0.34, 1.00, 0, 0.17, 0, 'ivory_stone');
+  base.addBox(0.74, 1.12, 0.74, 0, 0.88, 0, 'arcane_stone');
+  base.addBox(0.84, 0.12, 0.84, 0, 0.42, 0, 'gold');
+  base.addBox(0.94, 0.18, 0.94, 0, 1.52, 0, 'ivory_stone');
+  for (const [sx, sz] of [[-0.38, -0.38], [0.38, -0.38], [-0.38, 0.38], [0.38, 0.38]]) {
+    base.addBox(0.14, 0.44, 0.14, sx, 1.76, sz, 'ivory_stone');
+    base.addBox(0.10, 0.16, 0.10, sx, 2.04, sz, 'gold');
   }
   const rootIdx = glb.addNode({ name: 'magic_tower_root', primitives: [base] });
+
+  // Floating Golden Arcane Rune Halo Ring (counter-spinning horizontally!)
+  const halo = glb.mesh(goldGlowMat);
+  for (let i = 0; i < 8; i++) {
+    const a = (i / 8) * TAU;
+    halo.addBox(0.14, 0.06, 0.08, Math.cos(a) * 0.42, 0, Math.sin(a) * 0.42, 'gold', [0, -a, 0]);
+  }
+  const haloIdx = glb.addNode({ name: 'rune_halo', parent: rootIdx, translation: [0, 2.18, 0], primitives: [halo] });
+
   const cry = glb.mesh(glowMat);
-  cry.addBox(0.32, 0.56, 0.32, 0, 0, 0, 'arcane_crystal');
-  cry.addBox(0.20, 0.18, 0.20, 0, 0.36, 0, 'arcane_crystal');
-  cry.addBox(0.20, 0.18, 0.20, 0, -0.36, 0, 'arcane_crystal');
-  const cryIdx = glb.addNode({ name: 'crystal', parent: rootIdx, translation: [0, 2.25, 0], primitives: [cry] });
-  addCrystalOrbitAnimation(glb, cryIdx, 2.25, 2.4);
+  cry.addBox(0.32, 0.58, 0.32, 0, 0, 0, 'arcane_crystal');
+  cry.addBox(0.20, 0.20, 0.20, 0, 0.38, 0, 'arcane_crystal');
+  cry.addBox(0.20, 0.20, 0.20, 0, -0.38, 0, 'arcane_crystal');
+  const cryIdx = glb.addNode({ name: 'crystal', parent: rootIdx, translation: [0, 2.34, 0], primitives: [cry] });
+  glb.addAnimation('Idle', [
+    bakeTrack(cryIdx, 'translation', 2.4, 20, (u) => [0, 2.34 + Math.sin(u * TAU) * 0.14, 0]),
+    bakeTrack(cryIdx, 'rotation', 2.4, 20, (u) => [Math.sin(u * TAU) * 0.10, u * TAU, Math.cos(u * TAU) * 0.08]),
+    bakeTrack(haloIdx, 'rotation', 2.4, 20, (u) => [Math.sin(u * TAU) * 0.12, -u * TAU, 0])
+  ]);
   return glb.buildGLB();
 }
 
@@ -659,20 +983,40 @@ function buildIceTower() {
   atlas.defineTile('frost_crystal', ({ fill, px }) => {
     fill('#38bdf8'); px(0, 0, 16, 5, '#e0f2fe'); px(3, 5, 6, 7, '#7dd3fc'); px(10, 9, 6, 7, '#0284c7');
   });
+  atlas.defineTile('snow_trim', ({ fill, px }) => {
+    fill('#e2f1fc'); px(0, 12, 16, 4, '#93c5fd'); px(2, 2, 6, 4, '#ffffff');
+  });
   const glb = new GLBModelBuilder('ice_tower', atlas);
-  const glowMat = glb.addEmissiveMaterial('frost_glow', [0.25, 0.8, 1.0]);
+  const glowMat = glb.addEmissiveMaterial('frost_glow', [0.28, 0.85, 1.0]);
   const base = glb.mesh(0);
-  base.addBox(0.96, 0.32, 0.96, 0, 0.16, 0, 'stone');
-  base.addBox(0.74, 1.12, 0.74, 0, 0.88, 0, 'frost_brick');
-  base.addBox(0.92, 0.18, 0.92, 0, 1.52, 0, 'frost_brick');
-  for (const [sx, sz] of [[-0.36, -0.36], [0.36, -0.36], [-0.36, 0.36], [0.36, 0.36]]) base.addBox(0.16, 0.44, 0.16, sx, 1.78, sz, 'frost_crystal');
+  // Tier 3 Glacial Frost Obelisk: snow-draped plinth, faceted ice-stone shaft & flared frost crown spikes!
+  base.addBox(1.00, 0.34, 1.00, 0, 0.17, 0, 'stone');
+  base.addBox(1.04, 0.08, 1.04, 0, 0.36, 0, 'snow_trim');
+  base.addBox(0.76, 1.12, 0.76, 0, 0.92, 0, 'frost_brick');
+  base.addBox(0.96, 0.18, 0.96, 0, 1.54, 0, 'snow_trim');
+  for (const [sx, sz, rx, rz] of [[-0.38, -0.38, -0.22, 0.22], [0.38, -0.38, -0.22, -0.22], [-0.38, 0.38, 0.22, 0.22], [0.38, 0.38, 0.22, -0.22]]) {
+    base.addBox(0.16, 0.50, 0.16, sx, 1.82, sz, 'frost_crystal', [rx, 0, rz]);
+  }
   const rootIdx = glb.addNode({ name: 'ice_tower_root', primitives: [base] });
+
+  // Orbiting miniature ice shard ring!
+  const shards = glb.mesh(glowMat);
+  for (let i = 0; i < 4; i++) {
+    const a = (i / 4) * TAU;
+    shards.addBox(0.12, 0.24, 0.12, Math.cos(a) * 0.44, 0, Math.sin(a) * 0.44, 'frost_crystal', [0.2, -a, 0.2]);
+  }
+  const shardIdx = glb.addNode({ name: 'frost_orbit', parent: rootIdx, translation: [0, 2.26, 0], primitives: [shards] });
+
   const cry = glb.mesh(glowMat);
-  cry.addBox(0.34, 0.62, 0.34, 0, 0, 0, 'frost_crystal');
-  cry.addBox(0.18, 0.22, 0.18, 0, 0.40, 0, 'frost_crystal');
-  cry.addBox(0.18, 0.22, 0.18, 0, -0.40, 0, 'frost_crystal');
-  const cryIdx = glb.addNode({ name: 'crystal', parent: rootIdx, translation: [0, 2.30, 0], primitives: [cry] });
-  addCrystalOrbitAnimation(glb, cryIdx, 2.30, 2.8);
+  cry.addBox(0.34, 0.64, 0.34, 0, 0, 0, 'frost_crystal');
+  cry.addBox(0.18, 0.24, 0.18, 0, 0.42, 0, 'frost_crystal');
+  cry.addBox(0.18, 0.24, 0.18, 0, -0.42, 0, 'frost_crystal');
+  const cryIdx = glb.addNode({ name: 'crystal', parent: rootIdx, translation: [0, 2.38, 0], primitives: [cry] });
+  glb.addAnimation('Idle', [
+    bakeTrack(cryIdx, 'translation', 2.8, 20, (u) => [0, 2.38 + Math.sin(u * TAU) * 0.13, 0]),
+    bakeTrack(cryIdx, 'rotation', 2.8, 20, (u) => [0, u * TAU, 0]),
+    bakeTrack(shardIdx, 'rotation', 2.8, 20, (u) => [Math.sin(u * TAU) * 0.14, -u * TAU * 2, 0])
+  ]);
   return glb.buildGLB();
 }
 
@@ -680,48 +1024,70 @@ function buildFireTower() {
   const atlas = new PixelAtlas(4, 16);
   addCommonTiles(atlas);
   atlas.defineTile('charred_brick', ({ fill, px }) => {
-    fill('#4a2424'); px(0, 0, 16, 1, '#1f0d0d'); px(0, 8, 16, 1, '#1f0d0d'); px(7, 0, 1, 8, '#1f0d0d'); px(3, 11, 5, 2, '#dc2626');
+    fill('#4a2424'); px(0, 0, 16, 1, '#1f0d0d'); px(0, 8, 16, 1, '#1f0d0d'); px(7, 0, 1, 8, '#1f0d0d'); px(3, 11, 5, 2, '#f97316');
   });
   atlas.defineTile('blaze', ({ fill, px }) => { fill('#ef4444'); px(2, 2, 12, 8, '#f97316'); px(4, 0, 8, 5, '#fde047'); });
   const glb = new GLBModelBuilder('fire_tower', atlas);
-  const glowMat = glb.addEmissiveMaterial('fire_glow', [1.0, 0.42, 0.08]);
+  const glowMat = glb.addEmissiveMaterial('fire_glow', [1.0, 0.46, 0.08]);
   const base = glb.mesh(0);
-  base.addBox(0.96, 0.32, 0.96, 0, 0.16, 0, 'obsidian');
+  // Tier 2 Forged-Iron Flame Brazier Tower: volcanic basalt + iron cage ribs + spiked cauldron + roaring blaze!
+  base.addBox(1.02, 0.34, 1.02, 0, 0.17, 0, 'obsidian');
   base.addBox(0.76, 1.12, 0.76, 0, 0.88, 0, 'charred_brick');
-  base.addBox(0.96, 0.22, 0.96, 0, 1.54, 0, 'obsidian');
-  base.addBox(0.74, 0.10, 0.74, 0, 1.66, 0, 'blaze');
-  const rootIdx = glb.addNode({ name: 'fire_tower_root', primitives: [base] });
+  // 4 forged iron buttress ribs climbing the tower corners
+  for (const [rx, rz] of [[-0.38, -0.38], [0.38, -0.38], [-0.38, 0.38], [0.38, 0.38]]) {
+    base.addBox(0.12, 1.24, 0.12, rx, 0.90, rz, 'iron');
+    base.addBox(0.10, 0.32, 0.10, rx * 1.22, 1.82, rz * 1.22, 'iron'); // forged iron cauldron horns
+  }
+  base.addBox(1.04, 0.24, 1.04, 0, 1.56, 0, 'obsidian');
+  const coalBed = glb.mesh(glowMat);
+  coalBed.addBox(0.78, 0.12, 0.78, 0, 1.70, 0, 'blaze');
+  const rootIdx = glb.addNode({ name: 'fire_tower_root', primitives: [base, coalBed] });
+
   const flame = glb.mesh(glowMat);
-  flame.addBox(0.46, 0.44, 0.46, 0, 0.22, 0, 'blaze');
-  flame.addBox(0.28, 0.36, 0.28, 0, 0.56, 0, 'blaze');
-  flame.addBox(0.14, 0.22, 0.14, 0, 0.82, 0, 'blaze');
-  const flameIdx = glb.addNode({ name: 'flame', parent: rootIdx, translation: [0, 1.68, 0], primitives: [flame] });
-  addFlameAnimation(glb, flameIdx, 0.64);
+  flame.addBox(0.50, 0.48, 0.50, 0, 0.24, 0, 'blaze');
+  flame.addBox(0.32, 0.40, 0.32, 0, 0.60, 0, 'blaze');
+  flame.addBox(0.16, 0.26, 0.16, 0, 0.88, 0, 'blaze');
+  const flameIdx = glb.addNode({ name: 'flame', parent: rootIdx, translation: [0, 1.72, 0], primitives: [flame] });
+  addFlameAnimation(glb, flameIdx, 0.62);
   return glb.buildGLB();
 }
 
 function buildTeslaTower() {
   const atlas = new PixelAtlas(4, 16);
   addCommonTiles(atlas);
+  atlas.defineTile('sand_stone', ({ fill, px, S }) => {
+    fill('#b8aa8f');
+    for (let y = 0; y < S; y += 4) {
+      px(0, y, S, 1, '#6e6351'); px(0, y + 1, S, 1, '#ded2b8');
+      for (let x = y % 8 === 0 ? 0 : 4; x < S; x += 8) px(x, y, 1, 4, '#6e6351');
+    }
+  });
   atlas.defineTile('copper', ({ fill, px }) => { fill('#d97706'); px(0, 0, 16, 4, '#fbbf24'); px(0, 12, 16, 4, '#78350f'); });
-  atlas.defineTile('plasma', ({ fill, px }) => { fill('#38bdf8'); px(2, 2, 12, 12, '#7dd3fc'); px(5, 5, 6, 6, '#ffffff'); });
+  atlas.defineTile('plasma', ({ fill, px }) => { fill('#22d3ee'); px(2, 2, 12, 12, '#a5f3fc'); px(5, 5, 6, 6, '#ffffff'); });
   const glb = new GLBModelBuilder('tesla_tower', atlas);
-  const glowMat = glb.addEmissiveMaterial('tesla_glow', [0.35, 0.85, 1.0]);
+  const glowMat = glb.addEmissiveMaterial('tesla_glow', [0.22, 0.88, 1.0]);
   const base = glb.mesh(0);
-  base.addBox(0.96, 0.34, 0.96, 0, 0.17, 0, 'dark_stone');
-  base.addBox(0.72, 1.06, 0.72, 0, 0.87, 0, 'iron');
-  base.addBox(0.86, 0.16, 0.86, 0, 1.48, 0, 'obsidian');
-  base.addBox(0.18, 0.96, 0.18, 0, 2.02, 0, 'iron');
-  base.addBox(0.72, 0.10, 0.72, 0, 1.78, 0, 'copper');
-  base.addBox(0.58, 0.10, 0.58, 0, 2.04, 0, 'copper');
-  base.addBox(0.44, 0.10, 0.44, 0, 2.28, 0, 'copper');
+  // Tier 3 Arcane-Copper Aether Spire: medieval stone pedestal + iron rune shaft + 3 forged copper coils + aether orb!
+  base.addBox(1.02, 0.34, 1.02, 0, 0.17, 0, 'sand_stone');
+  base.addBox(0.74, 1.08, 0.74, 0, 0.88, 0, 'dark_stone');
+  // 4 medieval copper-capped insulator pylons around the collar
+  for (const [px2, pz2] of [[-0.40, -0.40], [0.40, -0.40], [-0.40, 0.40], [0.40, 0.40]]) {
+    base.addBox(0.14, 0.44, 0.14, px2, 1.56, pz2, 'iron');
+    base.addBox(0.18, 0.10, 0.18, px2, 1.80, pz2, 'copper');
+  }
+  base.addBox(0.92, 0.18, 0.92, 0, 1.48, 0, 'obsidian');
+  base.addBox(0.20, 1.04, 0.20, 0, 2.04, 0, 'iron');
+  // 3 graduated forged copper induction coils
+  base.addBox(0.76, 0.11, 0.76, 0, 1.78, 0, 'copper');
+  base.addBox(0.60, 0.11, 0.60, 0, 2.06, 0, 'copper');
+  base.addBox(0.46, 0.11, 0.46, 0, 2.32, 0, 'copper');
   const rootIdx = glb.addNode({ name: 'tesla_tower_root', primitives: [base] });
 
   const orb = glb.mesh(glowMat);
   orb.addBox(0.36, 0.36, 0.36, 0, 0, 0, 'plasma');
-  orb.addBox(0.46, 0.14, 0.14, 0, 0, 0, 'plasma');
-  orb.addBox(0.14, 0.14, 0.46, 0, 0, 0, 'plasma');
-  const orbIdx = glb.addNode({ name: 'anim', parent: rootIdx, translation: [0, 2.66, 0], primitives: [orb] });
+  orb.addBox(0.54, 0.12, 0.12, 0, 0, 0, 'plasma');
+  orb.addBox(0.12, 0.12, 0.54, 0, 0, 0, 'plasma');
+  const orbIdx = glb.addNode({ name: 'anim', parent: rootIdx, translation: [0, 2.72, 0], primitives: [orb] });
   glb.addAnimation('Idle', [
     bakeTrack(orbIdx, 'rotation', 1.4, 20, (u) => [u * TAU, u * TAU * 2, 0]),
     bakeTrack(orbIdx, 'scale', 1.4, 20, (u) => {
@@ -1441,11 +1807,19 @@ const BOSS_ANIMS = { idle: 'Idle', patrol: 'Idle', chase: 'Chase', attack: 'Atta
 const IDLE_ONLY = { idle: 'Idle' };
 
 const CATALOG = [
-  // 4 Hero Classes (8 clips each)
+  // 12 Hero Classes (8 smooth clips each: 4 Classic + 4 Mid + 4 Mythic TD Heroes!)
   { key: 'player_ranger', file: 'ranger.glb', animations: HERO_ANIMS, build: () => buildHeroClass('ranger') },
   { key: 'player_knight', file: 'knight.glb', animations: HERO_ANIMS, build: () => buildHeroClass('knight') },
   { key: 'player_mage', file: 'mage.glb', animations: HERO_ANIMS, build: () => buildHeroClass('mage') },
   { key: 'player_builder', file: 'builder.glb', animations: HERO_ANIMS, build: () => buildHeroClass('builder') },
+  { key: 'player_samurai', file: 'samurai.glb', animations: HERO_ANIMS, build: () => buildHeroClass('samurai') },
+  { key: 'player_paladin', file: 'paladin.glb', animations: HERO_ANIMS, build: () => buildHeroClass('paladin') },
+  { key: 'player_tamer', file: 'tamer.glb', animations: HERO_ANIMS, build: () => buildHeroClass('tamer') },
+  { key: 'player_alchemist', file: 'alchemist.glb', animations: HERO_ANIMS, build: () => buildHeroClass('alchemist') },
+  { key: 'player_engineer', file: 'engineer.glb', animations: HERO_ANIMS, build: () => buildHeroClass('engineer') },
+  { key: 'player_necromancer', file: 'necromancer.glb', animations: HERO_ANIMS, build: () => buildHeroClass('necromancer') },
+  { key: 'player_dragoon', file: 'dragoon.glb', animations: HERO_ANIMS, build: () => buildHeroClass('dragoon') },
+  { key: 'player_valkyrie', file: 'valkyrie.glb', animations: HERO_ANIMS, build: () => buildHeroClass('valkyrie') },
 
   // 16 Base Buildings & Towers (all animated!)
   { key: 'building_wooden_wall', file: 'wooden_wall.glb', animations: IDLE_ONLY, build: buildWoodenWall },
@@ -1523,14 +1897,11 @@ if (process.argv.includes('--sync-manifest')) {
   let existing = { textures: {}, icons: {}, audio: {} };
   try { existing = JSON.parse(fs.readFileSync(MANIFEST_PATH, 'utf8')); } catch {}
   const updated = {
-    note: 'Seluruh 54 model 3D voxel .glb (4 Hero 8-klip, 16 Bangunan & Tower, 20 Monster & Boss 4-klip, 14 Resource Alam) semuanya beranimasi glTF halus! Jalankan `npm run generate:models` setelah edit generator.',
-    models: manifestModels,
-    textures: existing.textures || {},
-    icons: existing.icons || {},
-    audio: existing.audio || {}
+    ...existing,
+    models: manifestModels
   };
   fs.writeFileSync(MANIFEST_PATH, `${JSON.stringify(updated, null, 2)}\n`, 'utf8');
-  console.log(`Synced ${Object.keys(manifestModels).length} animated entries to manifest.json`);
+  console.log(`Synced ${Object.keys(manifestModels).length} animated model entries to manifest.json (preserved textures/tilesets/ui/bumpMaps)`);
 }
 
 console.log(`Generated ${CATALOG.length} animated pixel-art voxel .glb models (${(totalBytes / 1024).toFixed(1)} KB total) in ${OUT_DIR}`);

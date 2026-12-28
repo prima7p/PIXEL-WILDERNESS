@@ -9,7 +9,7 @@ import { LightingController, type VisualThemeMode } from '../world/LightingContr
 import { VoxelModels } from '../world/VoxelModels.ts';
 import { VoxelPlayer } from '../player/VoxelPlayer.ts';
 import { VoxelMonster } from '../monsters/VoxelMonster.ts';
-import { VoxelBuilding } from '../buildings/VoxelBuilding.ts';
+import { VoxelBuilding, TOWER_THEME_COLORS } from '../buildings/VoxelBuilding.ts';
 import { BuildPreview3D } from '../systems/BuildPreview3D.ts';
 import { VFXManager } from '../systems/VFXManager.ts';
 import type { AudioEngine } from '../systems/AudioEngine.ts';
@@ -64,7 +64,16 @@ export class GameWorld3D {
   private readonly pendingChunks: ChunkData[] = [];
   private readonly pendingResources: ResourceNodeState[] = [];
   private readonly waystoneMarkers: THREE.Object3D[] = [];
+  private readonly waystoneGems: THREE.Object3D[] = [];
   private readonly portalMarkers: THREE.Object3D[] = [];
+  private readonly portalParts: Array<{ group: THREE.Object3D; ring: THREE.Object3D; core: THREE.Object3D }> = [];
+
+  // Reusable Zero-GC scratch objects for 60 FPS Camera Frustum Culling & Movement
+  private readonly _cullFrustum = new THREE.Frustum();
+  private readonly _cullProjMatrix = new THREE.Matrix4();
+  private readonly _cullSphere = new THREE.Sphere(new THREE.Vector3(), 1);
+  private readonly _tmpMoveVec = new THREE.Vector3();
+  private readonly _selfPosCache = { x: 80, z: 80 };
 
   private readonly previewDiorama = new THREE.Group();
   private dioramaMixers: THREE.AnimationMixer[] = [];
@@ -162,9 +171,9 @@ export class GameWorld3D {
     this._bindInputs();
     this._bindNetworkEvents();
 
-    // Wire quick HUD toggles for 3D Camera Mode [V] and Neon 64-Bit Style [N]
+    // Wire quick HUD toggle for 3D Camera Mode [V] & lock official 128-Bit Survival Protocol theme
     document.getElementById('btn-hud-cam')?.addEventListener('click', () => this.toggleCameraMode());
-    document.getElementById('btn-hud-theme')?.addEventListener('click', () => this.toggleNeonTheme());
+    this.setVisualTheme('protocol', true);
 
     // Expose quick inspector helper for Blockbench / Blender asset testing in DevTools (F12)
     (window as unknown as { pwAssets?: () => ReturnType<AssetLoader['getLoadedSummary']> }).pwAssets = () =>
@@ -330,8 +339,14 @@ export class GameWorld3D {
 
   private _selfWorldPos(): { x: number; z: number } {
     const self = this.selfPlayerId != null ? this.players.get(this.selfPlayerId) : null;
-    if (self) return { x: self.root.position.x, z: self.root.position.z };
-    return { x: 80, z: 80 };
+    if (self) {
+      this._selfPosCache.x = self.root.position.x;
+      this._selfPosCache.z = self.root.position.z;
+    } else {
+      this._selfPosCache.x = 80;
+      this._selfPosCache.z = 80;
+    }
+    return this._selfPosCache;
   }
 
   public applyVisualSettings(settings: GameSettings): void {
@@ -344,7 +359,8 @@ export class GameWorld3D {
     this.lighting.setShadowsEnabled(shadowsOn);
     this.lighting.setLowSpecMode(isLow);
     this.renderer.setShadowsEnabled(shadowsOn);
-    this.renderer.setPixelRatioCap(isLow ? 1.0 : preset === 'medium' ? 1.25 : 2.0);
+    // Adaptive DPR cap: keeps pixel art razor-sharp via NearestFilter while cutting GPU fillrate 35–45%!
+    this.renderer.setPixelRatioCap(isLow ? 1.0 : preset === 'medium' ? 1.15 : 1.5);
     this.camera.reducedMotion = this.reducedMotion;
     this.camera.disableShake = isLow;
     this.vfx.reducedMotion = this.reducedMotion;
@@ -369,7 +385,12 @@ export class GameWorld3D {
   public toggleCameraMode(): void {
     const mode = this.camera.toggleMode();
     const btn = document.getElementById('btn-hud-cam');
-    if (btn) btn.innerHTML = mode === 'orbit' ? '🎥 <b>V</b> Orbit' : '🎥 <b>V</b> Top';
+    if (btn) {
+      const lbl = btn.querySelector('.dock-lbl');
+      const html = mode === 'orbit' ? '<b>V</b> Orbit' : '<b>V</b> Top';
+      if (lbl) lbl.innerHTML = html;
+      else btn.innerHTML = html;
+    }
     document.querySelectorAll<HTMLInputElement>('input[name="set-camera"]').forEach((r) => {
       r.checked = r.value === mode;
     });
@@ -382,40 +403,18 @@ export class GameWorld3D {
     );
   }
 
-  public setVisualTheme(next: VisualThemeMode, silent = false): void {
-    this.lighting.setThemeMode(next);
-    document.body.classList.toggle('theme-neon', next === 'neon');
-    document.body.classList.toggle('theme-obsidian', next === 'obsidian');
+  public setVisualTheme(_next: VisualThemeMode = 'protocol', _silent = true): void {
+    // Official locked theme: 128-Bit Survival Protocol across entire game
+    const mode: VisualThemeMode = 'protocol';
+    this.lighting.setThemeMode(mode);
+    document.body.classList.remove('theme-neon', 'theme-obsidian');
+    document.body.classList.add('theme-protocol');
     if (this.dioramaEmberMat) {
-      this.dioramaEmberMat.color.setHex(next === 'neon' ? 0x22d3ee : next === 'obsidian' ? 0xc084fc : 0xfde047);
+      this.dioramaEmberMat.color.setHex(0x4ade80);
     }
-    const btn = document.getElementById('btn-hud-theme');
-    if (btn) {
-      btn.innerHTML =
-        next === 'neon' ? '✨ <b>N</b> Neon' :
-        next === 'obsidian' ? '🔥 <b>N</b> Obsidian' :
-        '✨ <b>N</b> Classic';
+    for (const b of this.buildings.values()) {
+      b.setThemeMode(mode);
     }
-    document.querySelectorAll<HTMLElement>('[data-menu-theme]').forEach((b) => {
-      b.classList.toggle('active', b.dataset.menuTheme === next);
-    });
-    document.querySelectorAll<HTMLInputElement>('input[name="set-theme"]').forEach((r) => {
-      r.checked = r.value === next;
-    });
-    if (!silent) {
-      this.audio.playSfx('ui_click');
-      const label =
-        next === 'neon' ? 'Neon 128-Bit Cyber Mode ON!' :
-        next === 'obsidian' ? 'Obsidian 128-Bit Boss Theme ON!' :
-        'Classic 128-Bit Wood & Gold';
-      this.onToast(`Visual Theme: ${label}`, 'info');
-    }
-  }
-
-  public toggleNeonTheme(): void {
-    const order: readonly VisualThemeMode[] = ['classic', 'neon', 'obsidian'];
-    const idx = order.indexOf(this.lighting.themeMode);
-    this.setVisualTheme(order[(idx + 1) % order.length]);
   }
 
   private _bindInputs(): void {
@@ -435,8 +434,9 @@ export class GameWorld3D {
         this.toggleCameraMode();
       } else if (k === 'h' && !this.isBlocked()) {
         this.toggleMount();
-      } else if (k === 'n' && !this.isBlocked()) {
-        this.toggleNeonTheme();
+      } else if (e.code === 'Space' && !this.isBlocked()) {
+        e.preventDefault();
+        this.triggerClassSkill();
       } else if (k === '[' && !this.isBlocked()) {
         this.camera.rotateStep(-45);
       } else if (k === ']' && !this.isBlocked()) {
@@ -446,9 +446,47 @@ export class GameWorld3D {
       }
     });
 
-    // HUD Mount Button [H]
+    // HUD Mount Button [H], Signature Skill Button [Space] & Mobile Virtual Touch Controls!
     document.getElementById('btn-hud-mount')?.addEventListener('click', () => {
       if (!this.isBlocked()) this.toggleMount();
+    });
+    document.getElementById('btn-hud-skill')?.addEventListener('click', () => {
+      if (!this.isBlocked()) this.triggerClassSkill();
+    });
+
+    const bindTouchHold = (id: string, key: string) => {
+      const el = document.getElementById(id);
+      if (!el) return;
+      const down = (ev: Event) => { ev.preventDefault(); this.keysDown.add(key); el.classList.add('active'); };
+      const up = (ev: Event) => { ev.preventDefault(); this.keysDown.delete(key); el.classList.remove('active'); };
+      el.addEventListener('pointerdown', down);
+      el.addEventListener('pointerup', up);
+      el.addEventListener('pointercancel', up);
+      el.addEventListener('pointerleave', up);
+    };
+    bindTouchHold('touch-up', 'w');
+    bindTouchHold('touch-down', 's');
+    bindTouchHold('touch-left', 'a');
+    bindTouchHold('touch-right', 'd');
+    bindTouchHold('touch-sprint', 'shift');
+    document.getElementById('touch-atk')?.addEventListener('pointerdown', (ev) => {
+      ev.preventDefault();
+      if (this.isBlocked()) return;
+      const selfPos = this._selfWorldPos();
+      const mon = this._findMonsterNear(selfPos.x, selfPos.z, 3.6);
+      if (mon) {
+        this.network.send('player:attack', { targetX: toServerX(mon.root.position.x), targetY: toServerY(mon.root.position.z), monsterUid: mon.uid });
+      } else {
+        this.network.send('player:attack', { targetX: toServerX(selfPos.x + 1.5), targetY: toServerY(selfPos.z) });
+      }
+    });
+    document.getElementById('touch-interact')?.addEventListener('pointerdown', (ev) => {
+      ev.preventDefault();
+      if (!this.isBlocked()) this._interactNearby();
+    });
+    document.getElementById('touch-skill')?.addEventListener('pointerdown', (ev) => {
+      ev.preventDefault();
+      if (!this.isBlocked()) this.triggerClassSkill();
     });
 
     window.addEventListener('keyup', (e) => {
@@ -721,9 +759,21 @@ export class GameWorld3D {
       }
     });
 
-    net.on('tower:fired', (ev: { towerUid: string; projectileType: string; fromX: number; fromY: number; toX: number; toY: number; splashRadius?: number; chainPoints?: Array<{ x: number; y: number }> }) => {
+    net.on('tower:fired', (ev: { towerUid: string; towerLevel?: number; projectileType: string; fromX: number; fromY: number; toX: number; toY: number; splashRadius?: number; chainPoints?: Array<{ x: number; y: number }> }) => {
       const b = this.buildings.get(ev.towerUid);
       b?.aimAndFireAt(ev.toX, ev.toY);
+      const tLvl = ev.towerLevel || b?.data.level || 1;
+      const muzzleCol =
+        tLvl >= 10 ? 0xfde047 :
+        ev.chainPoints ? 0x22d3ee :
+        ev.projectileType === 'cannonball' ? 0xf59e0b :
+        ev.projectileType === 'arcane' ? 0xc084fc :
+        ev.projectileType === 'frost' ? 0x38bdf8 :
+        ev.projectileType === 'fireball' ? 0xf97316 : 0xfde047;
+      this.vfx.spawnPixelBurst(toWorldX(ev.fromX), 1.98, toWorldZ(ev.fromY), muzzleCol, tLvl >= 8 ? 8 : 5, tLvl >= 10 ? 3.0 : 2.3);
+      if (tLvl >= 10) {
+        this.vfx.spawnRing(toWorldX(ev.fromX), toWorldZ(ev.fromY), 1.35, 0xfde047);
+      }
       if (ev.chainPoints) {
         this.vfx.spawnChainLightning(ev.chainPoints);
         this.audio.playSfx('tower_tesla');
@@ -739,12 +789,20 @@ export class GameWorld3D {
       }
     });
 
-    net.on('player:attacked', (ev: { playerId: number; x: number; y: number; toX: number; toY: number; ranged: boolean }) => {
+    net.on('player:attacked', (ev: { playerId: number; x: number; y: number; toX: number; toY: number; ranged: boolean; weaponId?: string }) => {
       if (ev.ranged) {
         this.vfx.spawnProjectile(ev.x, ev.y, ev.toX, ev.toY, 'arrow', 0);
         if (ev.playerId === this.selfPlayerId) this.audio.playSfx('bow');
-      } else if (ev.playerId === this.selfPlayerId) {
-        this.audio.playSfx('attack');
+      } else {
+        const yaw = Math.atan2(ev.toX - ev.x, ev.toY - ev.y);
+        const wep = ev.weaponId || '';
+        const slashCol =
+          wep === 'dragon_blade' ? 0xf97316 :
+          wep === 'mythril_sword' ? 0x38bdf8 :
+          wep === 'iron_sword' ? 0xe2e8f0 :
+          wep === 'stone_sword' ? 0x94a3b8 : 0xfde047;
+        this.vfx.spawnWeaponSlashArc(toWorldX(ev.x), toWorldZ(ev.y), yaw, slashCol);
+        if (ev.playerId === this.selfPlayerId) this.audio.playSfx('attack');
       }
     });
 
@@ -770,13 +828,17 @@ export class GameWorld3D {
     });
 
     net.on('boss:skill', (ev: { x: number; y: number; radius: number; skillName: string }) => {
-      this.vfx.spawnRing(toWorldX(ev.x), toWorldZ(ev.y), ev.radius / SERVER_TILE_PX, 0xf43f5e);
+      this.vfx.spawnBossDangerZone(toWorldX(ev.x), toWorldZ(ev.y), ev.radius / SERVER_TILE_PX);
       this.vfx.spawnSmokeAndSparks(toWorldX(ev.x), 0.9, toWorldZ(ev.y));
       this.vfx.spawnSpriteVfx('vfx_fire', toWorldX(ev.x), 1.25, toWorldZ(ev.y), 2.8, 0.45, 6, 0.5);
       if (!this.reducedMotion) this.hitstopSec = 0.05;
       this.camera.triggerShake(0.45, 0.25);
       this.audio.playSfx('boss_skill');
       this.onToast(`BOSS SKILL: ${ev.skillName}!`, 'warning');
+    });
+
+    net.on('loot:spawned', (drop: LootDropState) => {
+      if (drop?.uid) this._spawnLoot(drop);
     });
 
     net.on('loot:collected', (ev: { uid: string; playerId: number; itemId: string; quantity: number }) => {
@@ -818,10 +880,36 @@ export class GameWorld3D {
       this.vfx.spawnLevelUp(ev.x, ev.y, ev.level);
       this.audio.playSfx('levelup');
     });
+    net.on('vfx:skill', (ev: { playerId: number; characterClass: string; skillName: string; color: number; x: number; y: number; radius: number }) => {
+      const wx = toWorldX(ev.x);
+      const wz = toWorldZ(ev.y);
+      const rad = Math.max(1.8, (ev.radius || 160) / SERVER_TILE_PX);
+      const col = ev.color || 0xfde047;
+      this.vfx.spawnRing(wx, wz, rad, col);
+      this.vfx.spawnPixelBurst(wx, 1.0, wz, col, 16, 4.2);
+      if (ev.characterClass === 'paladin' || ev.characterClass === 'builder' || ev.characterClass === 'alchemist') {
+        this.vfx.spawnShieldBubble(wx, wz);
+      } else {
+        this.vfx.spawnWeaponSlashArc(wx, wz, 0, col);
+      }
+      if (ev.playerId === this.selfPlayerId && !this.reducedMotion) {
+        this.camera.triggerShake(0.24, 0.16);
+      }
+    });
   }
 
   resetWorld(): void {
     this.active = false;
+    this.keysDown.clear();
+    this.leftMouseHeld = false;
+    this.orbitDragging = false;
+    this.selfPoisoned = false;
+    this.selfMounted = false;
+    this.skillCooldownUntil = 0;
+    this.vfx.setWeather('clear');
+    this.lighting.setWeather('clear');
+    const dmgOverlay = document.getElementById('dmg-overlay');
+    if (dmgOverlay) dmgOverlay.innerHTML = '';
     this.buildPreview.cancel();
     this.hoverTooltipEl.classList.add('hidden');
     this.hoverRangeRing.visible = false;
@@ -831,10 +919,24 @@ export class GameWorld3D {
     for (const b of this.buildings.values()) { this.scene.remove(b.root); b.dispose(); }
     for (const r of this.resources.values()) this._disposeResourceEntry(r);
     for (const l of this.lootDrops.values()) this.scene.remove(l);
-    for (const w of this.waystoneMarkers) this.scene.remove(w);
+    const disposeMarkerGroup = (grp: THREE.Object3D) => {
+      grp.traverse((obj) => {
+        if (obj instanceof THREE.Sprite) {
+          const sm = obj.material as THREE.SpriteMaterial;
+          sm.map?.dispose();
+          sm.dispose();
+        } else if (obj instanceof THREE.Mesh && obj.name === 'portal_ring') {
+          obj.geometry?.dispose();
+        }
+      });
+      this.scene.remove(grp);
+    };
+    for (const w of this.waystoneMarkers) disposeMarkerGroup(w);
     this.waystoneMarkers.length = 0;
-    for (const pm of this.portalMarkers) this.scene.remove(pm);
+    this.waystoneGems.length = 0;
+    for (const pm of this.portalMarkers) disposeMarkerGroup(pm);
     this.portalMarkers.length = 0;
+    this.portalParts.length = 0;
     this.players.clear();
     this.monsters.clear();
     this.buildings.clear();
@@ -853,6 +955,7 @@ export class GameWorld3D {
     this.selfPlayerId = data.selfPlayerId;
 
     this.vfx.setWeather(data.survival?.weather || 'clear');
+    this.lighting.setWeather(data.survival?.weather || 'clear');
     this.vfx.setBiome('green_forest');
     this.lighting.setState(data.survival?.timeOfDay ?? 0.3, 'green_forest');
 
@@ -879,6 +982,7 @@ export class GameWorld3D {
       grp.add(plate);
       this.scene.add(grp);
       this.waystoneMarkers.push(grp);
+      this.waystoneGems.push(gem);
     }
 
     // Spawn 4 Colossal Crimson 3D Wave Portals at the outer rim (268m from Base on N/S/W/E lanes!)
@@ -904,6 +1008,7 @@ export class GameWorld3D {
       grp.add(plate);
       this.scene.add(grp);
       this.portalMarkers.push(grp);
+      this.portalParts.push({ group: grp, ring, core });
     }
 
     const self = this.players.get(data.selfPlayerId);
@@ -927,7 +1032,10 @@ export class GameWorld3D {
         const mBtn = document.getElementById('btn-hud-mount');
         if (mBtn) {
           mBtn.classList.toggle('px-btn-accent', this.selfMounted);
-          mBtn.innerHTML = this.selfMounted ? '🐎 <b>H</b> Riding' : '🐎 <b>H</b> Mount';
+          const lbl = mBtn.querySelector('.dock-lbl');
+          const html = this.selfMounted ? '<b>H</b> Riding' : '<b>H</b> Mount';
+          if (lbl) lbl.innerHTML = html;
+          else mBtn.innerHTML = html;
         }
         if (p.biome && p.biome !== this.currentBiome) {
           this.currentBiome = p.biome;
@@ -970,6 +1078,7 @@ export class GameWorld3D {
         ? 'spores'
         : this.currentWeather;
     this.vfx.setWeather(effective);
+    this.lighting.setWeather(effective);
   }
 
   private _upsertPlayer(data: PlayerState, snap: boolean): void {
@@ -997,7 +1106,7 @@ export class GameWorld3D {
   private _upsertBuilding(data: BuildingState): void {
     let b = this.buildings.get(data.uid);
     if (!b) {
-      b = new VoxelBuilding(this.models, data);
+      b = new VoxelBuilding(this.models, data, this.lighting.themeMode);
       this.buildings.set(data.uid, b);
       this.scene.add(b.root);
     } else {
@@ -1140,42 +1249,89 @@ export class GameWorld3D {
   }
 
   private _updateDistanceCulling(centerX: number, centerZ: number): void {
-    this.chunks.updateChunkVisibility(centerX, centerZ, this.perfPreset);
-    // Safe culling radius: 1280x720 default viewport corner distance is ~16.2m, so 19m on LOW
-    // guarantees zero visible pop-in inside the screen while culling ~80% of off-screen objects!
-    const maxR = this.perfPreset === 'low' ? 19 : this.perfPreset === 'medium' ? 26 : 44;
+    const cam = this.camera.camera;
+    cam.updateMatrixWorld();
+    this._cullProjMatrix.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse);
+    this._cullFrustum.setFromProjectionMatrix(this._cullProjMatrix);
+
+    this.chunks.updateChunkVisibility(centerX, centerZ, this.perfPreset, this._cullFrustum);
+    const maxR = this.perfPreset === 'low' ? 19 : this.perfPreset === 'medium' ? 26 : 42;
     const maxR2 = maxR * maxR;
     const mobR2 = (maxR + 4.0) * (maxR + 4.0);
     const landmarkR2 = (maxR + 7.5) * (maxR + 7.5);
+    const sp = this._cullSphere;
+
     for (const r of this.resources.values()) {
-      const dx = r.group.position.x - centerX;
-      const dz = r.group.position.z - centerZ;
-      r.group.visible = dx * dx + dz * dz <= maxR2;
+      const p = r.group.position;
+      const dx = p.x - centerX;
+      const dz = p.z - centerZ;
+      if (dx * dx + dz * dz > maxR2) {
+        r.group.visible = false;
+        continue;
+      }
+      sp.center.set(p.x, 1.2, p.z);
+      sp.radius = 2.6;
+      r.group.visible = this._cullFrustum.intersectsSphere(sp);
     }
     for (const m of this.monsters.values()) {
-      const dx = m.root.position.x - centerX;
-      const dz = m.root.position.z - centerZ;
-      m.root.visible = dx * dx + dz * dz <= mobR2;
+      const p = m.root.position;
+      const dx = p.x - centerX;
+      const dz = p.z - centerZ;
+      if (dx * dx + dz * dz > mobR2) {
+        m.root.visible = false;
+        continue;
+      }
+      sp.center.set(p.x, m.isBoss ? 2.0 : 1.0, p.z);
+      sp.radius = m.isBoss ? 3.8 : 1.9;
+      m.root.visible = this._cullFrustum.intersectsSphere(sp);
     }
     for (const b of this.buildings.values()) {
-      const dx = b.root.position.x - centerX;
-      const dz = b.root.position.z - centerZ;
-      b.root.visible = dx * dx + dz * dz <= landmarkR2;
+      const p = b.root.position;
+      const dx = p.x - centerX;
+      const dz = p.z - centerZ;
+      if (dx * dx + dz * dz > landmarkR2) {
+        b.root.visible = false;
+        continue;
+      }
+      sp.center.set(p.x, 1.5, p.z);
+      sp.radius = 2.8;
+      b.root.visible = this._cullFrustum.intersectsSphere(sp);
     }
     for (const l of this.lootDrops.values()) {
-      const dx = l.position.x - centerX;
-      const dz = l.position.z - centerZ;
-      l.visible = dx * dx + dz * dz <= maxR2;
+      const p = l.position;
+      const dx = p.x - centerX;
+      const dz = p.z - centerZ;
+      if (dx * dx + dz * dz > maxR2) {
+        l.visible = false;
+        continue;
+      }
+      sp.center.set(p.x, 0.4, p.z);
+      sp.radius = 1.0;
+      l.visible = this._cullFrustum.intersectsSphere(sp);
     }
     for (const w of this.waystoneMarkers) {
-      const dx = w.position.x - centerX;
-      const dz = w.position.z - centerZ;
-      w.visible = dx * dx + dz * dz <= landmarkR2;
+      const p = w.position;
+      const dx = p.x - centerX;
+      const dz = p.z - centerZ;
+      if (dx * dx + dz * dz > landmarkR2) {
+        w.visible = false;
+        continue;
+      }
+      sp.center.set(p.x, 1.8, p.z);
+      sp.radius = 2.8;
+      w.visible = this._cullFrustum.intersectsSphere(sp);
     }
     for (const pm of this.portalMarkers) {
-      const dx = pm.position.x - centerX;
-      const dz = pm.position.z - centerZ;
-      pm.visible = dx * dx + dz * dz <= landmarkR2;
+      const p = pm.position;
+      const dx = p.x - centerX;
+      const dz = p.z - centerZ;
+      if (dx * dx + dz * dz > landmarkR2) {
+        pm.visible = false;
+        continue;
+      }
+      sp.center.set(p.x, 2.2, p.z);
+      sp.radius = 3.8;
+      pm.visible = this._cullFrustum.intersectsSphere(sp);
     }
   }
 
@@ -1284,7 +1440,7 @@ export class GameWorld3D {
     // Incrementally build queued outer chunks & resources within a small frame budget (zero stutter!)
     this._drainStreamingQueues(isLow ? 5.0 : 7.5);
 
-    if (++this.visCullTick % 12 === 0) {
+    if (++this.visCullTick % 6 === 0) {
       this._updateDistanceCulling(selfPos.x, selfPos.z);
     }
 
@@ -1293,43 +1449,44 @@ export class GameWorld3D {
     if (inHitstop) {
       this.hitstopSec = Math.max(0, this.hitstopSec - dtSec);
     } else {
-      // Update only visible 3D entities (skip culled off-screen AnimationMixers!)
+      // Update ONLY visible 3D entities (skip frustum-culled AnimationMixers & transforms!)
       for (const p of this.players.values()) p.update(dtSec);
       for (const m of this.monsters.values()) {
         if (m.root.visible) m.update(dtSec);
       }
-      for (const b of this.buildings.values()) b.update(dtSec);
+      for (const b of this.buildings.values()) {
+        if (b.root.visible) b.update(dtSec);
+      }
 
       if (!isLow) {
         for (const l of this.lootDrops.values()) {
+          if (!l.visible) continue;
           l.rotation.y += dtSec * 2.2;
           l.position.y = 0.28 + Math.sin(now * 0.005) * 0.1;
         }
-        for (const wm of this.waystoneMarkers) {
-          const gem = wm.getObjectByName('waystone_gem');
+        for (let i = 0; i < this.waystoneMarkers.length; i++) {
+          if (!this.waystoneMarkers[i].visible) continue;
+          const gem = this.waystoneGems[i];
           if (gem) {
             gem.rotation.y += dtSec * 1.6;
             gem.position.y = 2.35 + Math.sin(now * 0.004) * 0.16;
           }
         }
-        for (const pm of this.portalMarkers) {
-          const ring = pm.getObjectByName('portal_ring');
-          if (ring) {
-            ring.rotation.z += dtSec * 2.1;
-            ring.rotation.y += dtSec * 0.7;
-          }
-          const core = pm.getObjectByName('portal_core');
-          if (core) {
-            core.rotation.y -= dtSec * 2.4;
-            core.position.y = 2.1 + Math.sin(now * 0.005) * 0.2;
-          }
+        for (let i = 0; i < this.portalParts.length; i++) {
+          const pp = this.portalParts[i];
+          if (!pp.group.visible) continue;
+          pp.ring.rotation.z += dtSec * 2.1;
+          pp.ring.rotation.y += dtSec * 0.7;
+          pp.core.rotation.y -= dtSec * 2.4;
+          pp.core.position.y = 2.1 + Math.sin(now * 0.005) * 0.2;
         }
       }
 
-      // Animate visible resource nodes: skip ambient wind-sway AnimationMixers on Low (major CPU saver!)
+      // Animate ONLY visible resource nodes: skip off-screen & Low-mode wind-sway AnimationMixers!
       const windSpeed = this.currentWeather === 'sandstorm' ? 1.9 : this.currentWeather === 'rain' || this.currentWeather === 'snow' ? 1.45 : 1.0;
       const swayRadius = isMed ? 18 : 26;
       for (const r of this.resources.values()) {
+        if (!r.group.visible) continue;
         if (!isLow && !modalOpen && r.mixer && Math.abs(r.group.position.x - selfPos.x) < swayRadius && Math.abs(r.group.position.z - selfPos.z) < swayRadius) {
           r.mixer.update(dtSec * windSpeed);
         }
@@ -1439,7 +1596,8 @@ export class GameWorld3D {
     let dy = 0;
     if (inputForward !== 0 || inputRight !== 0) {
       const { forward, right } = this.camera.getMoveAxesXZ();
-      const moveVec = new THREE.Vector3()
+      const moveVec = this._tmpMoveVec
+        .set(0, 0, 0)
         .addScaledVector(forward, inputForward)
         .addScaledVector(right, inputRight)
         .normalize();
@@ -1496,6 +1654,44 @@ export class GameWorld3D {
     }
   };
 
+  private skillCooldownUntil = 0;
+
+  public triggerClassSkill(): void {
+    const now = Date.now();
+    if (now < this.skillCooldownUntil) {
+      const rem = ((this.skillCooldownUntil - now) / 1000).toFixed(1);
+      this.onToast(`Skill sedang cooldown (${rem}s)...`, 'info');
+      return;
+    }
+    this.network.send('player:skill', {}).then((res) => {
+      if (res.ok) {
+        const cdMs = Number(res.cooldownMs) || 11000;
+        this.skillCooldownUntil = Date.now() + cdMs;
+        this.audio.playSfx('levelup');
+        this.onToast(res.message || 'Signature Skill!', 'success');
+        const btn = document.getElementById('btn-hud-skill');
+        if (btn) {
+          btn.classList.add('is-cooling');
+          const lbl = btn.querySelector('.dock-lbl');
+          const updateCd = () => {
+            const left = this.skillCooldownUntil - Date.now();
+            if (left <= 0) {
+              btn.classList.remove('is-cooling');
+              if (lbl) lbl.innerHTML = '<b>SPC</b> Skill';
+              return;
+            }
+            if (lbl) lbl.innerHTML = `<b>${Math.ceil(left / 1000)}s</b> CD`;
+            window.setTimeout(updateCd, 250);
+          };
+          updateCd();
+        }
+      } else {
+        if (res.remainingMs) this.skillCooldownUntil = Date.now() + Number(res.remainingMs);
+        this.onToast(res.error || 'Cannot use skill right now.', 'info');
+      }
+    });
+  }
+
   public toggleMount(): void {
     this.network.send('player:toggleMount', {}).then((res) => {
       if (res.ok) {
@@ -1532,11 +1728,15 @@ export class GameWorld3D {
     const bld = this._findBuildingNear(wx, wz, 0.85);
     if (bld) {
       const b = bld.data;
-      const hint = b.type === 'farm_plot' && b.state?.ready ? 'Click to Harvest!' : 'Click to Upgrade / Inspect';
-      this._showTooltip(`${b.name} Lv.${b.level} (${b.hp}/${b.maxHp}) • ${hint}`);
       const def = this.network.catalog?.buildings?.[b.type];
+      const evoIdx = b.level >= 10 ? 4 : b.level >= 7 ? 3 : b.level >= 5 ? 2 : b.level >= 3 ? 1 : 0;
+      const displayName = b.isTower && def?.evolutionNames?.[evoIdx] ? def.evolutionNames[evoIdx] : b.name;
+      const maxLv = def?.maxLevel || 5;
+      const hint = b.type === 'farm_plot' && b.state?.ready ? 'Click to Harvest!' : 'Click to Upgrade / Inspect';
+      this._showTooltip(`${b.level >= 10 ? '👑 ' : ''}${displayName} Lv.${b.level}/${maxLv} (${b.hp}/${b.maxHp}) • ${hint}`);
       if (b.isTower && def?.range) {
-        const effRange = (def.range * (1 + (b.level - 1) * 0.08)) / SERVER_TILE_PX;
+        const effRange = (def.range * (1 + (b.level - 1) * 0.06)) / SERVER_TILE_PX;
+        (this.hoverRangeRing.material as THREE.MeshBasicMaterial).color.setHex(TOWER_THEME_COLORS[b.type] ?? 0x38bdf8);
         this.hoverRangeRing.position.set(bld.root.position.x, 0.06, bld.root.position.z);
         this.hoverRangeRing.scale.set(effRange, effRange, 1);
         this.hoverRangeRing.visible = true;

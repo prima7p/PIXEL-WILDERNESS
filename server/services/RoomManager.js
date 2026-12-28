@@ -1,6 +1,20 @@
 const crypto = require('crypto');
 const env = require('../config/env');
+const { CHARACTER_CLASSES, SKIN_COLORS } = require('../config/gameConfig');
 const WorldManager = require('./WorldManager');
+
+function sanitizeLabel(raw, fallback, maxLen = 32) {
+  const cleaned = String(raw || '').replace(/[<>"'&]/g, '').trim().slice(0, maxLen);
+  return cleaned || fallback;
+}
+
+function validClass(raw, fallback = 'ranger') {
+  return typeof raw === 'string' && Object.hasOwn(CHARACTER_CLASSES, raw) ? raw : fallback;
+}
+
+function validSkin(raw, fallback = 'emerald') {
+  return typeof raw === 'string' && SKIN_COLORS.some((s) => s.id === raw) ? raw : fallback;
+}
 
 /**
  * Manages Multiplayer Rooms, Lobbies, Host Controls, World Loading, and Reconnection.
@@ -11,6 +25,34 @@ class RoomManager {
     this.io = io;
     this.rooms = new Map(); // roomCode -> Room
     this.socketToRoom = new Map(); // socketId -> roomCode
+    this.userToSocket = new Map(); // userId -> socketId (prevents multi-tab concurrent room duplication!)
+    this.activeWorldIds = new Map(); // worldId -> roomCode (prevents concurrent same-world corruption!)
+  }
+
+  _detachUserPriorSocket(userId, currentSocketId) {
+    const prevSocketId = this.userToSocket.get(userId);
+    if (!prevSocketId || prevSocketId === currentSocketId) return;
+    const prevSock = this.io.sockets.sockets.get(prevSocketId);
+    if (prevSock) {
+      this.leaveRoom(prevSock);
+    } else {
+      // Stale/disconnected socket reference cleanup
+      const prevCode = this.socketToRoom.get(prevSocketId);
+      this.socketToRoom.delete(prevSocketId);
+      if (prevCode) {
+        const prevRoom = this.rooms.get(prevCode);
+        if (prevRoom) {
+          if (prevRoom.world) prevRoom.world.removePlayerBySocket(prevSocketId);
+          prevRoom.members.delete(userId);
+          if (prevRoom.members.size === 0) {
+            if (prevRoom.world) prevRoom.world.stop();
+            this.activeWorldIds.delete(prevRoom.worldRow.id);
+            this.rooms.delete(prevCode);
+          }
+        }
+      }
+      this.userToSocket.delete(userId);
+    }
   }
 
   _generateCode() {
@@ -23,25 +65,37 @@ class RoomManager {
   }
 
   createRoom(user, socket, options = {}) {
-    // Leave any existing room first
+    // Leave any existing room on this or any other tab/socket for this user first
     this.leaveRoom(socket);
+    this._detachUserPriorSocket(user.id, socket.id);
 
     const code = this._generateCode();
-    const roomName = String(options.name || `${user.username}'s Realm`).trim().slice(0, 32) || 'Wilderness Room';
-    const maxPlayers = Math.max(2, Math.min(env.MAX_PLAYERS_PER_ROOM, Number(options.maxPlayers) || 4));
-    const difficulty = ['easy', 'normal', 'hard'].includes(options.difficulty) ? options.difficulty : 'normal';
-    const dayLengthSec = Math.max(60, Math.min(3600, Number(options.dayLengthSec) || env.DEFAULT_DAY_LENGTH_SEC));
+    const roomName = sanitizeLabel(options.name, `${user.username}'s Realm`, 32);
+    const maxPlayers = Math.max(2, Math.min(env.MAX_PLAYERS_PER_ROOM, Math.floor(Number(options.maxPlayers) || 4)));
+    const difficulty = ['easy', 'normal', 'hard', 'extreme'].includes(options.difficulty) ? options.difficulty : 'normal';
+    const dayLengthSec = Math.max(60, Math.min(3600, Math.floor(Number(options.dayLengthSec) || env.DEFAULT_DAY_LENGTH_SEC)));
+    const startingLocation = String(options.startingLocation || 'shelter_center');
 
-    // Reuse an existing saved world if worldId provided, otherwise create a fresh seeded world
+    // Reuse an existing saved world ONLY if owned by user AND not already active in another room!
     let worldRow = null;
     if (options.worldId) {
-      worldRow = this.repo.getWorldById(Number(options.worldId));
+      const requested = this.repo.getWorldById(Number(options.worldId));
+      if (!requested) {
+        return { ok: false, error: 'Saved world not found.' };
+      }
+      if (requested.host_user_id && requested.host_user_id !== user.id) {
+        return { ok: false, error: 'You do not have permission to host this saved world.' };
+      }
+      if (this.activeWorldIds.has(requested.id)) {
+        return { ok: false, error: 'This saved world is already running in an active room.' };
+      }
+      worldRow = requested;
     }
     if (!worldRow) {
       const seed = Number.isFinite(Number(options.seed)) && Number(options.seed) !== 0
         ? Math.floor(Math.abs(Number(options.seed)))
         : crypto.randomInt(10000, 999999);
-      const worldName = String(options.worldName || roomName).slice(0, 32);
+      const worldName = sanitizeLabel(options.worldName, roomName, 32);
       worldRow = this.repo.createWorld({
         name: worldName,
         seed,
@@ -57,13 +111,14 @@ class RoomManager {
       hostUserId: user.id,
       maxPlayers,
       status: 'lobby', // 'lobby' | 'playing'
-      settings: { difficulty, dayLengthSec },
+      settings: { difficulty, dayLengthSec, startingLocation },
       members: new Map(), // userId -> { userId, socketId, username, displayName, characterClass, skinColor, ready }
       world: null,
       createdAt: Date.now()
     };
 
     this.rooms.set(code, room);
+    this.activeWorldIds.set(worldRow.id, code);
     this.repo.saveRoom({
       code,
       name: roomName,
@@ -102,10 +157,16 @@ class RoomManager {
       return { ok: false, error: `Room is full (${room.maxPlayers}/${room.maxPlayers} players).` };
     }
 
-    // Leave prior room if different
+    // Leave prior room on this socket OR any other tab/socket belonging to the same user
     const currentRoomCode = this.socketToRoom.get(socket.id);
     if (currentRoomCode && currentRoomCode !== code) {
       this.leaveRoom(socket);
+    }
+    this._detachUserPriorSocket(user.id, socket.id);
+
+    // Re-check room existence in case detaching prior socket closed an empty room
+    if (!this.rooms.has(code)) {
+      return { ok: false, error: `Room "${code}" is no longer available.` };
     }
 
     const dbPlayer = this.repo.getOrCreatePlayer(user.id, { name: user.username });
@@ -114,14 +175,15 @@ class RoomManager {
       playerId: dbPlayer.id,
       socketId: socket.id,
       username: user.username,
-      displayName: String(options.displayName || dbPlayer.name || user.username).trim().slice(0, 20),
-      characterClass: options.characterClass || dbPlayer.characterClass || 'ranger',
-      skinColor: options.skinColor || dbPlayer.skinColor || 'emerald',
+      displayName: sanitizeLabel(options.displayName || dbPlayer.name, user.username, 20),
+      characterClass: validClass(options.characterClass, validClass(dbPlayer.characterClass, 'ranger')),
+      skinColor: validSkin(options.skinColor, validSkin(dbPlayer.skinColor, 'emerald')),
       ready: true
     };
 
     room.members.set(user.id, member);
     this.socketToRoom.set(socket.id, code);
+    this.userToSocket.set(user.id, socket.id);
     socket.join(code);
 
     // If game is already running, immediately drop player into the authoritative WorldManager!
@@ -186,7 +248,7 @@ class RoomManager {
       return { ok: false, error: 'Only the host can change room settings.' };
     }
 
-    if (['easy', 'normal', 'hard'].includes(newSettings.difficulty)) {
+    if (['easy', 'normal', 'hard', 'extreme'].includes(newSettings.difficulty)) {
       room.settings.difficulty = newSettings.difficulty;
     }
     if (Number.isFinite(Number(newSettings.dayLengthSec))) {
@@ -195,7 +257,7 @@ class RoomManager {
     if (Number.isFinite(Number(newSettings.maxPlayers))) {
       room.maxPlayers = Math.max(
         Math.max(2, room.members.size),
-        Math.min(env.MAX_PLAYERS_PER_ROOM, Number(newSettings.maxPlayers))
+        Math.min(env.MAX_PLAYERS_PER_ROOM, Math.floor(Number(newSettings.maxPlayers)))
       );
     }
 
@@ -224,10 +286,11 @@ class RoomManager {
     if (room.hostUserId !== hostUserId) {
       return { ok: false, error: 'Only the host can kick players.' };
     }
-    if (targetUserId === hostUserId) {
+    const targetId = Number(targetUserId);
+    if (!Number.isInteger(targetId) || targetId === hostUserId) {
       return { ok: false, error: 'Host cannot kick themselves.' };
     }
-    const target = room.members.get(Number(targetUserId));
+    const target = room.members.get(targetId);
     if (!target) return { ok: false, error: 'Player not found in room.' };
 
     const targetSock = this.io.sockets.sockets.get(target.socketId);
@@ -235,6 +298,11 @@ class RoomManager {
       targetSock.emit('room:kicked', { reason: 'Removed from room by host.' });
       this.leaveRoom(targetSock);
     } else {
+      if (room.world) room.world.removePlayerBySocket(target.socketId);
+      this.socketToRoom.delete(target.socketId);
+      if (this.userToSocket.get(target.userId) === target.socketId) {
+        this.userToSocket.delete(target.userId);
+      }
       room.members.delete(target.userId);
       this.broadcastRoomState(room);
     }
@@ -259,6 +327,9 @@ class RoomManager {
     for (const [uid, m] of room.members.entries()) {
       if (m.socketId === socket.id) {
         room.members.delete(uid);
+        if (this.userToSocket.get(uid) === socket.id) {
+          this.userToSocket.delete(uid);
+        }
         removedUserId = uid;
         break;
       }
@@ -268,7 +339,19 @@ class RoomManager {
       if (room.world) {
         room.world.stop();
       }
+      this.activeWorldIds.delete(room.worldRow.id);
       this.rooms.delete(code);
+      try {
+        this.repo.saveRoom({
+          code: room.code,
+          name: room.name,
+          worldId: room.worldRow.id,
+          hostUserId: room.hostUserId,
+          maxPlayers: room.maxPlayers,
+          status: 'closed',
+          settings: room.settings
+        });
+      } catch {}
       return;
     }
 
@@ -276,6 +359,15 @@ class RoomManager {
     if (removedUserId === room.hostUserId) {
       const nextHost = room.members.values().next().value;
       room.hostUserId = nextHost.userId;
+      this.repo.saveRoom({
+        code: room.code,
+        name: room.name,
+        worldId: room.worldRow.id,
+        hostUserId: room.hostUserId,
+        maxPlayers: room.maxPlayers,
+        status: room.status,
+        settings: room.settings
+      });
       this.io.to(code).emit('world:announcement', {
         text: `${nextHost.displayName} is now the Room Host.`,
         type: 'info'
@@ -338,6 +430,9 @@ class RoomManager {
       if (room.world) room.world.stop();
     }
     this.rooms.clear();
+    this.activeWorldIds.clear();
+    this.userToSocket.clear();
+    this.socketToRoom.clear();
   }
 }
 

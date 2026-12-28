@@ -55,9 +55,10 @@ export class HUDController {
     const tileColors = {
       0: '#499946', 1: '#327035', 2: '#236cb0', 3: '#e3be6d', 4: '#2aa4b8',
       5: '#dcecf7', 6: '#85ccf0', 7: '#415238', 8: '#68a621', 9: '#4d4161',
-      10: '#1c1726', 11: '#7a3348', 12: '#b0a898'
+      10: '#1c1726', 11: '#7a3348', 12: '#b0a898',
+      13: '#643a8a', 14: '#b8e4fc', 15: '#3d1e1c', 16: '#48b068'
     };
-    const gridSize = overview.terrainSize || overview.mapTiles || 160;
+    const gridSize = overview.terrainSize || overview.mapTiles || 1024;
     const off = document.createElement('canvas');
     off.width = gridSize;
     off.height = gridSize;

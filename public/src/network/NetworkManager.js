@@ -64,6 +64,7 @@ export class NetworkManager {
     this.token = null;
     this.user = null;
     this.playerProfile = null;
+    this.currentRoom = null;
     sessionStorage.removeItem('pw_token');
     localStorage.removeItem('pw_token');
     if (this.socket) {
@@ -192,11 +193,13 @@ export class NetworkManager {
         'player:left',
         'monster:died',
         'boss:skill',
+        'loot:spawned',
         'loot:collected',
         'loot:removed',
         'vfx:hit',
         'vfx:heal',
         'vfx:levelup',
+        'vfx:skill',
         'chat:message'
       ];
 

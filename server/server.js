@@ -24,12 +24,19 @@ function createGameServer(options = {}) {
   const repo = new GameRepository(db);
 
   const app = express();
+  app.disable('x-powered-by');
   app.use(express.json({ limit: '1mb' }));
 
-  // Basic security headers
+  // Security hardening headers
   app.use((_req, res, next) => {
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('X-Frame-Options', 'SAMEORIGIN');
+    res.setHeader('Referrer-Policy', 'no-referrer');
+    res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
+    res.setHeader(
+      'Content-Security-Policy',
+      "default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob:; connect-src 'self' ws: wss: blob:; worker-src 'self' blob:; frame-ancestors 'self'"
+    );
     next();
   });
 
@@ -58,6 +65,9 @@ function createGameServer(options = {}) {
       uptimeSec: Math.round(process.uptime())
     });
   });
+  app.use('/api/*', (_req, res) => {
+    res.status(404).json({ error: 'API endpoint not found.' });
+  });
 
   // Frontend static files: serve built 3D Voxel client at / and preserve classic 2D client at /2d
   const clientDistDir = path.resolve(__dirname, '../client/dist');
@@ -79,6 +89,15 @@ function createGameServer(options = {}) {
       return res.sendFile(path.join(clientDistDir, 'index.html'));
     }
     res.sendFile(path.join(publicDir, 'index.html'));
+  });
+
+  // Global Express JSON error handler (prevents leaking stack traces / HTML on malformed JSON!)
+  app.use((err, _req, res, _next) => {
+    if (err && (err.type === 'entity.parse.failed' || err instanceof SyntaxError)) {
+      return res.status(400).json({ error: 'Invalid JSON request payload.' });
+    }
+    console.error('[Server Error]', err?.message || err);
+    return res.status(500).json({ error: 'Internal server error.' });
   });
 
   function close() {
@@ -115,9 +134,14 @@ if (require.main === module) {
     console.log(`==============================================`);
   });
 
+  let shuttingDown = false;
   const gracefulShutdown = async () => {
+    if (shuttingDown) return;
+    shuttingDown = true;
     console.log('\nSaving worlds and shutting down Pixel Wilderness...');
-    await instance.close();
+    try {
+      await instance.close();
+    } catch {}
     process.exit(0);
   };
   process.on('SIGINT', gracefulShutdown);

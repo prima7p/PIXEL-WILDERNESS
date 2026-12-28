@@ -34,10 +34,12 @@ class InventorySystem {
   }
 
   addItem(player, itemId, quantity = 1) {
+    if (typeof itemId !== 'string' || !Object.hasOwn(ITEMS, itemId)) return 0;
     const def = ITEMS[itemId];
-    if (!def || quantity <= 0) return 0;
+    const toAdd = Math.floor(Number(quantity) || 0);
+    if (!Number.isFinite(toAdd) || toAdd <= 0) return 0;
 
-    let remaining = Math.floor(quantity);
+    let remaining = toAdd;
     const maxStack = def.maxStack || 1;
     const slots = player.inventory.slots;
 
@@ -63,11 +65,13 @@ class InventorySystem {
       }
     }
 
-    return quantity - remaining;
+    return toAdd - remaining;
   }
 
   removeItem(player, itemId, quantity = 1) {
-    let remaining = Math.floor(quantity);
+    const toRemove = Math.floor(Number(quantity) || 0);
+    if (!Number.isFinite(toRemove) || toRemove <= 0) return 0;
+    let remaining = toRemove;
     const slots = player.inventory.slots;
     for (let i = slots.length - 1; i >= 0 && remaining > 0; i--) {
       const s = slots[i];
@@ -78,7 +82,7 @@ class InventorySystem {
         if (s.quantity <= 0) slots[i] = null;
       }
     }
-    return quantity - remaining;
+    return toRemove - remaining;
   }
 
   /**
@@ -123,6 +127,54 @@ class InventorySystem {
   }
 
   /**
+   * Splits an inventory stack in half into the first available empty backpack slot.
+   */
+  splitSlot(player, slotIndex) {
+    const slots = player.inventory.slots;
+    if (!Number.isInteger(slotIndex) || slotIndex < 0 || slotIndex >= slots.length) {
+      return { ok: false, error: 'Invalid slot index.' };
+    }
+    const slot = slots[slotIndex];
+    if (!slot || slot.quantity < 2) {
+      return { ok: false, error: 'Need at least 2 stacked items to split.' };
+    }
+    const emptyIdx = slots.findIndex((s) => !s);
+    if (emptyIdx === -1) {
+      return { ok: false, error: 'Backpack is full — free 1 slot to split!' };
+    }
+    const half = Math.floor(slot.quantity / 2);
+    slot.quantity -= half;
+    slots[emptyIdx] = { itemId: slot.itemId, quantity: half, metadata: { ...(slot.metadata || {}) } };
+    this.world.savePlayerAsync(player);
+    return { ok: true, message: `Split ${half}× ${ITEMS[slot.itemId]?.name || slot.itemId} into slot #${emptyIdx + 1}.` };
+  }
+
+  /**
+   * Drops 1 (or all) items from an inventory slot into the world as a loot drop.
+   */
+  dropSlot(player, slotIndex, dropAll = false) {
+    if (!player.alive) return { ok: false, error: 'Cannot drop items while defeated.' };
+    const slots = player.inventory.slots;
+    if (!Number.isInteger(slotIndex) || slotIndex < 0 || slotIndex >= slots.length) {
+      return { ok: false, error: 'Invalid slot index.' };
+    }
+    const slot = slots[slotIndex];
+    if (!slot || slot.quantity <= 0) return { ok: false, error: 'Slot is empty.' };
+
+    const qty = dropAll ? slot.quantity : 1;
+    const itemId = slot.itemId;
+    slot.quantity -= qty;
+    if (slot.quantity <= 0) slots[slotIndex] = null;
+
+    if (this.world.monsterSystem?.spawnLootDrop) {
+      const angle = Math.random() * Math.PI * 2;
+      this.world.monsterSystem.spawnLootDrop(player.x + Math.cos(angle) * 38, player.y + Math.sin(angle) * 38, itemId, qty);
+    }
+    this.world.savePlayerAsync(player);
+    return { ok: true, message: `Dropped ${qty}× ${ITEMS[itemId]?.name || itemId}.` };
+  }
+
+  /**
    * Use a food/potion/special item OR equip a weapon/armor/tool from an inventory slot.
    */
   useSlot(player, slotIndex) {
@@ -133,7 +185,7 @@ class InventorySystem {
     }
     const slot = slots[slotIndex];
     if (!slot) return { ok: false, error: 'Slot is empty.' };
-    const def = ITEMS[slot.itemId];
+    const def = Object.hasOwn(ITEMS, slot.itemId) ? ITEMS[slot.itemId] : null;
     if (!def) return { ok: false, error: 'Unknown item.' };
 
     // Equippable item (weapon, armor, tool) — safe swap even when backpack is 24/24 full!
@@ -197,6 +249,7 @@ class InventorySystem {
   }
 
   unequip(player, equipSlot) {
+    if (!player.alive) return { ok: false, error: 'Cannot unequip while defeated.' };
     if (!['weapon', 'armor', 'tool'].includes(equipSlot)) {
       return { ok: false, error: 'Invalid equipment slot.' };
     }
@@ -257,13 +310,14 @@ class InventorySystem {
   }
 
   recalculatePlayerDerivedStats(player) {
-    const cls = CHARACTER_CLASSES[player.characterClass] || CHARACTER_CLASSES.ranger;
-    const armor = player.equipment?.armor ? ITEMS[player.equipment.armor] : null;
+    const cls = Object.hasOwn(CHARACTER_CLASSES, player.characterClass) ? CHARACTER_CLASSES[player.characterClass] : CHARACTER_CLASSES.ranger;
+    const armor = player.equipment?.armor && Object.hasOwn(ITEMS, player.equipment.armor) ? ITEMS[player.equipment.armor] : null;
     const levelBonusHp = (player.level - 1) * 12;
     player.maxHp = PLAYER_DEFAULTS.BASE_MAX_HP + (cls.maxHpBonus || 0) + (armor?.maxHpBonus || 0) + levelBonusHp;
     player.hp = Math.min(player.hp, player.maxHp);
-    player.defense = armor?.defense || 0;
-    player.maxStamina = PLAYER_DEFAULTS.BASE_MAX_STAMINA + (player.characterClass === 'mage' ? 25 : 0);
+    player.defense = (cls.defenseBonus || 0) + (armor?.defense || 0);
+    player.maxStamina = PLAYER_DEFAULTS.BASE_MAX_STAMINA + (cls.staminaBonus || 0);
+    player.stamina = Math.min(player.stamina, player.maxStamina);
   }
 
   getResourceSummary(player) {

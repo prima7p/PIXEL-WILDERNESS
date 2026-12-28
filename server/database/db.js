@@ -49,7 +49,9 @@ class DatabaseAdapter {
       this.db.exec('COMMIT');
       return result;
     } catch (err) {
-      this.db.exec('ROLLBACK');
+      try {
+        this.db.exec('ROLLBACK');
+      } catch {}
       throw err;
     }
   }

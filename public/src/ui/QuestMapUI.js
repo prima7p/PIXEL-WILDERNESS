@@ -120,8 +120,9 @@ export class QuestMapUI {
         const span = WORLD_PIXEL_SIZE / this.mapZoom;
         const wx = this.mapCenterX - span / 2 + ((cx - ox) / drawSize) * span;
         const wy = this.mapCenterY - span / 2 + ((cy - oy) / drawSize) * span;
-        const tx = Math.max(0, Math.min(159, Math.floor(wx / 32)));
-        const ty = Math.max(0, Math.min(159, Math.floor(wy / 32)));
+        const maxTile = (this.app.ui.hud.overviewMap?.mapTiles || 1024) - 1;
+        const tx = Math.max(0, Math.min(maxTile, Math.floor(wx / 32)));
+        const ty = Math.max(0, Math.min(maxTile, Math.floor(wy / 32)));
         const bar = document.getElementById('worldmap-coords-bar');
         if (bar) bar.textContent = `Cursor: X:${tx} Z:${ty} • Zoom: ${this.mapZoom.toFixed(1)}× • Scroll: Zoom • Drag: Pan`;
       }
@@ -251,7 +252,7 @@ export class QuestMapUI {
     ctx.rect(ox, oy, drawSize, drawSize);
     ctx.clip();
 
-    const terrainSize = this.app.ui.hud.terrainCanvas?.width || overview?.terrainSize || overview?.mapTiles || 160;
+    const terrainSize = this.app.ui.hud.terrainCanvas?.width || overview?.terrainSize || overview?.mapTiles || 1024;
     if (this.app.ui.hud.terrainCanvas) {
       const srcX = (viewMinX / WORLD_PIXEL_SIZE) * terrainSize;
       const srcY = (viewMinY / WORLD_PIXEL_SIZE) * terrainSize;
@@ -307,11 +308,11 @@ export class QuestMapUI {
     }
 
     const regions = [
-      { label: '❄ SNOW MOUNTAIN (STAGE 2)', x: 1120, y: 520, color: '#e0f2fe' },
-      { label: '⚔ ANCIENT DUNGEON (STAGE 5)', x: 4050, y: 420, color: '#e9d5ff' },
-      { label: '🌲 GREEN FOREST (STAGE 1)', x: 2560, y: 2180, color: '#bbf7d0' },
-      { label: '☀ DESERT & OASIS (STAGE 3)', x: 1180, y: 4680, color: '#fef08a' },
-      { label: '☠ DARK SWAMP (STAGE 4)', x: 3960, y: 4680, color: '#bef264' }
+      { label: '❄ SNOW MOUNTAIN (STAGE 2)', x: WORLD_PIXEL_SIZE * 0.22, y: WORLD_PIXEL_SIZE * 0.14, color: '#e0f2fe' },
+      { label: '⚔ ANCIENT DUNGEON (STAGE 5)', x: WORLD_PIXEL_SIZE * 0.79, y: WORLD_PIXEL_SIZE * 0.14, color: '#e9d5ff' },
+      { label: '🌲 GREEN FOREST (STAGE 1)', x: WORLD_PIXEL_SIZE * 0.50, y: WORLD_PIXEL_SIZE * 0.44, color: '#bbf7d0' },
+      { label: '☀ DESERT & OASIS (STAGE 3)', x: WORLD_PIXEL_SIZE * 0.23, y: WORLD_PIXEL_SIZE * 0.86, color: '#fef08a' },
+      { label: '☠ DARK SWAMP (STAGE 4)', x: WORLD_PIXEL_SIZE * 0.77, y: WORLD_PIXEL_SIZE * 0.86, color: '#bef264' }
     ];
     for (const r of regions) {
       const sp = toScreen(r.x, r.y);

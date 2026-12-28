@@ -10,12 +10,58 @@ export class TextureFactory {
   private readonly customTextures = new Map<string, THREE.Texture>();
   private readonly customBumpMaps = new Map<string, THREE.Texture>();
   private readonly animatedWaterKeys = new Set(['tile_2', 'tile_4', 'tile_8']);
+  // 1024×512 (8 cols × 4 rows = 32 cells of 128×128) Multi-Variant Terrain Texture Atlas!
+  private readonly terrainAtlasIds = [0, 1, 3, 5, 6, 7, 9, 10, 11, 12, 13, 14, 15, 16];
+  private readonly terrainAtlasVariants: Array<{ tileId: number; variant: number; col: number; row: number }> = [
+    // Rows 0–1 (primary base tiles for all 14 static terrain/wall tiles)
+    { tileId: 0, variant: 0, col: 0, row: 0 },
+    { tileId: 1, variant: 0, col: 1, row: 0 },
+    { tileId: 3, variant: 0, col: 2, row: 0 },
+    { tileId: 5, variant: 0, col: 3, row: 0 },
+    { tileId: 6, variant: 0, col: 4, row: 0 },
+    { tileId: 7, variant: 0, col: 5, row: 0 },
+    { tileId: 9, variant: 0, col: 6, row: 0 },
+    { tileId: 10, variant: 0, col: 7, row: 0 },
+    { tileId: 11, variant: 0, col: 0, row: 1 },
+    { tileId: 12, variant: 0, col: 1, row: 1 },
+    { tileId: 13, variant: 0, col: 2, row: 1 },
+    { tileId: 14, variant: 0, col: 3, row: 1 },
+    { tileId: 15, variant: 0, col: 4, row: 1 },
+    { tileId: 16, variant: 0, col: 5, row: 1 },
+    // Rows 2–3 (14 Ground Scatter Micro-Variations eliminating flat copy-paste tiling!)
+    { tileId: 0, variant: 1, col: 0, row: 2 },  // Meadow: wildflowers & daisies
+    { tileId: 0, variant: 2, col: 1, row: 2 },  // Meadow: mossy stepping pebbles
+    { tileId: 0, variant: 3, col: 2, row: 2 },  // Meadow: tall sunlit wind-swept grass
+    { tileId: 1, variant: 1, col: 3, row: 2 },  // Forest: fallen autumn leaves & twigs
+    { tileId: 1, variant: 2, col: 4, row: 2 },  // Forest: clover & tiny red toadstools
+    { tileId: 3, variant: 1, col: 5, row: 2 },  // Desert: warm sandstone pebbles & cracks
+    { tileId: 3, variant: 2, col: 6, row: 2 },  // Desert: half-buried ancient golden stones
+    { tileId: 5, variant: 1, col: 7, row: 2 },  // Snow: frosted gravel & ice sparkles
+    { tileId: 7, variant: 1, col: 0, row: 3 },  // Swamp: glowing lime spore ring & moss
+    { tileId: 12, variant: 1, col: 1, row: 3 }, // Road: moss-overgrown cobbles
+    { tileId: 12, variant: 2, col: 2, row: 3 }, // Road: weathered royal highway stones
+    { tileId: 16, variant: 1, col: 3, row: 3 }, // Feygrove: dense sakura petal drift
+    { tileId: 14, variant: 1, col: 4, row: 3 }, // Crystal: glowing crimson-azure shard clusters
+    { tileId: 15, variant: 1, col: 5, row: 3 }  // Firelands: brighter magma fissure basalt
+  ];
+  private readonly terrainAtlasBuckets = new Map<number, Array<{ col: number; row: number; variant: number }>>();
+  private terrainAtlasCanvas: HTMLCanvasElement | null = null;
+  private terrainAtlasTex: THREE.CanvasTexture | null = null;
+  private terrainAtlasMat: THREE.MeshStandardMaterial | null = null;
   private waterClock = 0;
   private pixelGrainTex: THREE.CanvasTexture | null = null;
   private pixelGrainBump: THREE.CanvasTexture | null = null;
   public readonly itemIcons: Record<string, string> = {};
 
   constructor() {
+    for (const entry of this.terrainAtlasVariants) {
+      let arr = this.terrainAtlasBuckets.get(entry.tileId);
+      if (!arr) {
+        arr = [];
+        this.terrainAtlasBuckets.set(entry.tileId, arr);
+      }
+      arr.push({ col: entry.col, row: entry.row, variant: entry.variant });
+    }
     this._generateItemIcons128();
   }
 
@@ -116,6 +162,188 @@ export class TextureFactory {
       existing.map = texture;
       existing.needsUpdate = true;
     }
+
+    // Also update ALL matching base + ground-scatter cells in the unified 1024×512 Terrain Atlas!
+    if (key.startsWith('tile_') && this.terrainAtlasCanvas && this.terrainAtlasTex) {
+      const tileId = Number(key.slice(5));
+      const cells = this.terrainAtlasBuckets.get(tileId);
+      const img = texture.image as CanvasImageSource | undefined;
+      if (cells && img) {
+        const ctx = this.terrainAtlasCanvas.getContext('2d')!;
+        ctx.imageSmoothingEnabled = false;
+        for (const cell of cells) {
+          this._paintAtlasCell(ctx, img, tileId, cell.variant, cell.col * 128, cell.row * 128);
+        }
+        this.terrainAtlasTex.needsUpdate = true;
+      }
+    }
+  }
+
+  /**
+   * Paints a 128×128 base terrain texture plus crisp 1×1 Ground Scatter micro-variation
+   * accents onto the 1024×512 Terrain Texture Atlas so wide open worlds never look copy-pasted!
+   */
+  private _paintAtlasCell(
+    ctx: CanvasRenderingContext2D,
+    img: CanvasImageSource,
+    tileId: number,
+    variant: number,
+    ox: number,
+    oy: number
+  ): void {
+    ctx.clearRect(ox, oy, 128, 128);
+    ctx.drawImage(img, ox, oy, 128, 128);
+    if (variant === 0) return;
+
+    const px = (x: number, y: number, w: number, h: number, col: string) => {
+      ctx.fillStyle = col;
+      ctx.fillRect(ox + x, oy + y, w, h);
+    };
+
+    if (tileId === 0 && variant === 1) {
+      // Meadow v1: Wildflower & Daisy Glade
+      for (const [fx, fy, c1, c2] of [
+        [18, 22, '#fde047', '#ffffff'], [74, 28, '#f9a8d4', '#fdf2f8'],
+        [44, 68, '#ffffff', '#fde047'], [98, 86, '#93c5fd', '#ffffff'],
+        [24, 96, '#fde047', '#fef9c3'], [86, 52, '#ffffff', '#facc15']
+      ] as Array<[number, number, string, string]>) {
+        px(fx - 1, fy + 3, 5, 3, '#3b8236');
+        px(fx, fy, 4, 4, c1); px(fx + 1, fy + 1, 2, 2, c2);
+      }
+    } else if (tileId === 0 && variant === 2) {
+      // Meadow v2: Mossy Stepping Pebbles & Sunlit Clover
+      for (const [rx, ry, rw, rh] of [[20, 26, 14, 10], [76, 44, 18, 12], [46, 86, 12, 8], [94, 92, 10, 8]]) {
+        px(rx, ry + 2, rw, rh, '#546158');
+        px(rx, ry, rw, rh - 2, '#9aa8a0');
+        px(rx + 2, ry + 1, rw - 5, 3, '#d5e0d8');
+        px(rx - 2, ry + rh - 3, 4, 3, '#4c9944');
+      }
+    } else if (tileId === 0 && variant === 3) {
+      // Meadow v3: Sunlit Wind-Swept Tall Emerald Grass Clusters
+      for (let i = 0; i < 18; i++) {
+        const gx = (i * 23 + 11) % 114;
+        const gy = (i * 31 + 9) % 112;
+        px(gx, gy + 4, 3, 8, '#3f8a3a');
+        px(gx + 3, gy + 2, 3, 10, '#78cf5d');
+        px(gx + 5, gy, 2, 6, '#bef792');
+      }
+    } else if (tileId === 1 && variant === 1) {
+      // Forest v1: Fallen Golden/Copper Leaves & Twigs
+      for (const [lx, ly, c] of [[22, 24, '#d97706'], [68, 34, '#b45309'], [38, 76, '#f59e0b'], [92, 66, '#ea580c'], [56, 102, '#ca8a04'], [104, 24, '#d97706']] as Array<[number, number, string]>) {
+        px(lx, ly + 2, 6, 3, '#254a28');
+        px(lx, ly, 6, 4, c); px(lx + 1, ly, 3, 2, '#fde68a');
+      }
+    } else if (tileId === 1 && variant === 2) {
+      // Forest v2: Clover Patch & Tiny Woodland Red Toadstools
+      for (const [mx, my] of [[28, 38], [84, 78], [56, 22]]) {
+        px(mx + 2, my + 5, 4, 5, '#ede4d3');
+        px(mx, my, 8, 5, '#dc2626'); px(mx + 1, my + 1, 2, 2, '#ffffff'); px(mx + 5, my + 2, 2, 1, '#ffffff');
+      }
+    } else if (tileId === 3 && variant === 1) {
+      // Desert v1: Sandstone Pebbles & Sun-Baked Cracks
+      for (const [rx, ry, rw] of [[24, 30, 12], [82, 54, 16], [44, 92, 10]]) {
+        px(rx, ry + 2, rw, 7, '#a37b36'); px(rx, ry, rw, 6, '#d9b266'); px(rx + 2, ry + 1, rw - 5, 2, '#fff0bf');
+      }
+      px(36, 48, 22, 1, '#9e7530'); px(54, 48, 1, 14, '#9e7530');
+    } else if (tileId === 3 && variant === 2) {
+      // Desert v2: Half-Buried Ruin Sandstone Tiles
+      px(26, 28, 30, 22, '#c29c57'); px(28, 30, 26, 3, '#f7e4ad'); px(26, 48, 30, 2, '#997536');
+      px(72, 68, 28, 24, '#bfa062'); px(74, 70, 24, 3, '#f7e4ad');
+    } else if (tileId === 5 && variant === 1) {
+      // Snow v1: Frosted Mountain Pebbles & Glacial Sparkles
+      for (const [sx, sy] of [[26, 32], [80, 48], [48, 88]]) {
+        px(sx, sy, 12, 8, '#94a8bd'); px(sx + 2, sy, 8, 3, '#ffffff');
+      }
+      for (const [kx, ky] of [[42, 22], [96, 86], [18, 92]]) {
+        px(kx, ky, 5, 1, '#ffffff'); px(kx + 2, ky - 2, 1, 5, '#ffffff');
+      }
+    } else if (tileId === 7 && variant === 1) {
+      // Swamp v1: Glowing Lime Spore Rings & Bog Moss
+      for (const [sx, sy] of [[30, 34], [78, 72], [94, 28]]) {
+        px(sx, sy, 10, 8, '#365314'); px(sx + 2, sy + 2, 6, 4, '#84cc16'); px(sx + 3, sy + 2, 2, 2, '#ecfccb');
+      }
+    } else if (tileId === 12 && variant === 1) {
+      // Road v1: Mossy Overgrown Ancient Cobblestones
+      for (const [mx, my, mw, mh] of [[12, 54, 16, 8], [58, 26, 14, 10], [84, 86, 18, 9], [36, 92, 14, 7]]) {
+        px(mx, my, mw, mh, '#468a40'); px(mx + 2, my + 1, mw - 5, 3, '#7ad162'); px(mx + 4, my + 1, 4, 2, '#bbf79e');
+      }
+    } else if (tileId === 12 && variant === 2) {
+      // Road v2: Sunlit Weathered Highway Cracks & Warm Sand Dust
+      px(14, 18, 26, 4, '#e8dec8'); px(74, 42, 30, 4, '#e8dec8'); px(48, 72, 24, 3, '#dfd3b8');
+      px(30, 32, 16, 1, '#6e604b'); px(82, 76, 18, 1, '#6e604b');
+    } else if (tileId === 16 && variant === 1) {
+      // Feygrove v1: Dense Pink Sakura Petal Drift!
+      for (let i = 0; i < 20; i++) {
+        const px2 = (i * 29 + 7) % 118;
+        const py2 = (i * 19 + 11) % 118;
+        px(px2, py2, 5, 3, i % 3 === 0 ? '#f9a8d4' : '#f472b6');
+        px(px2 + 1, py2, 2, 1, '#fdf2f8');
+      }
+    } else if (tileId === 14 && variant === 1) {
+      // Crystal v1: Twin Crimson & Glacial Crystal Flecks
+      for (const [cx, cy] of [[24, 26], [78, 66], [42, 92]]) {
+        px(cx, cy, 8, 8, '#0284c7'); px(cx + 2, cy + 1, 4, 5, '#bae6fd'); px(cx + 3, cy + 1, 2, 2, '#ffffff');
+        px(cx + 10, cy + 4, 6, 6, '#e11d48'); px(cx + 11, cy + 5, 3, 2, '#fda4af');
+      }
+    } else if (tileId === 15 && variant === 1) {
+      // Firelands v1: Bright Molten Basalt Magma Pool Flecks
+      for (const [vx, vy] of [[28, 36], [76, 78], [84, 24]]) {
+        px(vx, vy, 12, 6, '#dc2626'); px(vx + 2, vy + 1, 8, 4, '#f97316'); px(vx + 4, vy + 2, 4, 2, '#fef08a');
+      }
+    }
+  }
+
+  /**
+   * Returns deterministic atlas grid coordinate (8×4 of 128×128 tiles) for a static terrain tile ID
+   * using `tileHash` to organically mix Ground Scatter micro-variations with zero extra draw calls!
+   */
+  getTerrainAtlasCell(tileId: number, tileHash = 0): { col: number; row: number; uStep: number; vStep: number } | null {
+    const bucket = this.terrainAtlasBuckets.get(tileId);
+    if (!bucket || bucket.length === 0) return null;
+    // Weight primary base tile ~55% and distribute remaining ~45% evenly across Ground Scatter variants!
+    let idx = 0;
+    if (bucket.length > 1) {
+      const r = tileHash % 100;
+      if (r >= 55) {
+        idx = 1 + ((tileHash >>> 2) % (bucket.length - 1));
+      }
+    }
+    const cell = bucket[idx];
+    return { col: cell.col, row: cell.row, uStep: 1 / 8, vStep: 1 / 4 };
+  }
+
+  /**
+   * Builds (once) and returns a single 1024×512 NearestFilter 128-Bit Multi-Variant Terrain Texture Atlas
+   * packing all 14 static terrain/wall tiles + 14 Ground Scatter micro-variants into ONE draw call per chunk!
+   */
+  getTerrainAtlasMaterial(): THREE.MeshStandardMaterial {
+    if (this.terrainAtlasMat) return this.terrainAtlasMat;
+
+    const { canvas, ctx } = this._createCanvas(1024, 512);
+    for (const tileId of this.terrainAtlasIds) {
+      const cells = this.terrainAtlasBuckets.get(tileId);
+      const mat = this.getVoxelMaterial(`tile_${tileId}`);
+      const img = mat.map?.image as CanvasImageSource | undefined;
+      if (cells && img) {
+        for (const cell of cells) {
+          this._paintAtlasCell(ctx, img, tileId, cell.variant, cell.col * 128, cell.row * 128);
+        }
+      }
+    }
+
+    this.terrainAtlasCanvas = canvas;
+    this.terrainAtlasTex = this._makeTexture(canvas);
+    const groundBump = this.customBumpMaps.get('bump_ground_128') || null;
+    this.terrainAtlasMat = new THREE.MeshStandardMaterial({
+      map: this.terrainAtlasTex,
+      bumpMap: groundBump,
+      bumpScale: 0.032,
+      roughness: 0.88,
+      metalness: 0.02,
+      flatShading: true,
+      vertexColors: true
+    });
+    return this.terrainAtlasMat;
   }
 
   /**
@@ -139,6 +367,10 @@ export class TextureFactory {
         mat.bumpScale = prof.bumpScale;
         mat.needsUpdate = true;
       }
+    }
+    if (bumpKey === 'bump_ground_128' && this.terrainAtlasMat) {
+      this.terrainAtlasMat.bumpMap = texture;
+      this.terrainAtlasMat.needsUpdate = true;
     }
   }
 
@@ -397,62 +629,62 @@ export class TextureFactory {
 
   private _generateItemIcons128(): void {
     const iconSpecs: Record<string, [string, string, string, string]> = {
-      wood: ['#8a5832', '#5c3b21', '#d6a374', 'log'],
-      stone: ['#8c94a1', '#4b525e', '#d5dde8', 'rock'],
-      iron_ore: ['#7a828f', '#c97a44', '#ffd0a6', 'ore'],
-      gold_ore: ['#7a828f', '#f5b800', '#fef9c3', 'ore'],
+      wood: ['#8f5a30', '#4f2f16', '#dca574', 'log'],
+      stone: ['#8c95a3', '#474f5c', '#dde4ef', 'rock'],
+      iron_ore: ['#7a8494', '#d97736', '#ffdfb8', 'ore'],
+      gold_ore: ['#757e8c', '#f5b800', '#fef9c3', 'ore'],
       crystal: ['#3b82f6', '#1e3a8a', '#bae6fd', 'crystal'],
       fiber: ['#22c55e', '#14532d', '#86efac', 'fiber'],
-      coal: ['#27272a', '#111114', '#71717a', 'rock'],
-      rare_material: ['#9333ea', '#581c87', '#fde047', 'crystal'],
+      coal: ['#2b2d36', '#0e1015', '#71788a', 'coal'],
+      rare_material: ['#9333ea', '#4c1d95', '#fde047', 'arcane_core'],
       slime_gel: ['#22c55e', '#15803d', '#bbf7d0', 'slime_jar'],
-      copper_ore: ['#c25e28', '#6b2f10', '#fed7aa', 'ore'],
-      silver_ore: ['#cbd5e1', '#64748b', '#ffffff', 'ore'],
-      mythril_ore: ['#38bdf8', '#1e3a8a', '#e0f2fe', 'ore'],
-      obsidian_shard: ['#312e42', '#110f1a', '#a855f7', 'crystal'],
-      amethyst: ['#a855f7', '#581c87', '#f3e8ff', 'gem'],
+      copper_ore: ['#737a87', '#c25e28', '#fed7aa', 'ore'],
+      silver_ore: ['#6b7585', '#cbd5e1', '#ffffff', 'ore'],
+      mythril_ore: ['#4c5c75', '#38bdf8', '#e0f2fe', 'ore'],
+      obsidian_shard: ['#312e48', '#120f1e', '#c084fc', 'crystal'],
+      amethyst: ['#a855f7', '#581c87', '#f5d0fe', 'gem'],
       ruby_gem: ['#ef4444', '#7f1d1d', '#fecaca', 'gem'],
-      spirit_stone: ['#2dd4bf', '#115e59', '#fef08a', 'gem'],
+      spirit_stone: ['#14b8a6', '#115e59', '#fef08a', 'spirit_gem'],
       moonpetal: ['#f472b6', '#9d174d', '#fdf2f8', 'flower'],
-      glowcap: ['#c084fc', '#581c87', '#a5f3fc', 'mushroom'],
+      glowcap: ['#a855f7', '#581c87', '#67e8f9', 'mushroom'],
       spiritroot: ['#b45309', '#451a03', '#86efac', 'root'],
-      emberbloom: ['#f97316', '#9a3412', '#fef08a', 'flower'],
-      berries: ['#dc2626', '#7f1d1d', '#fca5a5', 'orb'],
-      cooked_meat: ['#b45309', '#78350f', '#fde047', 'meat'],
-      raw_meat: ['#dc2626', '#7f1d1d', '#fecaca', 'meat'],
-      water_flask: ['#0ea5e9', '#0369a1', '#e0f2fe', 'potion'],
+      emberbloom: ['#f97316', '#9a3412', '#fef08a', 'ember_flower'],
+      berries: ['#dc2626', '#7f1d1d', '#fca5a5', 'berries'],
+      cooked_meat: ['#b45309', '#6b2c0c', '#fde047', 'cooked_meat'],
+      raw_meat: ['#dc2626', '#7f1d1d', '#fecaca', 'raw_meat'],
+      water_flask: ['#0ea5e9', '#0369a1', '#e0f2fe', 'canteen'],
       herb_bread: ['#d97706', '#78350f', '#fef3c7', 'bread'],
-      ember_stew: ['#ea580c', '#451a03', '#fde047', 'stew'],
+      ember_stew: ['#ea580c', '#7c2d12', '#fde047', 'stew'],
       starlight_tea: ['#38bdf8', '#1e3a8a', '#f0f9ff', 'teacup'],
-      healing_potion: ['#ef4444', '#991b1b', '#fecaca', 'potion'],
-      stamina_tonic: ['#22c55e', '#14532d', '#dcfce7', 'potion'],
-      antidote_elixir: ['#84cc16', '#365314', '#ecfccb', 'potion'],
-      rage_elixir: ['#f43f5e', '#881337', '#fde047', 'potion'],
+      healing_potion: ['#ef4444', '#991b1b', '#fecaca', 'potion_round'],
+      stamina_tonic: ['#22c55e', '#14532d', '#bbf7d0', 'potion_vial'],
+      antidote_elixir: ['#84cc16', '#365314', '#ecfccb', 'potion_hex'],
+      rage_elixir: ['#f43f5e', '#881337', '#fde047', 'potion_rage'],
       spirit_bell_relic: ['#facc15', '#854d0e', '#fef9c3', 'bell'],
-      wooden_sword: ['#a66d3f', '#5c3b21', '#e3b282', 'sword'],
-      stone_sword: ['#94a3b8', '#475569', '#f1f5f9', 'sword'],
-      iron_sword: ['#cbd5e1', '#475569', '#ffffff', 'sword'],
-      mythril_sword: ['#38bdf8', '#1d4ed8', '#f0f9ff', 'sword'],
-      dragon_blade: ['#f97316', '#991b1b', '#fef08a', 'sword'],
+      wooden_sword: ['#a66d3f', '#5c3b21', '#e3b282', 'sword_wood'],
+      stone_sword: ['#94a3b8', '#475569', '#f1f5f9', 'sword_stone'],
+      iron_sword: ['#cbd5e1', '#475569', '#ffffff', 'sword_iron'],
+      mythril_sword: ['#38bdf8', '#1d4ed8', '#e0f2fe', 'sword_mythril'],
+      dragon_blade: ['#f97316', '#991b1b', '#fef08a', 'sword_dragon'],
       bow: ['#92400e', '#451a03', '#fde68a', 'bow'],
-      pickaxe: ['#94a3b8', '#78350f', '#f8fafc', 'pick'],
+      pickaxe: ['#cbd5e1', '#78350f', '#ffffff', 'pick'],
       axe: ['#cbd5e1', '#78350f', '#ffffff', 'axe'],
-      leather_armor: ['#a16207', '#713f12', '#facc15', 'armor'],
-      iron_armor: ['#94a3b8', '#475569', '#f8fafc', 'armor'],
-      obsidian_armor: ['#312e42', '#110e1c', '#f43f5e', 'armor'],
-      wooden_wall: ['#8a5832', '#5c3b21', '#c78c56', 'wall'],
-      stone_wall: ['#7d8591', '#4b515c', '#c7cfde', 'wall'],
-      gate: ['#9e6b3b', '#54351c', '#fde047', 'gate'],
-      floor: ['#9e7246', '#6e4c2b', '#cfa06e', 'floor'],
-      roof: ['#a64433', '#5c261c', '#eb8d7c', 'roof'],
-      storage_chest: ['#945b2b', '#4f2c11', '#fde047', 'chest'],
-      workbench: ['#a86f3e', '#5c3a1f', '#e2e8f0', 'workbench'],
+      leather_armor: ['#a16207', '#613408', '#facc15', 'armor_leather'],
+      iron_armor: ['#94a3b8', '#475569', '#f8fafc', 'armor_iron'],
+      obsidian_armor: ['#2a243d', '#110d1c', '#f43f5e', 'armor_obsidian'],
+      wooden_wall: ['#8a5832', '#52321a', '#d69c65', 'wall'],
+      stone_wall: ['#7d8694', '#464d59', '#d2dae8', 'wall'],
+      gate: ['#9e6b3b', '#52331a', '#fde047', 'gate'],
+      floor: ['#9e7246', '#664526', '#d6a674', 'floor'],
+      roof: ['#b34736', '#5c2218', '#f09586', 'roof'],
+      storage_chest: ['#945b2b', '#4d2b11', '#fde047', 'chest'],
+      workbench: ['#a86f3e', '#59361c', '#e2e8f0', 'workbench'],
       campfire: ['#f97316', '#dc2626', '#fef08a', 'campfire'],
       torch: ['#f97316', '#78350f', '#fef08a', 'torch'],
-      farm_plot: ['#543822', '#2e1d10', '#4ade80', 'farm'],
+      farm_plot: ['#593a22', '#2e1d10', '#4ade80', 'farm'],
       archer_tower: ['#b07b48', '#5c3a1f', '#fde68a', 'tower_archer'],
       cannon_tower: ['#484f5c', '#1f242c', '#f97316', 'tower_cannon'],
-      magic_tower: ['#7c3aed', '#3b166b', '#f3e8ff', 'tower_magic'],
+      magic_tower: ['#8b5cf6', '#3b166b', '#f3e8ff', 'tower_magic'],
       ice_tower: ['#0284c7', '#0c4a6e', '#e0f2fe', 'tower_ice'],
       fire_tower: ['#dc2626', '#7f1d1d', '#fde047', 'tower_fire'],
       tesla_tower: ['#38bdf8', '#1e293b', '#fef08a', 'tower_tesla'],
@@ -460,8 +692,7 @@ export class TextureFactory {
     };
 
     for (const [id, [c1, c2, c3, shape]] of Object.entries(iconSpecs)) {
-      // Draw crisp handcrafted 32×32 design grid, auto-apply selective dark ink outline,
-      // then upscale 4× to 128×128 with directional 128-Bit specular rim & shadow bevel!
+      // Mastercraft 32×32 JRPG Pixel Art Grid -> Selective Dark Ink Outline + Soft Ground Shadow + 4× 128-Bit Upscale!
       const grid: Array<string | null> = new Array(32 * 32).fill(null);
       const px = (x: number, y: number, w: number, h: number, c: string) => {
         for (let py = Math.floor(y); py < Math.floor(y + h); py++) {
@@ -470,97 +701,252 @@ export class TextureFactory {
           }
         }
       };
+      const glint = (x: number, y: number, c = '#ffffff') => {
+        px(x, y, 1, 1, c); px(x - 1, y, 1, 1, c); px(x + 1, y, 1, 1, c); px(x, y - 1, 1, 1, c); px(x, y + 1, 1, 1, c);
+      };
 
       if (shape === 'log') {
-        px(3, 10, 26, 12, c2); px(4, 11, 24, 10, c1); px(5, 11, 18, 3, c3); px(22, 11, 5, 10, c3); px(24, 13, 2, 6, c2);
-      } else if (shape === 'rock' || shape === 'ore') {
-        px(6, 9, 20, 15, c2); px(8, 10, 16, 12, c1); px(9, 10, 10, 4, c3);
-        if (shape === 'ore') { px(10, 15, 5, 4, c2); px(11, 15, 3, 2, c3); px(18, 16, 5, 4, c2); px(19, 16, 3, 2, c3); }
-      } else if (shape === 'crystal') {
-        px(12, 3, 8, 25, c2); px(7, 11, 18, 15, c2); px(13, 5, 6, 22, c1); px(9, 13, 14, 11, c1); px(14, 5, 3, 14, c3); px(10, 13, 3, 6, c3);
-      } else if (shape === 'gem') {
-        // Faceted JRPG teardrop/hexagonal gemstone (Deep Mountain Ore style!)
-        px(11, 4, 10, 24, c2); px(7, 10, 18, 13, c2);
-        px(12, 6, 8, 20, c1); px(9, 11, 14, 11, c1);
-        px(11, 8, 5, 9, c3); px(12, 9, 2, 4, '#ffffff');
-      } else if (shape === 'flower') {
-        px(14, 16, 4, 12, '#15803d'); px(10, 20, 5, 3, '#22c55e'); px(17, 19, 5, 3, '#22c55e');
-        px(8, 6, 16, 12, c2); px(10, 4, 12, 14, c1); px(7, 8, 18, 8, c1);
-        px(11, 6, 6, 5, c3); px(14, 10, 4, 4, '#fde047');
-      } else if (shape === 'mushroom') {
-        px(12, 16, 8, 12, '#e2e8f0'); px(12, 16, 3, 12, '#ffffff'); px(17, 16, 3, 12, '#94a3b8');
-        px(5, 7, 22, 11, c2); px(7, 5, 18, 11, c1); px(9, 8, 3, 3, c3); px(18, 7, 3, 3, c3); px(13, 11, 3, 2, '#ffffff');
-      } else if (shape === 'root') {
-        px(13, 5, 6, 6, '#22c55e'); px(10, 4, 4, 4, c3); px(18, 4, 4, 4, c3);
-        px(11, 10, 10, 10, c2); px(12, 11, 8, 8, c1); px(13, 11, 3, 5, '#f59e0b');
-        px(8, 19, 4, 8, c2); px(14, 20, 4, 8, c1); px(20, 18, 4, 8, c2);
-      } else if (shape === 'bread') {
-        px(5, 12, 22, 14, c2); px(7, 10, 18, 14, c1); px(9, 10, 14, 5, c3);
-        px(11, 13, 3, 2, '#22c55e'); px(18, 14, 3, 2, '#22c55e'); px(14, 16, 4, 2, c2);
-      } else if (shape === 'stew') {
-        px(6, 14, 20, 13, '#334155'); px(8, 15, 16, 10, '#475569');
-        px(7, 12, 18, 6, c2); px(9, 13, 14, 4, c1); px(11, 13, 4, 2, c3); px(17, 14, 3, 2, '#22c55e');
-        px(11, 6, 2, 5, '#fef08a'); px(17, 5, 2, 6, '#fde047');
-      } else if (shape === 'teacup') {
-        px(6, 11, 17, 15, '#cbd5e1'); px(8, 12, 13, 12, '#f8fafc');
-        px(23, 14, 4, 8, '#cbd5e1'); px(23, 16, 2, 4, '#0c1220');
-        px(8, 12, 13, 5, c1); px(10, 13, 5, 2, c3); px(13, 6, 2, 4, '#bae6fd');
-      } else if (shape === 'bell') {
-        px(14, 4, 4, 4, c2); px(10, 7, 12, 14, c2); px(7, 18, 18, 6, c2);
-        px(11, 8, 10, 12, c1); px(9, 19, 14, 4, c1); px(11, 9, 4, 9, c3);
-        px(14, 24, 4, 4, '#fef08a');
-      } else if (shape === 'fiber') {
-        px(7, 20, 18, 5, c2); px(9, 21, 14, 2, '#facc15');
-        px(9, 7, 4, 14, c1); px(10, 7, 2, 8, c3);
-        px(14, 4, 4, 17, c1); px(15, 4, 2, 10, c3);
-        px(19, 8, 4, 13, c1); px(20, 8, 2, 7, c3);
-      } else if (shape === 'torch') {
-        px(13, 14, 6, 14, c2); px(14, 14, 2, 13, '#b45309'); px(12, 13, 8, 2, '#475569');
-        px(10, 6, 12, 8, c1); px(12, 4, 8, 8, c3); px(14, 6, 4, 4, '#ffffff');
-      } else if (shape === 'campfire') {
-        px(5, 22, 22, 5, '#5c3b21'); px(7, 20, 18, 4, '#8a5832'); px(5, 25, 22, 3, '#64748b');
-        px(9, 11, 14, 10, c2); px(11, 8, 10, 12, c1); px(13, 6, 6, 10, c3); px(15, 11, 3, 5, '#ffffff');
-      } else if (shape === 'slime_jar') {
-        px(11, 4, 10, 4, '#b45309'); px(12, 5, 8, 2, '#fde68a');
-        px(8, 8, 16, 19, '#1e293b'); px(9, 9, 14, 17, '#e2e8f0');
-        px(10, 13, 12, 12, c2); px(10, 12, 12, 10, c1); px(11, 13, 4, 5, c3); px(17, 17, 2, 2, '#ffffff');
-      } else if (shape === 'boss_orb') {
-        px(7, 7, 18, 18, c2); px(9, 9, 14, 14, c1); px(11, 11, 10, 10, c3); px(12, 11, 4, 4, '#ffffff');
-        px(6, 14, 20, 4, '#facc15'); px(14, 6, 4, 20, '#facc15'); px(12, 12, 8, 8, c1); px(13, 13, 3, 3, '#ffffff');
-      } else if (shape === 'orb') {
-        px(7, 7, 18, 18, c2); px(9, 9, 14, 14, c1); px(11, 10, 6, 6, c3); px(12, 11, 2, 2, '#ffffff');
-      } else if (shape === 'meat') {
-        px(5, 10, 18, 13, c2); px(7, 11, 14, 11, c1); px(9, 12, 8, 4, c3); px(21, 14, 7, 5, '#f8fafc'); px(26, 13, 2, 7, '#e2e8f0');
-      } else if (shape === 'potion') {
-        px(12, 4, 8, 4, '#b45309'); px(13, 5, 6, 2, '#fde68a'); px(13, 8, 6, 3, '#cbd5e1');
-        px(7, 11, 18, 16, '#1e293b'); px(9, 12, 14, 14, c2); px(9, 14, 14, 11, c1); px(11, 15, 4, 5, c3); px(12, 16, 2, 2, '#ffffff');
-      } else if (shape === 'sword') {
-        px(4, 24, 5, 5, c2); px(5, 25, 3, 3, '#f59e0b');
-        px(7, 19, 8, 4, '#f59e0b'); px(8, 20, 6, 2, '#fef08a');
-        for (let i = 0; i < 14; i++) {
-          px(11 + i, 19 - i, 5, 5, c2);
-          px(12 + i, 19 - i, 3, 3, c1);
-          px(12 + i, 19 - i, 2, 1, c3);
+        // Twin stacked timber logs with bark ridges & wood-ring cut ends!
+        px(4, 15, 22, 10, c2); px(5, 16, 17, 8, c1); px(6, 16, 14, 2, c3); px(7, 20, 12, 1, c2);
+        px(21, 16, 5, 8, c3); px(22, 17, 3, 6, c1); px(23, 19, 1, 2, c2);
+        px(7, 8, 20, 9, c2); px(8, 9, 15, 7, c1); px(9, 9, 12, 2, c3); px(10, 13, 10, 1, c2);
+        px(22, 9, 5, 7, c3); px(23, 10, 3, 5, c1); px(24, 12, 1, 1, c2);
+        px(11, 8, 3, 2, '#4ade80'); // moss patch
+      } else if (shape === 'rock' || shape === 'coal') {
+        // Multi-faceted sculpted mountain boulder
+        px(6, 12, 20, 13, c2); px(9, 8, 14, 17, c2); px(4, 16, 24, 8, c2);
+        px(8, 10, 15, 13, c1); px(6, 15, 19, 8, c1);
+        px(10, 9, 10, 5, c3); px(8, 12, 6, 4, c3);
+        px(16, 17, 7, 5, c2); px(12, 20, 9, 3, c2);
+        if (shape === 'coal') {
+          px(10, 11, 3, 2, '#94a3b8'); px(18, 14, 2, 2, '#cbd5e1'); px(12, 17, 2, 1, '#e2e8f0');
+        } else {
+          px(11, 10, 3, 2, '#ffffff');
         }
+      } else if (shape === 'ore') {
+        // Deep Mountain Ore cluster: dark rock base inlaid with sparkling metallic veins!
+        px(6, 12, 20, 13, '#333b48'); px(9, 8, 14, 17, '#333b48'); px(5, 16, 22, 8, '#262d38');
+        px(8, 10, 16, 13, c1); px(7, 15, 18, 8, '#535c6b'); px(10, 9, 10, 4, '#9aa5b8');
+        // Gleaming metallic ore chunks protruding cleanly
+        px(9, 12, 6, 5, c2); px(10, 12, 4, 3, c3); px(10, 12, 2, 1, '#ffffff');
+        px(17, 10, 6, 5, c2); px(18, 10, 4, 3, c3); px(19, 10, 1, 1, '#ffffff');
+        px(14, 17, 7, 5, c2); px(15, 17, 5, 3, c3); px(16, 17, 2, 1, '#ffffff');
+        px(7, 18, 4, 4, c2); px(8, 18, 2, 2, c3);
+      } else if (shape === 'crystal') {
+        // 3-Spire Luminous Crystal Cluster
+        px(13, 3, 6, 24, c2); px(14, 5, 4, 21, c1); px(14, 5, 2, 15, c3); px(14, 6, 1, 6, '#ffffff');
+        px(7, 11, 5, 15, c2); px(8, 12, 3, 13, c1); px(8, 12, 2, 8, c3);
+        px(20, 10, 5, 16, c2); px(21, 11, 3, 14, c1); px(21, 11, 2, 9, c3);
+        px(9, 23, 14, 4, c2); px(11, 23, 10, 2, c1);
+        glint(15, 5);
+      } else if (shape === 'gem') {
+        // Faceted JRPG Teardrop Gemstone with table facet & specular cross
+        px(14, 3, 4, 3, c2); px(11, 6, 10, 5, c2); px(8, 11, 16, 9, c2); px(10, 20, 12, 5, c2); px(13, 25, 6, 3, c2);
+        px(13, 5, 6, 5, c1); px(10, 10, 12, 10, c1); px(12, 20, 8, 5, c1);
+        px(12, 8, 6, 8, c3); px(10, 12, 4, 6, c3);
+        px(17, 14, 4, 7, c2); px(13, 21, 6, 3, c2);
+        glint(12, 9);
+      } else if (shape === 'spirit_gem') {
+        // Gold-framed Ancestral Runic Spirit Stone
+        px(10, 4, 12, 24, '#854d0e'); px(7, 8, 18, 16, '#854d0e');
+        px(11, 5, 10, 22, '#facc15'); px(8, 9, 16, 14, '#f59e0b'); px(11, 6, 6, 3, '#fef9c3');
+        px(11, 9, 10, 14, c2); px(12, 10, 8, 12, c1); px(13, 11, 4, 7, '#99f6e4');
+        glint(14, 12);
+      } else if (shape === 'arcane_core') {
+        // Levitating Ancient Core with golden gyroscope rings
+        px(6, 13, 20, 6, '#b45309'); px(13, 6, 6, 20, '#b45309');
+        px(7, 14, 18, 4, '#facc15'); px(14, 7, 4, 18, '#facc15');
+        px(10, 10, 12, 12, c2); px(11, 11, 10, 10, c1); px(12, 12, 6, 6, '#e879f9');
+        glint(15, 15);
+      } else if (shape === 'berries') {
+        // 3-Berry Crimson Woodland Cluster + Twin Serrated Leaves + Dew Glints!
+        px(11, 5, 10, 5, '#15803d'); px(8, 7, 7, 4, '#22c55e'); px(17, 7, 7, 4, '#22c55e'); px(14, 4, 3, 4, '#4ade80');
+        // Left, Right & Bottom Plump Berries
+        px(7, 12, 9, 9, c2); px(8, 13, 7, 7, c1); px(9, 13, 3, 3, c3); px(9, 14, 1, 1, '#ffffff');
+        px(16, 12, 9, 9, c2); px(17, 13, 7, 7, c1); px(18, 13, 3, 3, c3); px(18, 14, 1, 1, '#ffffff');
+        px(11, 18, 10, 10, c2); px(12, 19, 8, 8, c1); px(13, 19, 4, 3, c3); px(13, 20, 2, 1, '#ffffff');
+      } else if (shape === 'flower' || shape === 'ember_flower') {
+        // 5-Petal Sculpted Blossom + Curved Stem + Leaves
+        px(15, 16, 3, 12, '#15803d'); px(16, 16, 1, 11, '#22c55e');
+        px(9, 20, 6, 3, '#16a34a'); px(18, 19, 6, 3, '#22c55e'); px(10, 20, 3, 1, '#86efac');
+        px(12, 4, 8, 7, c2); px(13, 5, 6, 5, c1); px(14, 5, 3, 2, c3);
+        px(6, 9, 8, 7, c2); px(7, 10, 6, 5, c1); px(8, 10, 3, 2, c3);
+        px(18, 9, 8, 7, c2); px(19, 10, 6, 5, c1); px(20, 10, 3, 2, c3);
+        px(9, 14, 7, 6, c2); px(10, 15, 5, 4, c1);
+        px(16, 14, 7, 6, c2); px(17, 15, 5, 4, c1);
+        px(13, 10, 6, 6, '#f59e0b'); px(14, 11, 4, 4, '#fef08a'); px(14, 11, 2, 2, '#ffffff');
+        if (shape === 'ember_flower') { px(8, 5, 2, 2, '#fde047'); px(23, 6, 2, 2, '#fb923c'); }
+      } else if (shape === 'mushroom') {
+        // Bioluminescent Spotted Glowcap Mushroom + Floating Spores
+        px(12, 16, 8, 12, '#94a3b8'); px(13, 16, 6, 11, '#e2e8f0'); px(13, 16, 2, 10, '#ffffff');
+        px(7, 14, 18, 4, c3); // glowing cyan underside gills!
+        px(5, 8, 22, 8, c2); px(7, 6, 18, 9, c1); px(10, 5, 12, 3, c1);
+        px(9, 8, 3, 3, c3); px(18, 7, 3, 3, c3); px(14, 10, 3, 2, '#ffffff'); px(22, 11, 2, 2, c3);
+        px(6, 5, 2, 2, '#67e8f9'); px(25, 6, 2, 2, '#f0abfc');
+      } else if (shape === 'root') {
+        px(13, 4, 6, 6, '#16a34a'); px(9, 5, 5, 4, c3); px(18, 5, 5, 4, c3); px(15, 3, 2, 3, '#bbf7d0');
+        px(10, 10, 12, 10, c2); px(11, 11, 10, 8, c1); px(12, 11, 4, 5, '#f59e0b');
+        px(7, 19, 5, 8, c2); px(8, 19, 3, 7, c1); px(14, 20, 4, 8, c1); px(20, 18, 5, 8, c2); px(21, 18, 3, 6, c1);
+      } else if (shape === 'bread') {
+        px(5, 13, 22, 13, c2); px(7, 10, 18, 14, c1); px(9, 10, 14, 5, c3); px(11, 11, 6, 2, '#ffffff');
+        px(10, 14, 4, 2, c2); px(17, 14, 4, 2, c2);
+        px(13, 13, 2, 2, '#4ade80'); px(19, 16, 2, 2, '#22c55e'); px(9, 17, 2, 2, '#4ade80');
+      } else if (shape === 'stew') {
+        px(5, 14, 22, 13, '#1e293b'); px(7, 15, 18, 10, '#475569'); px(8, 16, 5, 8, '#64748b');
+        px(4, 15, 3, 4, '#64748b'); px(25, 15, 3, 4, '#64748b');
+        px(7, 11, 18, 6, c2); px(9, 12, 14, 4, c1); px(11, 12, 5, 2, c3); px(18, 13, 3, 2, '#4ade80');
+        px(11, 5, 2, 5, '#fef08a'); px(16, 4, 2, 6, '#ffffff'); px(20, 6, 2, 4, '#fde047');
+      } else if (shape === 'teacup') {
+        px(6, 24, 18, 3, '#94a3b8'); px(8, 24, 14, 2, '#f8fafc');
+        px(6, 11, 17, 13, '#94a3b8'); px(8, 12, 13, 11, '#f8fafc'); px(8, 12, 4, 10, '#ffffff');
+        px(23, 13, 4, 8, '#cbd5e1'); px(23, 15, 2, 4, '#0c1220');
+        px(8, 12, 13, 5, c2); px(9, 12, 11, 4, c1); px(10, 13, 4, 2, c3);
+        px(12, 5, 2, 5, '#bae6fd'); px(17, 6, 2, 4, '#ffffff');
+      } else if (shape === 'bell') {
+        px(14, 4, 4, 4, c2); px(15, 4, 2, 3, c3);
+        px(10, 7, 12, 13, c2); px(7, 18, 18, 6, c2);
+        px(11, 8, 10, 12, c1); px(9, 19, 14, 4, c1);
+        px(11, 9, 4, 10, c3); px(12, 10, 2, 5, '#ffffff');
+        px(14, 24, 4, 4, '#fde047'); glint(21, 9);
+      } else if (shape === 'fiber') {
+        px(7, 20, 18, 5, '#854d0e'); px(9, 21, 14, 2, '#facc15');
+        px(8, 8, 4, 13, c2); px(9, 7, 3, 14, c1); px(10, 7, 1, 8, c3);
+        px(14, 4, 4, 17, c2); px(15, 4, 3, 17, c1); px(16, 4, 1, 10, c3);
+        px(20, 8, 4, 13, c2); px(21, 8, 2, 13, c1); px(21, 8, 1, 7, c3);
+      } else if (shape === 'raw_meat' || shape === 'cooked_meat') {
+        // Juicy RPG Drumstick / Steak with Bone!
+        px(5, 9, 18, 15, c2); px(7, 10, 14, 12, c1); px(9, 11, 8, 4, c3);
+        px(21, 15, 6, 5, '#cbd5e1'); px(22, 16, 5, 3, '#f8fafc');
+        px(26, 13, 3, 4, '#f8fafc'); px(26, 18, 3, 4, '#e2e8f0');
+        if (shape === 'cooked_meat') {
+          px(9, 14, 8, 2, '#451a03'); px(11, 18, 7, 2, '#451a03'); px(10, 11, 3, 2, '#ffffff');
+        } else {
+          px(10, 15, 6, 2, '#fecaca'); px(12, 18, 5, 2, '#ffffff');
+        }
+      } else if (shape === 'canteen') {
+        // Leather-strapped Adventurer Water Canteen
+        px(12, 4, 8, 4, '#b45309'); px(13, 5, 6, 2, '#fde68a'); px(13, 8, 6, 3, '#94a3b8');
+        px(7, 11, 18, 16, '#78350f'); px(9, 12, 14, 14, c2); px(10, 13, 12, 12, c1);
+        px(11, 14, 4, 6, c3); px(12, 15, 2, 2, '#ffffff');
+        px(7, 17, 18, 3, '#854d0e'); px(14, 16, 4, 5, '#facc15');
+      } else if (shape === 'potion_round' || shape === 'potion_vial' || shape === 'potion_hex' || shape === 'potion_rage') {
+        // 4 Distinct Alchemist Glass Flask Silhouettes!
+        px(12, 4, 8, 4, '#92400e'); px(13, 5, 6, 2, '#fde68a');
+        px(11, 8, 10, 3, '#94a3b8'); px(12, 9, 8, 2, '#e2e8f0');
+        if (shape === 'potion_round') {
+          px(7, 12, 18, 15, '#94a3b8'); px(9, 11, 14, 17, '#e2e8f0');
+          px(9, 15, 14, 11, c2); px(10, 16, 12, 9, c1); px(10, 16, 12, 2, c3);
+          px(11, 18, 3, 5, c3); px(12, 18, 2, 2, '#ffffff'); px(18, 21, 2, 2, c3);
+        } else if (shape === 'potion_vial') {
+          // Tall tapered emerald speed flask
+          px(11, 11, 10, 5, '#cbd5e1'); px(8, 16, 16, 11, '#e2e8f0'); px(10, 26, 12, 2, '#94a3b8');
+          px(9, 17, 14, 9, c2); px(10, 17, 12, 8, c1); px(10, 17, 12, 2, c3);
+          px(11, 19, 3, 5, '#ffffff'); px(17, 21, 2, 2, c3);
+        } else if (shape === 'potion_hex') {
+          // Hexagonal apothecary antidote bottle + white cross emblem
+          px(9, 11, 14, 16, '#cbd5e1'); px(7, 14, 18, 10, '#e2e8f0');
+          px(9, 14, 14, 12, c2); px(10, 15, 12, 10, c1); px(11, 15, 10, 2, c3);
+          px(15, 17, 2, 6, '#ffffff'); px(13, 19, 6, 2, '#ffffff');
+        } else {
+          // Horned Crimson Rage Elixir
+          px(7, 11, 4, 4, '#f59e0b'); px(21, 11, 4, 4, '#f59e0b');
+          px(8, 13, 16, 14, '#cbd5e1'); px(10, 14, 12, 12, c2); px(10, 16, 12, 9, c1);
+          px(12, 16, 5, 5, c3); glint(14, 17);
+        }
+      } else if (shape === 'slime_jar') {
+        px(10, 4, 12, 4, '#92400e'); px(11, 5, 10, 2, '#fde68a');
+        px(8, 8, 16, 19, '#94a3b8'); px(9, 9, 14, 17, '#e2e8f0');
+        px(10, 13, 12, 12, c2); px(10, 12, 12, 10, c1); px(11, 13, 4, 5, c3);
+        px(13, 16, 2, 2, '#052e16'); px(18, 16, 2, 2, '#052e16'); px(11, 13, 2, 2, '#ffffff');
+      } else if (shape === 'torch') {
+        px(13, 14, 6, 14, c2); px(14, 14, 2, 13, '#b45309'); px(11, 12, 10, 3, '#475569'); px(12, 12, 6, 1, '#94a3b8');
+        px(10, 6, 12, 7, '#dc2626'); px(11, 5, 10, 7, c1); px(13, 4, 6, 7, c3); px(15, 6, 3, 4, '#ffffff');
+      } else if (shape === 'campfire') {
+        px(4, 23, 24, 4, '#475569'); px(6, 22, 20, 3, '#94a3b8');
+        px(6, 20, 20, 4, '#5c3b21'); px(8, 19, 16, 3, '#9a5b32');
+        px(9, 10, 14, 10, c2); px(11, 7, 10, 12, c1); px(13, 5, 6, 10, c3); px(15, 10, 3, 5, '#ffffff');
+        px(9, 6, 2, 2, '#fde047'); px(22, 8, 2, 2, '#fb923c');
+      } else if (shape === 'boss_orb') {
+        px(6, 6, 20, 20, c2); px(8, 8, 16, 16, c1); px(10, 10, 12, 12, c3);
+        px(5, 14, 22, 4, '#f59e0b'); px(14, 5, 4, 22, '#f59e0b');
+        px(10, 10, 12, 12, c2); px(12, 12, 8, 8, c1); glint(15, 15);
+      } else if (shape === 'sword_wood' || shape === 'sword_stone' || shape === 'sword_iron' || shape === 'sword_mythril' || shape === 'sword_dragon') {
+        // 5 Handcrafted Distinct Swords progressing from Carved Oak -> Blazing Dragonfire!
+        const hiltCol = shape === 'sword_dragon' ? '#7f1d1d' : shape === 'sword_mythril' ? '#1e3a8a' : '#5c3a1f';
+        const guardCol = shape === 'sword_mythril' ? '#7dd3fc' : shape === 'sword_iron' ? '#cbd5e1' : '#f59e0b';
+        const pommelCol = shape === 'sword_mythril' ? '#c084fc' : shape === 'sword_dragon' ? '#ef4444' : shape === 'sword_iron' ? '#38bdf8' : '#facc15';
+        // Pommel + Grip
+        px(4, 24, 4, 4, pommelCol); px(5, 25, 2, 2, '#ffffff');
+        px(7, 21, 4, 4, hiltCol); px(9, 19, 4, 4, hiltCol);
+        // Crossguard
+        px(7, 16, 4, 4, guardCol); px(12, 21, 4, 4, guardCol); px(9, 18, 5, 5, guardCol);
+        if (shape === 'sword_mythril') {
+          px(6, 14, 3, 3, '#e0f2fe'); px(14, 22, 3, 3, '#e0f2fe');
+        } else if (shape === 'sword_dragon') {
+          px(5, 14, 4, 4, '#fde047'); px(14, 23, 4, 4, '#fde047');
+        }
+        // Sculpted Diagonal Blade
+        const len = shape === 'sword_dragon' ? 16 : shape === 'sword_mythril' ? 15 : 14;
+        for (let i = 0; i < len; i++) {
+          const bx = 11 + i;
+          const by = 18 - i;
+          const w = shape === 'sword_dragon' || shape === 'sword_stone' ? 5 : 4;
+          px(bx, by, w, w, c2);
+          px(bx + 1, by, w - 1, w - 1, c1);
+          px(bx + 1, by, 2, 1, c3);
+          if (shape === 'sword_dragon' && i % 3 === 1) {
+            px(bx, by - 1, 2, 2, '#fef08a'); // serrated dragon fang
+          }
+          if (shape === 'sword_mythril' && i > 2 && i < len - 2) {
+            px(bx + 1, by + 1, 1, 1, '#ffffff'); // luminous azure fuller
+          }
+          if (shape === 'sword_iron' && i > 2 && i < len - 2) {
+            px(bx + 2, by + 1, 1, 1, '#64748b'); // steel fuller
+          }
+        }
+        if (shape === 'sword_mythril' || shape === 'sword_dragon') glint(24, 6);
       } else if (shape === 'bow') {
-        px(9, 4, 4, 24, c2); px(10, 5, 2, 22, c1);
-        px(13, 4, 6, 4, c1); px(13, 24, 6, 4, c1);
-        px(19, 6, 2, 20, '#e2e8f0'); // bowstring
-        px(8, 15, 18, 2, '#d6a374'); px(24, 13, 4, 6, '#e2e8f0'); px(6, 13, 4, 6, '#ef4444'); // arrow!
+        // Recurve Laminated Hunter Bow + Nocked Arrow
+        px(11, 4, 5, 3, c2); px(9, 6, 4, 5, c1); px(8, 11, 4, 10, c2); px(9, 12, 2, 8, c1);
+        px(9, 21, 4, 5, c1); px(11, 25, 5, 3, c2);
+        px(8, 14, 4, 4, '#f59e0b'); // golden grip wrap
+        px(16, 6, 2, 20, '#e2e8f0'); // taut string
+        px(7, 15, 18, 2, '#d6a374'); px(23, 13, 5, 6, '#e2e8f0'); px(25, 14, 3, 4, '#ffffff');
+        px(5, 13, 4, 2, '#4ade80'); px(5, 17, 4, 2, '#4ade80');
       } else if (shape === 'pick') {
-        for (let i = 0; i < 15; i++) px(7 + i, 24 - i, 3, 3, c2);
-        px(10, 5, 16, 5, c1); px(12, 5, 12, 2, c3);
-        px(21, 9, 5, 9, c1); px(23, 10, 2, 7, c3);
-        px(8, 6, 4, 4, c3);
+        for (let i = 0; i < 16; i++) {
+          px(6 + i, 24 - i, 3, 3, c2);
+          px(6 + i, 24 - i, 1, 2, '#b45309');
+        }
+        px(9, 5, 15, 4, '#64748b'); px(10, 5, 13, 3, c1); px(11, 5, 10, 1, c3);
+        px(21, 8, 4, 11, '#64748b'); px(22, 9, 3, 9, c1); px(23, 9, 1, 7, c3);
+        px(7, 7, 4, 4, c3); px(22, 18, 3, 3, c3);
       } else if (shape === 'axe') {
-        for (let i = 0; i < 16; i++) px(7 + i, 24 - i, 3, 3, c2);
-        px(14, 5, 12, 11, c1); px(16, 6, 9, 4, c3); px(23, 7, 3, 9, '#ffffff');
-      } else if (shape === 'armor') {
+        for (let i = 0; i < 17; i++) {
+          px(6 + i, 24 - i, 3, 3, c2);
+          px(6 + i, 24 - i, 1, 2, '#b45309');
+        }
+        px(14, 5, 12, 12, '#475569'); px(15, 6, 10, 10, c1); px(17, 6, 7, 4, c3);
+        px(23, 7, 3, 10, '#ffffff'); // razor edge gleam
+      } else if (shape === 'armor_leather' || shape === 'armor_iron' || shape === 'armor_obsidian') {
+        // 3 Distinct Armor Cuirass Silhouettes!
         px(6, 6, 20, 21, c2); px(8, 7, 16, 19, c1);
-        px(5, 7, 6, 7, c3); px(21, 7, 6, 7, c3); // shoulder pauldrons
-        px(12, 6, 8, 4, '#0f172a'); // neckline
-        px(10, 12, 12, 4, c3); px(14, 13, 4, 4, '#38bdf8'); // chestplate emblem
-        px(8, 20, 16, 3, '#452714'); px(14, 20, 4, 3, '#facc15');
+        px(4, 7, 7, 7, c2); px(5, 8, 5, 5, c1); px(5, 8, 4, 2, c3);
+        px(21, 7, 7, 7, c2); px(22, 8, 5, 5, c1); px(22, 8, 4, 2, c3);
+        px(12, 5, 8, 5, '#0b1120'); // neckline
+        if (shape === 'armor_leather') {
+          px(10, 7, 12, 3, '#fef3c7'); // fur collar
+          px(15, 10, 2, 15, c2); px(8, 19, 16, 3, '#452714'); px(14, 19, 4, 3, '#facc15');
+        } else if (shape === 'armor_iron') {
+          px(10, 11, 12, 7, c3); px(11, 12, 10, 5, '#cbd5e1');
+          px(14, 12, 4, 5, '#38bdf8'); px(15, 13, 2, 2, '#ffffff');
+          px(8, 20, 16, 3, '#334155'); px(14, 20, 4, 3, '#facc15');
+        } else {
+          // Spiked Volcanic Obsidian Plate + Blood Ruby Core!
+          px(4, 5, 3, 3, '#a855f7'); px(25, 5, 3, 3, '#a855f7');
+          px(10, 11, 12, 8, '#3b2d59'); px(13, 12, 6, 6, '#be123c'); px(14, 13, 4, 4, c3); glint(15, 14);
+          px(8, 21, 16, 3, '#4c1d95'); px(14, 21, 4, 3, '#f43f5e');
+        }
       } else if (shape === 'wall') {
         px(4, 6, 24, 21, c2);
         for (let row = 0; row < 3; row++) {
@@ -571,9 +957,9 @@ export class TextureFactory {
         }
       } else if (shape === 'gate') {
         px(5, 5, 22, 22, c2); px(7, 7, 18, 18, c1);
-        px(15, 7, 2, 18, '#1e293b'); // center seam
-        px(7, 11, 18, 2, '#64748b'); px(7, 20, 18, 2, '#64748b'); // iron straps
-        px(12, 15, 2, 3, c3); px(18, 15, 2, 3, c3); // gold handles
+        px(15, 7, 2, 18, '#1e293b');
+        px(7, 11, 18, 2, '#64748b'); px(7, 20, 18, 2, '#64748b');
+        px(12, 15, 2, 3, c3); px(18, 15, 2, 3, c3);
       } else if (shape === 'floor') {
         px(4, 8, 24, 16, c2); px(5, 9, 22, 14, c1);
         px(5, 9, 22, 3, c3); px(5, 16, 22, 2, c2); px(15, 9, 2, 14, c2);
@@ -583,35 +969,34 @@ export class TextureFactory {
           px(5 + r, 22 - r * 2, 22 - r * 2, 1, c3);
         }
       } else if (shape === 'chest') {
-        px(4, 9, 24, 18, c2); px(6, 11, 20, 14, c1);
-        px(5, 15, 22, 3, '#475569'); // iron trim
-        px(13, 14, 6, 6, c3); px(15, 16, 2, 2, '#78350f'); // golden lock
-        px(6, 11, 20, 2, '#d6a374');
+        px(4, 9, 24, 18, c2); px(6, 11, 20, 14, c1); px(6, 11, 20, 3, '#d6a374');
+        px(5, 15, 22, 3, '#475569'); px(5, 15, 22, 1, '#94a3b8');
+        px(13, 14, 6, 6, '#b45309'); px(14, 15, 4, 4, c3); px(15, 16, 2, 2, '#451a03');
       } else if (shape === 'workbench') {
         px(4, 9, 24, 6, c1); px(5, 9, 22, 2, c3);
         px(6, 15, 4, 12, c2); px(22, 15, 4, 12, c2); px(10, 19, 12, 3, c2);
-        px(9, 10, 6, 3, '#94a3b8'); px(18, 10, 5, 3, '#facc15'); // tools on top
+        px(9, 10, 6, 3, '#94a3b8'); px(18, 10, 5, 3, '#facc15');
       } else if (shape === 'farm') {
-        px(4, 13, 24, 14, c2); px(5, 14, 22, 12, c1);
+        px(4, 14, 24, 13, c2); px(5, 15, 22, 11, c1);
         for (const cx of [8, 15, 22]) {
-          px(cx, 7, 3, 9, '#22c55e'); px(cx - 1, 9, 5, 3, c3); px(cx, 12, 2, 2, '#ef4444');
+          px(cx, 7, 3, 9, '#16a34a'); px(cx - 1, 9, 5, 3, c3); px(cx, 12, 2, 2, '#ef4444');
         }
       } else if (shape.startsWith('tower_')) {
-        // Distinct 128-Bit silhouette per all 6 Castle Tower archetypes!
-        px(8, 13, 16, 15, '#475569'); px(10, 14, 12, 13, '#64748b'); px(10, 14, 5, 13, '#94a3b8');
+        px(8, 13, 16, 15, '#334155'); px(10, 14, 12, 13, '#64748b'); px(10, 14, 5, 13, '#94a3b8');
+        px(14, 19, 4, 6, '#0f172a');
         px(6, 10, 20, 5, c2); px(7, 11, 18, 3, c1);
         if (shape === 'tower_archer') {
           px(10, 4, 12, 6, '#92400e'); px(12, 5, 8, 4, c3); px(15, 2, 2, 6, '#e2e8f0');
         } else if (shape === 'tower_cannon') {
-          px(10, 5, 14, 6, '#1e293b'); px(12, 6, 10, 3, '#475569'); px(22, 6, 4, 4, c3);
+          px(9, 5, 15, 6, '#1e293b'); px(11, 6, 11, 3, '#475569'); px(23, 5, 4, 5, c3);
         } else if (shape === 'tower_magic') {
-          px(12, 3, 8, 8, c1); px(14, 4, 4, 5, c3); px(15, 5, 2, 2, '#ffffff');
+          px(12, 3, 8, 8, c1); px(14, 4, 4, 5, c3); glint(15, 5);
         } else if (shape === 'tower_ice') {
-          px(13, 2, 6, 9, c1); px(14, 3, 3, 7, c3); px(10, 6, 3, 4, c3); px(19, 6, 3, 4, c3);
+          px(13, 2, 6, 9, c1); px(14, 3, 3, 7, c3); px(10, 6, 3, 4, c3); px(19, 6, 3, 4, c3); glint(15, 4);
         } else if (shape === 'tower_fire') {
           px(9, 7, 14, 4, '#334155'); px(11, 3, 10, 6, c1); px(13, 2, 6, 5, c3); px(15, 4, 2, 3, '#ffffff');
         } else {
-          px(14, 3, 4, 8, '#cbd5e1'); px(10, 5, 12, 2, c1); px(11, 2, 10, 3, c3);
+          px(14, 3, 4, 8, '#cbd5e1'); px(10, 5, 12, 2, c1); px(11, 2, 10, 3, c3); glint(15, 3);
         }
       } else {
         px(6, 6, 20, 20, c2); px(8, 8, 16, 16, c1); px(9, 8, 12, 4, c3);
@@ -623,28 +1008,32 @@ export class TextureFactory {
       for (let y = 0; y < 32; y++) {
         for (let x = 0; x < 32; x++) {
           if (!filled(x, y) && (filled(x - 1, y) || filled(x + 1, y) || filled(x, y - 1) || filled(x, y + 1))) {
-            outlined[y * 32 + x] = '#0c1220';
+            outlined[y * 32 + x] = '#0b101d';
           }
         }
       }
 
-      const { canvas, ctx } = this._createCanvas(128, 128);
+      // Output at crisp 2× Retina integer ratio (64×64 for 32×32 slots -> zero downscale shimmer + 4× faster decode!)
+      const { canvas, ctx } = this._createCanvas(64, 64);
+      // Soft grounded drop shadow beneath every icon for crisp 2.5D floating pop!
+      ctx.fillStyle = 'rgba(5, 8, 16, 0.34)';
+      ctx.fillRect(14, 56, 36, 4);
+      ctx.fillRect(18, 59, 28, 2);
+
       for (let y = 0; y < 32; y++) {
         for (let x = 0; x < 32; x++) {
           const col = outlined[y * 32 + x];
           if (!col) continue;
           ctx.fillStyle = col;
-          ctx.fillRect(x * 4, y * 4, 4, 4);
-          if (col !== '#0c1220') {
-            // 128-Bit warm top-left bevel & cool bottom-right shade inside each sculpted pixel
+          ctx.fillRect(x * 2, y * 2, 2, 2);
+          if (col !== '#0b101d') {
+            // 128-Bit warm NW top-left rim highlight & cool SE bottom-right shadow bevel
             if (!filled(x, y - 1) || !filled(x - 1, y)) {
-              ctx.fillStyle = 'rgba(255,250,225,0.22)';
-              ctx.fillRect(x * 4, y * 4, 4, 1);
-              ctx.fillRect(x * 4, y * 4, 1, 4);
+              ctx.fillStyle = 'rgba(255, 250, 228, 0.24)';
+              ctx.fillRect(x * 2, y * 2, 2, 1);
             } else if (!filled(x, y + 1) || !filled(x + 1, y)) {
-              ctx.fillStyle = 'rgba(10,16,32,0.22)';
-              ctx.fillRect(x * 4, y * 4 + 3, 4, 1);
-              ctx.fillRect(x * 4 + 3, y * 4, 1, 4);
+              ctx.fillStyle = 'rgba(8, 14, 28, 0.22)';
+              ctx.fillRect(x * 2, y * 2 + 1, 2, 1);
             }
           }
         }

@@ -141,8 +141,13 @@ class ResourceSystem {
   }
 
   update(now) {
+    const gridIdx = this.world.buildingSystem?.gridIndex;
     for (const node of this.nodes.values()) {
       if (node.depleted && node.respawnAt > 0 && now >= node.respawnAt) {
+        if (gridIdx?.has(`main:${node.tx},${node.ty}`)) {
+          node.respawnAt = now + 30000; // Defer respawn while a building occupies this tile
+          continue;
+        }
         node.depleted = false;
         node.hp = node.maxHp;
         node.respawnAt = 0;
