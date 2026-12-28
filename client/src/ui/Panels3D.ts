@@ -120,6 +120,8 @@ export class Panels3D {
   private mapFocusedBiome: string | null = null;
   private mapPingPos: { x: number; y: number; until: number } | null = null;
   private lastRoadmapSig = '';
+  private atlasImg: HTMLImageElement | null = null;
+  private atlasImgLoaded = false;
 
   constructor(
     private readonly network: NetworkClient,
@@ -1922,10 +1924,23 @@ export class Panels3D {
     const W = canvas.width;
     const H = canvas.height;
     const style = this.hud.mapStyle;
+    const isIllustrated = style === 'atlas' || style === 'parchment';
     const now = Date.now();
-    ctx.imageSmoothingEnabled = false;
-    ctx.fillStyle = style === 'parchment' ? '#2c2014' : style === 'tactical' ? '#040a14' : '#09172b';
+    ctx.imageSmoothingEnabled = isIllustrated;
+    ctx.fillStyle = style === 'parchment' ? '#3b2e1e' : style === 'tactical' ? '#040a14' : '#3d6876';
     ctx.fillRect(0, 0, W, H);
+
+    // Lazy-load the bespoke 1024x1024 Meluna-style Illustrated Fantasy Continent Atlas once!
+    if (isIllustrated && !this.atlasImg) {
+      const img = new Image();
+      img.onload = () => {
+        this.atlasImgLoaded = true;
+        const panel = document.getElementById('panel-map');
+        if (panel && !panel.classList.contains('hidden')) this.renderWorldMap();
+      };
+      img.src = '/assets/maps/world_atlas_illustrated.png?v=1';
+      this.atlasImg = img;
+    }
 
     const worldPx = this._worldPx();
     const { ox, oy, drawSize } = this._mapProjection(canvas);
@@ -1947,13 +1962,26 @@ export class Panels3D {
     ctx.rect(ox, oy, drawSize, drawSize);
     ctx.clip();
 
-    // 1. Crisp 256x256 128-Bit HD Cartographic Terrain Canvas (Atlas / Parchment / Tactical)
+    // 1. Hand-Illustrated Fantasy Cartography Atlas (Atlas / Parchment) OR Live 1:1 Tactical Pixel Terrain (Tactical)
     const activeTerrain = this.hud.getTerrainCanvas(style);
-    const terrainSize = activeTerrain?.width || overview?.terrainSize || this._worldTiles();
-    if (activeTerrain) {
+    if (isIllustrated && this.atlasImg && this.atlasImgLoaded && this.atlasImg.naturalWidth > 0) {
+      const aSz = this.atlasImg.naturalWidth;
+      const srcX = (viewMinX / worldPx) * aSz;
+      const srcY = (viewMinY / worldPx) * aSz;
+      const srcSpan = (span / worldPx) * aSz;
+      ctx.imageSmoothingEnabled = true;
+      ctx.drawImage(this.atlasImg, srcX, srcY, srcSpan, srcSpan, ox, oy, drawSize, drawSize);
+      if (style === 'parchment') {
+        // Warm antique golden-sepia parchment glaze over the illustrated fantasy continent
+        ctx.fillStyle = 'rgba(182, 134, 72, 0.30)';
+        ctx.fillRect(ox, oy, drawSize, drawSize);
+      }
+    } else if (activeTerrain) {
+      const terrainSize = activeTerrain.width || overview?.terrainSize || this._worldTiles();
       const srcX = (viewMinX / worldPx) * terrainSize;
       const srcY = (viewMinY / worldPx) * terrainSize;
       const srcSpan = (span / worldPx) * terrainSize;
+      ctx.imageSmoothingEnabled = false;
       ctx.drawImage(activeTerrain, srcX, srcY, srcSpan, srcSpan, ox, oy, drawSize, drawSize);
     } else if (overview) {
       const { size, biomes } = overview;
@@ -1967,93 +1995,81 @@ export class Panels3D {
       }
     }
 
-    // Subtle vintage parchment edge patina or tactical scanline tint
+    // Subtle vintage parchment edge patina
     if (style === 'parchment') {
       const vig = ctx.createRadialGradient(
         ox + drawSize / 2, oy + drawSize / 2, drawSize * 0.28,
         ox + drawSize / 2, oy + drawSize / 2, drawSize * 0.72
       );
       vig.addColorStop(0, 'rgba(255,244,214,0)');
-      vig.addColorStop(1, 'rgba(66,42,18,0.42)');
+      vig.addColorStop(1, 'rgba(66,42,18,0.40)');
       ctx.fillStyle = vig;
       ctx.fillRect(ox, oy, drawSize, drawSize);
     }
 
-    // 2. Organic Glowing Color-Coded Territory Borders around all 9 Regions (Illustrated Fantasy Atlas!)
+    // 2. Tactical 9-Region Grid Borders (shown ONLY in Tactical mode; Atlas/Parchment uses organic hand-inked borders!)
     const S = worldPx;
-    const regionBorderColors: Record<string, string> = {
-      R1: '#7dd3fc', R2: '#bae6fd', R3: '#c084fc',
-      R4: '#fbbf24', R5: '#4ade80', R6: '#84cc16',
-      R7: '#f59e0b', R8: '#f472b6', R9: '#a855f7'
-    };
-    const cellW = S / 3;
-    for (const r of overview?.regions || []) {
-      const x1 = r.gx * cellW;
-      const y1 = r.gy * cellW;
-      const x2 = x1 + cellW;
-      const y2 = y1 + cellW;
-      const col = style === 'parchment' ? '#7c5228' : (regionBorderColors[r.id] || '#fde047');
-
-      ctx.save();
-      ctx.beginPath();
-      const segs = 14;
-      const jitter = (u: number, v: number) => Math.sin(u * 0.0023 + v * 0.0017) * 210 + Math.cos(u * 0.0041 - v * 0.0031) * 120;
-      const traceEdge = (ax: number, ay: number, bx: number, by: number, first: boolean) => {
-        const isHoriz = Math.abs(by - ay) < 1;
-        for (let k = first ? 0 : 1; k <= segs; k++) {
-          const t = k / segs;
-          let px = ax + (bx - ax) * t;
-          let py = ay + (by - ay) * t;
-          const taper = Math.sin(t * Math.PI);
-          if (isHoriz && ay > 10 && ay < S - 10) py += jitter(px, ay) * taper;
-          if (!isHoriz && ax > 10 && ax < S - 10) px += jitter(ax, py) * taper;
-          const sp = toScreen(px, py);
-          if (first && k === 0) ctx.moveTo(sp.x, sp.y);
-          else ctx.lineTo(sp.x, sp.y);
-        }
+    if (!isIllustrated) {
+      const regionBorderColors: Record<string, string> = {
+        R1: '#7dd3fc', R2: '#bae6fd', R3: '#c084fc',
+        R4: '#fbbf24', R5: '#4ade80', R6: '#84cc16',
+        R7: '#f59e0b', R8: '#f472b6', R9: '#a855f7'
       };
-      traceEdge(x1, y1, x2, y1, true);
-      traceEdge(x2, y1, x2, y2, false);
-      traceEdge(x2, y2, x1, y2, false);
-      traceEdge(x1, y2, x1, y1, false);
-      ctx.closePath();
+      const cellW = S / 3;
+      for (const r of overview?.regions || []) {
+        const x1 = r.gx * cellW;
+        const y1 = r.gy * cellW;
+        const x2 = x1 + cellW;
+        const y2 = y1 + cellW;
+        const col = regionBorderColors[r.id] || '#fde047';
 
-      // Soft glowing territory aura + crisp inner territory rim
-      ctx.strokeStyle = col;
-      ctx.globalAlpha = style === 'parchment' ? 0.34 : 0.24;
-      ctx.lineWidth = 5;
-      ctx.stroke();
-      ctx.globalAlpha = style === 'parchment' ? 0.58 : 0.72;
-      ctx.lineWidth = 1.5;
-      ctx.stroke();
-      ctx.restore();
+        ctx.save();
+        ctx.beginPath();
+        const segs = 14;
+        const jitter = (u: number, v: number) => Math.sin(u * 0.0023 + v * 0.0017) * 210 + Math.cos(u * 0.0041 - v * 0.0031) * 120;
+        const traceEdge = (ax: number, ay: number, bx: number, by: number, first: boolean) => {
+          const isHoriz = Math.abs(by - ay) < 1;
+          for (let k = first ? 0 : 1; k <= segs; k++) {
+            const t = k / segs;
+            let px = ax + (bx - ax) * t;
+            let py = ay + (by - ay) * t;
+            const taper = Math.sin(t * Math.PI);
+            if (isHoriz && ay > 10 && ay < S - 10) py += jitter(px, ay) * taper;
+            if (!isHoriz && ax > 10 && ax < S - 10) px += jitter(ax, py) * taper;
+            const sp = toScreen(px, py);
+            if (first && k === 0) ctx.moveTo(sp.x, sp.y);
+            else ctx.lineTo(sp.x, sp.y);
+          }
+        };
+        traceEdge(x1, y1, x2, y1, true);
+        traceEdge(x2, y1, x2, y2, false);
+        traceEdge(x2, y2, x1, y2, false);
+        traceEdge(x1, y2, x1, y1, false);
+        ctx.closePath();
+
+        ctx.strokeStyle = col;
+        ctx.globalAlpha = 0.24;
+        ctx.lineWidth = 5;
+        ctx.stroke();
+        ctx.globalAlpha = 0.72;
+        ctx.lineWidth = 1.5;
+        ctx.stroke();
+        ctx.restore();
+      }
     }
 
-    // 2a. Ornamental Golden Ocean Cloud Wisps along outer continent sea margins
-    const cloudDrift = Math.sin(now * 0.00045) * 6;
-    const oceanWisps: Array<[number, number]> = [
-      [0.06, 0.06], [0.92, 0.07], [0.06, 0.93], [0.92, 0.92], [0.5, 0.04], [0.04, 0.5]
-    ];
-    ctx.save();
-    ctx.strokeStyle = style === 'tactical' ? 'rgba(56,189,248,0.28)' : 'rgba(226,188,118,0.34)';
-    ctx.lineWidth = 1.4;
-    for (let i = 0; i < oceanWisps.length; i++) {
-      const sp = toScreen(oceanWisps[i][0] * S, oceanWisps[i][1] * S);
-      const wx = sp.x + (i % 2 === 0 ? cloudDrift : -cloudDrift);
-      ctx.beginPath();
-      ctx.moveTo(wx - 16, sp.y);
-      ctx.quadraticCurveTo(wx - 7, sp.y - 6, wx, sp.y);
-      ctx.quadraticCurveTo(wx + 8, sp.y - 5, wx + 16, sp.y);
-      ctx.stroke();
-    }
-    ctx.restore();
-
-    const drawBanner = (text: string, x: number, y: number, color = '#ffffff', fontSize = 13) => {
+    const drawBanner = (text: string, x: number, y: number, color = '#ffffff', fontSize = 12, serif = false) => {
       if (x < ox - 120 || x > ox + drawSize + 120 || y < oy - 36 || y > oy + drawSize + 36) return;
-      ctx.font = `bold ${fontSize}px "Courier New", monospace`;
+      ctx.font = serif
+        ? `bold ${fontSize}px Georgia, "Palatino Linotype", "Times New Roman", serif`
+        : `bold ${fontSize}px "Courier New", monospace`;
       ctx.textAlign = 'center';
-      ctx.lineWidth = 4;
-      ctx.strokeStyle = style === 'parchment' ? 'rgba(42, 26, 12, 0.92)' : 'rgba(8, 12, 20, 0.96)';
+      ctx.textBaseline = 'alphabetic';
+      ctx.lineWidth = serif ? 4.5 : 3.5;
+      ctx.lineJoin = 'round';
+      ctx.strokeStyle = isIllustrated
+        ? (serif ? 'rgba(248, 240, 220, 0.92)' : 'rgba(20, 14, 10, 0.92)')
+        : 'rgba(8, 12, 20, 0.96)';
       ctx.strokeText(text, x, y);
       ctx.fillStyle = color;
       ctx.fillText(text, x, y);
@@ -2066,8 +2082,8 @@ export class Panels3D {
         ...overview.bossShrines
       ];
       ctx.save();
-      ctx.strokeStyle = style === 'parchment' ? 'rgba(138, 42, 26, 0.78)' : 'rgba(253, 224, 71, 0.80)';
-      ctx.lineWidth = 2.5;
+      ctx.strokeStyle = isIllustrated ? 'rgba(138, 36, 22, 0.72)' : 'rgba(253, 224, 71, 0.80)';
+      ctx.lineWidth = isIllustrated ? 2.2 : 2.5;
       ctx.setLineDash([7, 5]);
       ctx.beginPath();
       routePoints.forEach((pt, idx) => {
@@ -2079,21 +2095,21 @@ export class Panels3D {
       ctx.restore();
     }
 
-    // 2b. Concentric Survival TD Rings (64x64 Base Safe Zone -> 105m Chokepoints -> 195m Portals -> 490m Outer Rim)
+    // 2b. Concentric Survival TD Rings (subtle in Illustrated Atlas, full grid in Tactical!)
     const pxPerTile = (32 / span) * drawSize;
-    if (overview?.spawn) {
+    if (overview?.spawn && (!isIllustrated || this.mapZoom >= 1.5)) {
       const cSp = toScreen(overview.spawn.x, overview.spawn.y);
       const baseHalfPx = (overview.baseHalfTiles || 32) * pxPerTile;
       ctx.save();
-      ctx.strokeStyle = style === 'parchment' ? 'rgba(34, 120, 62, 0.88)' : 'rgba(34, 197, 94, 0.92)';
-      ctx.lineWidth = 2;
+      ctx.strokeStyle = isIllustrated ? 'rgba(34, 120, 62, 0.55)' : 'rgba(34, 197, 94, 0.92)';
+      ctx.lineWidth = isIllustrated ? 1.5 : 2;
       ctx.strokeRect(cSp.x - baseHalfPx, cSp.y - baseHalfPx, baseHalfPx * 2, baseHalfPx * 2);
 
       for (const rg of overview.concentricRings || []) {
         if (rg.id === 'base') continue;
-        ctx.strokeStyle = style === 'parchment' ? '#6b4724' : rg.color;
-        ctx.globalAlpha = style === 'tactical' ? 0.48 : 0.36;
-        ctx.lineWidth = 1.4;
+        ctx.strokeStyle = isIllustrated ? '#6b4724' : rg.color;
+        ctx.globalAlpha = style === 'tactical' ? 0.48 : 0.22;
+        ctx.lineWidth = 1.2;
         ctx.setLineDash([6, 6]);
         ctx.beginPath();
         ctx.arc(cSp.x, cSp.y, rg.maxR * pxPerTile, 0, Math.PI * 2);
@@ -2109,8 +2125,9 @@ export class Panels3D {
       const wps = portal.waypoints || [];
       if (wps.length < 2) continue;
       const underAttack = activePortalIds.has(portal.id);
+      if (isIllustrated && !underAttack && this.mapZoom < 1.5) continue;
       ctx.save();
-      ctx.strokeStyle = underAttack ? 'rgba(239, 68, 68, 0.94)' : 'rgba(248, 113, 113, 0.38)';
+      ctx.strokeStyle = underAttack ? 'rgba(220, 38, 38, 0.94)' : 'rgba(248, 113, 113, 0.36)';
       ctx.lineWidth = underAttack ? 3.2 : 1.5;
       ctx.setLineDash(underAttack ? [9, 5] : [4, 6]);
       if (underAttack) ctx.lineDashOffset = -((now / 45) % 14);
@@ -2124,7 +2141,7 @@ export class Panels3D {
       ctx.restore();
     }
 
-    // 4. Atmospheric 128-Bit Drifting Cloud Fog of War (drawn BEFORE labels & landmarks!)
+    // 4. Atmospheric Misty Fog of War (light artistic mist in Atlas/Parchment so the illustrated continent shines!)
     const selfIdForMap = this.getState().selfPlayerId;
     const selfForMap = this.hud.latestSnapshot?.players.find((p) => p.id === selfIdForMap);
     if (selfForMap) {
@@ -2143,21 +2160,20 @@ export class Panels3D {
       fctx.globalCompositeOperation = 'source-over';
       fctx.clearRect(0, 0, fogSz, fogSz);
       fctx.fillStyle =
-        style === 'parchment' ? 'rgba(84, 62, 36, 0.62)' :
-        style === 'tactical' ? 'rgba(3, 9, 20, 0.72)' : 'rgba(8, 14, 28, 0.64)';
+        style === 'parchment' ? 'rgba(88, 66, 38, 0.34)' :
+        style === 'tactical' ? 'rgba(3, 9, 20, 0.72)' : 'rgba(24, 42, 54, 0.28)';
       fctx.fillRect(0, 0, fogSz, fogSz);
 
-      // Multi-layer drifting stylized mist/cloud banks (skipped on LOW preset for instant 60 FPS map panning!)
       const isLowMap = this.perfPreset === 'low';
       if (!isLowMap) {
         const cloudColA =
-          style === 'parchment' ? 'rgba(214, 190, 148, 0.24)' :
-          style === 'tactical' ? 'rgba(34, 211, 238, 0.08)' : 'rgba(148, 184, 224, 0.16)';
+          style === 'parchment' ? 'rgba(224, 202, 162, 0.20)' :
+          style === 'tactical' ? 'rgba(34, 211, 238, 0.08)' : 'rgba(214, 232, 240, 0.14)';
         const cloudColB =
-          style === 'parchment' ? 'rgba(166, 134, 92, 0.18)' :
-          style === 'tactical' ? 'rgba(14, 116, 144, 0.10)' : 'rgba(71, 98, 140, 0.18)';
+          style === 'parchment' ? 'rgba(166, 134, 92, 0.14)' :
+          style === 'tactical' ? 'rgba(14, 116, 144, 0.10)' : 'rgba(98, 128, 148, 0.14)';
         const driftPx = (now * 0.005) % (fogSz + 64);
-        for (let i = 0; i < 16; i++) {
+        for (let i = 0; i < 14; i++) {
           const seedX = ((i * 197 + 43) % 1000) / 1000;
           const seedY = ((i * 353 + 91) % 1000) / 1000;
           const r = fogSz * (0.08 + ((i * 29) % 5) * 0.018);
@@ -2195,16 +2211,27 @@ export class Panels3D {
         }
       };
       const fogScale = this._worldTiles() / 1024;
-      if (overview?.spawn) revealCircle(overview.spawn.x, overview.spawn.y, 96 * fogScale);
+      if (overview?.spawn) revealCircle(overview.spawn.x, overview.spawn.y, 108 * fogScale);
       for (const w of overview?.waystones || []) {
-        if (discoveredSet.has(w.id)) revealCircle(w.x, w.y, (w.kind === 'watchtower' ? 152 : 84) * fogScale);
+        if (discoveredSet.has(w.id)) revealCircle(w.x, w.y, (w.kind === 'watchtower' ? 160 : 92) * fogScale);
       }
-      for (const pt of this.exploredSpots) revealCircle(pt.x, pt.y, 50 * fogScale);
-      if (selfForMap) revealCircle(selfForMap.x, selfForMap.y, 64 * fogScale);
+      for (const pt of this.exploredSpots) revealCircle(pt.x, pt.y, 54 * fogScale);
+      if (selfForMap) revealCircle(selfForMap.x, selfForMap.y, 72 * fogScale);
       ctx.drawImage(this.fogCanvas, 0, 0, fogSz, fogSz, ox, oy, drawSize, drawSize);
     }
 
-    // 5. Crisp 9-Region Emblem Crests & Header Badges (Vila das Letras Illustrated Atlas Style!)
+    // 5. Regal Meluna-Style Fantasy Serif Region Titles (placed in open clearings -> ZERO overlap!)
+    const melunaRegionLayout: Record<string, { title: string; fx: number; fy: number }> = {
+      R1: { title: 'GLACIER PEAKS',    fx: 0.17, fy: 0.29 },
+      R2: { title: 'FROST HIGHLANDS',  fx: 0.50, fy: 0.09 },
+      R3: { title: 'DRAGON VOLCANO',   fx: 0.80, fy: 0.085 },
+      R4: { title: 'SOLARIA RUINS',    fx: 0.16, fy: 0.40 },
+      R5: { title: 'HEARTLAND',        fx: 0.50, fy: 0.39 },
+      R6: { title: 'MISTY HARBOR',     fx: 0.85, fy: 0.40 },
+      R7: { title: 'GOLDEN DESERT',    fx: 0.17, fy: 0.67 },
+      R8: { title: 'ANCIENT WOODS',    fx: 0.50, fy: 0.63 },
+      R9: { title: 'CURSED SWAMP',     fx: 0.83, fy: 0.72 }
+    };
     const regionColors: Record<string, string> = {
       snow_mountain: '#e0f2fe',
       ancient_dungeon: '#e9d5ff',
@@ -2212,70 +2239,63 @@ export class Panels3D {
       desert: '#fef08a',
       dark_swamp: '#bef264'
     };
-    const regionCrests: Record<string, { glyph: string; col: string }> = {
-      R1: { glyph: '❄', col: '#7dd3fc' },
-      R2: { glyph: '⛰', col: '#bae6fd' },
-      R3: { glyph: '🐉', col: '#e879f9' },
-      R4: { glyph: '🏛', col: '#fde047' },
-      R5: { glyph: '👑', col: '#4ade80' },
-      R6: { glyph: '☠', col: '#a3e635' },
-      R7: { glyph: '☀', col: '#fbbf24' },
-      R8: { glyph: '🌿', col: '#f9a8d4' },
-      R9: { glyph: '🌀', col: '#c084fc' }
-    };
     if (overview?.regions?.length) {
       for (const r of overview.regions) {
-        const cellTopY = (r.gy * (S / 3)) + 28 * 32;
-        const cellMidX = (r.gx + 0.5) * (S / 3);
-        const sp = toScreen(cellMidX, cellTopY);
-        const crest = regionCrests[r.id] || { glyph: '◆', col: '#fde047' };
-        const col = style === 'parchment' ? '#fef3c7' : (regionColors[r.biome] || '#ffffff');
-
-        // Region Emblem Medallion above banner
-        ctx.save();
-        ctx.fillStyle = style === 'parchment' ? 'rgba(54, 34, 16, 0.80)' : 'rgba(9, 15, 28, 0.78)';
-        ctx.beginPath(); ctx.arc(sp.x, sp.y - 20, 11, 0, Math.PI * 2); ctx.fill();
-        ctx.strokeStyle = crest.col;
-        ctx.lineWidth = 1.4;
-        ctx.beginPath(); ctx.arc(sp.x, sp.y - 20, 11, 0, Math.PI * 2); ctx.stroke();
-        ctx.font = '12px "Segoe UI Emoji", "Courier New", monospace';
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        ctx.fillStyle = crest.col;
-        ctx.fillText(crest.glyph, sp.x, sp.y - 19.5);
-        ctx.restore();
-
-        drawBanner(`${r.id} · ${r.name} (${r.lv})`, sp.x, sp.y, col, 11);
+        const lay = melunaRegionLayout[r.id];
+        if (isIllustrated && lay) {
+          const sp = toScreen(lay.fx * S, lay.fy * S);
+          const titleSize = Math.round(12 + Math.min(4, (this.mapZoom - 1) * 2.5));
+          drawBanner(lay.title, sp.x, sp.y, '#1e1610', titleSize, true);
+          drawBanner(`${r.id} • ${r.lv}`, sp.x, sp.y + 13, '#fef3c7', 9.5, false);
+        } else {
+          const cellTopY = (r.gy * (S / 3)) + 28 * 32;
+          const cellMidX = (r.gx + 0.5) * (S / 3);
+          const sp = toScreen(cellMidX, cellTopY);
+          drawBanner(`${r.id} · ${r.name} (${r.lv})`, sp.x, sp.y, regionColors[r.biome] || '#ffffff', 11, false);
+        }
       }
     }
 
-    // 5b. 4 Rare Fantasy Sub-Biome Glowing Zone Medallions (Feygrove, Mushroom Forest, Crystal Forest, Firelands!)
+    // 5b. 4 Rare Fantasy Sub-Biome Labels (cleanly tucked inside each painted glade!)
     for (const sb of overview?.subBiomes || []) {
       const sp = toScreen(sb.x, sb.y);
       const rPx = sb.radius * pxPerTile;
-      ctx.save();
-      ctx.strokeStyle = sb.color;
-      ctx.globalAlpha = 0.52;
-      ctx.lineWidth = 1.4;
-      ctx.setLineDash([4, 4]);
-      ctx.beginPath(); ctx.arc(sp.x, sp.y, rPx, 0, Math.PI * 2); ctx.stroke();
-      ctx.restore();
-      drawBanner(`${sb.icon} ${sb.name.toUpperCase()}`, sp.x, sp.y + 4, sb.color, 10);
+      if (!isIllustrated || this.mapZoom >= 1.35) {
+        ctx.save();
+        ctx.strokeStyle = sb.color;
+        ctx.globalAlpha = 0.48;
+        ctx.lineWidth = 1.4;
+        ctx.setLineDash([4, 4]);
+        ctx.beginPath(); ctx.arc(sp.x, sp.y, rPx, 0, Math.PI * 2); ctx.stroke();
+        ctx.restore();
+      }
+      const subOffsetY = sb.id === 'firelands' ? 20 : sb.id === 'crystal_forest' ? 18 : 6;
+      drawBanner(`${sb.icon} ${sb.name}`, sp.x, sp.y + subOffsetY, isIllustrated ? '#fffbeb' : sb.color, 9.5, false);
     }
 
-    // 5c. 4 Bridge Chokepoints (85m) — 128-Bit Blue-Steel Shield Sprites
+    // 5c. 4 Bridge Chokepoints (85m) — visible cleanly when zoomed in or Tactical mode
     for (const ch of overview?.chokepoints || []) {
       const sp = toScreen(ch.x, ch.y);
-      this._drawShieldIcon(ctx, sp.x, sp.y);
-      if (this.mapZoom >= 1.35) drawBanner(`🛡 ${ch.lane}`, sp.x, sp.y - 11, '#bae6fd', 10);
+      if (!isIllustrated || this.mapZoom >= 1.25) {
+        this._drawShieldIcon(ctx, sp.x, sp.y);
+        if (this.mapZoom >= 1.55) drawBanner(`🛡 ${ch.lane}`, sp.x, sp.y - 11, '#bae6fd', 9.5);
+      }
     }
 
-    // 5d. 4 Inner Wave Portals (195m) — Spinning Crimson Flame Vortex Sprites
+    // 5d. 4 Inner Wave Portals (195m) — smart offset AWAY from R2/R4/R6/R8 Waystones & Region titles (ZERO collision!)
+    const portalLabelOffset: Record<string, [number, number]> = {
+      N: [18, 4],
+      S: [18, 4],
+      W: [20, 4],
+      E: [-20, 4]
+    };
     for (const portal of overview?.wavePortals || []) {
       const sp = toScreen(portal.x, portal.y);
       const hot = activePortalIds.has(portal.id);
       this._drawPortalIcon(ctx, sp.x, sp.y, hot, now);
-      drawBanner(`🔥 PORTAL ${portal.lane} (195m)`, sp.x, sp.y + 20, '#fca5a5', 10);
+      const [oxL, oyL] = portalLabelOffset[portal.lane] || [0, 18];
+      const lbl = this.mapZoom >= 1.5 ? `🔥 PORTAL ${portal.lane} (195m)` : `🔥 ${portal.lane}`;
+      drawBanner(lbl, sp.x + oxL, sp.y + oyL, hot ? '#fef08a' : '#fca5a5', 9.5);
     }
 
     // 5e. Live Marching Wave Hordes with Unit Count & ETA!
@@ -2292,31 +2312,54 @@ export class Panels3D {
       drawBanner(`⚠ ${h.remaining} MUSUH • ${h.etaSec}s`, sp.x, sp.y - 12, '#fecaca', 11);
     }
 
-    // 5f. Central Castle Icon & 8 Diamond Crystal Waystone Obelisks
+    // 5f. Central Castle Marker & 8 Diamond Crystal Waystone Obelisks (short clean non-overlapping labels!)
+    const shortWaystoneLabels: Record<string, { label: string; dx: number; dy: number }> = {
+      shelter_center:    { label: 'Markas Pusat', dx: 0, dy: 26 },
+      glacier_mine:      { label: 'R1 Tambang',   dx: 38, dy: 4 },
+      mountain_outpost:  { label: 'R2 Pondok',    dx: 0, dy: -13 },
+      citadel_gate:      { label: 'R3 Gerbang',   dx: -8, dy: 19 },
+      city_warehouse:    { label: 'R4 Kota Barat', dx: -12, dy: 20 },
+      swamp_pier:        { label: 'R6 Dermaga',   dx: 12, dy: 20 },
+      desert_oasis:      { label: 'R7 Oasis',     dx: 18, dy: -12 },
+      forest_watchtower: { label: 'R8 Menara',    dx: 0, dy: 19 },
+      blighted_sanctum:  { label: 'R9 Pos Rawa',  dx: -44, dy: 4 }
+    };
     let drewCenterCastle = false;
     for (const w of overview?.waystones || []) {
       const sp = toScreen(w.x, w.y);
       const unlocked = discoveredSet.has(w.id);
+      const meta = shortWaystoneLabels[w.id];
+      const dispName = (this.mapZoom >= 1.65 || !meta) ? w.name : meta.label;
+      const dxL = meta ? meta.dx : 0;
+      const dyL = meta ? meta.dy : 20;
       if (w.id === 'shelter_center') {
-        this._drawCastleIcon(ctx, sp.x, sp.y);
-        drawBanner(`🏰 ${w.name}`, sp.x, sp.y + 22, '#fde047', 11);
+        if (!isIllustrated) this._drawCastleIcon(ctx, sp.x, sp.y);
+        drawBanner(`🏰 ${dispName}`, sp.x + dxL, sp.y + dyL, '#fde047', 11);
         drewCenterCastle = true;
       } else {
         this._drawWaystoneIcon(ctx, sp.x, sp.y, unlocked, now);
-        drawBanner(`${unlocked ? '◆' : '🔒'} ${w.name}`, sp.x, sp.y + 20, unlocked ? '#a5f3fc' : '#94a3b8', 10);
+        drawBanner(`${unlocked ? '◆' : '🔒'} ${dispName}`, sp.x + dxL, sp.y + dyL, unlocked ? '#a5f3fc' : '#e2e8f0', 9.5);
       }
     }
-    if (!drewCenterCastle && overview?.spawn) {
+    if (!drewCenterCastle && overview?.spawn && !isIllustrated) {
       const sp = toScreen(overview.spawn.x, overview.spawn.y);
       this._drawCastleIcon(ctx, sp.x, sp.y);
     }
 
-    // 6. Boss Shrines — Ornate 128-Bit Golden Crown Medallions (Stage 1..5)
+    // 6. Boss Shrines — Ornate 128-Bit Golden Crown Medallions (Stage 1..5, cleanly positioned!)
     if (overview) {
       overview.bossShrines.forEach((s, idx) => {
         const sp = toScreen(s.x, s.y);
         this._drawBossMedallion(ctx, sp.x, sp.y, idx + 1, this.mapFocusedBiome === s.biome);
-        drawBanner(`☠ ${s.bossType.replace(/_/g, ' ').toUpperCase()}`, sp.x, sp.y - 18, '#fde047', 11);
+        const labelAbove = s.bossType !== 'desert_colossus';
+        const dxB = s.bossType === 'swamp_abomination' ? -16 : 0;
+        drawBanner(
+          `☠ ${s.bossType.replace(/_/g, ' ').toUpperCase()}`,
+          sp.x + dxB,
+          sp.y + (labelAbove ? -18 : 24),
+          '#fde047',
+          10.5
+        );
       });
     }
 
@@ -2412,9 +2455,9 @@ export class Panels3D {
 
     ctx.restore();
 
-    // 10b. Ornate Double Cartographic Frame, 8-Point Golden Compass Rose & Dynamic Meter Scale Bar
-    const outerFrame = style === 'parchment' ? '#8f6430' : style === 'tactical' ? '#22d3ee' : '#d4a64a';
-    const innerFrame = style === 'parchment' ? '#4f3518' : style === 'tactical' ? '#0e4f6e' : '#334155';
+    // 10b. Ornate Double Cartographic Frame, Top-Left Ribbon Scroll Banner, Bottom-Right Brass Compass & Scale Bar
+    const outerFrame = style === 'parchment' ? '#8f6430' : style === 'tactical' ? '#22d3ee' : '#b8893c';
+    const innerFrame = style === 'parchment' ? '#4f3518' : style === 'tactical' ? '#0e4f6e' : '#3a2b18';
     ctx.strokeStyle = outerFrame;
     ctx.lineWidth = 3;
     ctx.strokeRect(ox + 1.5, oy + 1.5, drawSize - 3, drawSize - 3);
@@ -2422,11 +2465,16 @@ export class Panels3D {
     ctx.lineWidth = 1;
     ctx.strokeRect(ox + 5, oy + 5, drawSize - 10, drawSize - 10);
 
-    this._drawCompassRose(ctx, ox + drawSize - 42, oy + 42, style);
-    this._drawScaleBar(ctx, ox + 16, oy + drawSize - 24, pxPerTile, style);
-    if (this.mapZoom <= 1.25 && drawSize >= 460 && overview?.regions?.length) {
-      this._drawRegionLegendOverlay(ctx, ox + drawSize - 146, oy + drawSize - 142, overview.regions, style);
+    if (isIllustrated) {
+      this._drawTitleScrollBanner(ctx, ox + 114, oy + 26, 'PIXEL WILDERNESS', style);
+      this._drawCompassRose(ctx, ox + drawSize - 48, oy + drawSize - 48, style);
+    } else {
+      this._drawCompassRose(ctx, ox + drawSize - 42, oy + 42, style);
+      if (this.mapZoom <= 1.25 && drawSize >= 460 && overview?.regions?.length) {
+        this._drawRegionLegendOverlay(ctx, ox + drawSize - 146, oy + drawSize - 142, overview.regions, style);
+      }
     }
+    this._drawScaleBar(ctx, ox + 16, oy + drawSize - 42, pxPerTile, style);
 
     // 11. Render interactive Waystone Fast-Travel list & Stage 1 -> 5 Progression Roadmap Sidebar
     this._renderWaystonesSidebar();
@@ -2575,54 +2623,147 @@ export class Panels3D {
     ctx.beginPath(); ctx.arc(x, y - 10, 2.5, 0, Math.PI * 2); ctx.fill();
   }
 
+  private _drawTitleScrollBanner(
+    ctx: CanvasRenderingContext2D,
+    cx: number,
+    cy: number,
+    title: string,
+    style: MapStyleMode
+  ): void {
+    ctx.save();
+    ctx.translate(cx, cy);
+    const hw = 82;
+    const hh = 14;
+    const ink = '#2d1e12';
+    const backTail = style === 'parchment' ? '#8f5d2c' : '#9c6c34';
+    const ribbonTop = style === 'parchment' ? '#d4a261' : '#e0b36c';
+    const ribbonBot = style === 'parchment' ? '#a87439' : '#b88340';
+
+    // Left & right curled ribbon swallowtails
+    ctx.fillStyle = backTail;
+    ctx.strokeStyle = ink;
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.moveTo(-hw + 8, -hh + 6);
+    ctx.lineTo(-hw - 22, -hh + 5);
+    ctx.lineTo(-hw - 12, 3);
+    ctx.lineTo(-hw - 22, hh + 3);
+    ctx.lineTo(-hw + 8, hh + 2);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.beginPath();
+    ctx.moveTo(hw - 8, -hh + 6);
+    ctx.lineTo(hw + 22, -hh + 5);
+    ctx.lineTo(hw + 12, 3);
+    ctx.lineTo(hw + 22, hh + 3);
+    ctx.lineTo(hw - 8, hh + 2);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    // Gently arched main parchment banner body (exact Meluna curved scroll!)
+    const grad = ctx.createLinearGradient(0, -hh, 0, hh);
+    grad.addColorStop(0, ribbonTop);
+    grad.addColorStop(1, ribbonBot);
+    ctx.fillStyle = grad;
+    ctx.beginPath();
+    ctx.moveTo(-hw, -hh + 3);
+    ctx.quadraticCurveTo(0, -hh - 7, hw, -hh + 3);
+    ctx.lineTo(hw, hh + 1);
+    ctx.quadraticCurveTo(0, hh - 7, -hw, hh + 1);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    // Subtle inner gold-ink scroll trim
+    ctx.strokeStyle = 'rgba(255, 245, 214, 0.45)';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(-hw + 5, -hh + 5);
+    ctx.quadraticCurveTo(0, -hh - 3, hw - 5, -hh + 5);
+    ctx.stroke();
+
+    // Royal Serif Title Lettering
+    ctx.font = 'bold 12px Georgia, "Palatino Linotype", "Times New Roman", serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.lineWidth = 2.5;
+    ctx.strokeStyle = 'rgba(255, 242, 206, 0.72)';
+    ctx.strokeText(title, 0, -0.5);
+    ctx.fillStyle = '#24160b';
+    ctx.fillText(title, 0, -0.5);
+    ctx.restore();
+  }
+
   private _drawCompassRose(ctx: CanvasRenderingContext2D, cx: number, cy: number, style: MapStyleMode): void {
     ctx.save();
     ctx.translate(cx, cy);
+    const isArt = style === 'atlas' || style === 'parchment';
+    const rad = isArt ? 34 : 29;
 
-    // Translucent medallion backdrop
-    ctx.fillStyle = style === 'parchment' ? 'rgba(54, 34, 16, 0.82)' : 'rgba(9, 15, 28, 0.84)';
-    ctx.beginPath(); ctx.arc(0, 0, 29, 0, Math.PI * 2); ctx.fill();
-    ctx.strokeStyle = style === 'tactical' ? '#22d3ee' : '#d4a64a';
-    ctx.lineWidth = 1.6;
-    ctx.beginPath(); ctx.arc(0, 0, 29, 0, Math.PI * 2); ctx.stroke();
-    ctx.strokeStyle = 'rgba(255,255,255,0.22)';
-    ctx.lineWidth = 1;
-    ctx.beginPath(); ctx.arc(0, 0, 23, 0, Math.PI * 2); ctx.stroke();
+    // Translucent medallion backdrop (antique parchment ring for Atlas/Parchment)
+    ctx.fillStyle = isArt ? 'rgba(34, 46, 52, 0.36)' : 'rgba(9, 15, 28, 0.84)';
+    ctx.beginPath(); ctx.arc(0, 0, rad, 0, Math.PI * 2); ctx.fill();
+    ctx.strokeStyle = style === 'tactical' ? '#22d3ee' : (isArt ? '#332418' : '#d4a64a');
+    ctx.lineWidth = isArt ? 2 : 1.6;
+    ctx.beginPath(); ctx.arc(0, 0, rad - 7, 0, Math.PI * 2); ctx.stroke();
+    ctx.strokeStyle = isArt ? 'rgba(224, 194, 134, 0.78)' : 'rgba(255,255,255,0.22)';
+    ctx.lineWidth = 1.2;
+    ctx.beginPath(); ctx.arc(0, 0, rad - 10, 0, Math.PI * 2); ctx.stroke();
 
-    // 4 minor diagonal bronze/cyan points
-    ctx.fillStyle = style === 'tactical' ? '#0ea5e9' : '#926c34';
+    // 4 minor diagonal antique brass points
     for (let i = 0; i < 4; i++) {
       ctx.save();
       ctx.rotate(Math.PI / 4 + (i * Math.PI) / 2);
-      ctx.beginPath();
-      ctx.moveTo(0, -14); ctx.lineTo(3.2, 0); ctx.lineTo(0, 3); ctx.lineTo(-3.2, 0);
-      ctx.closePath(); ctx.fill();
+      ctx.fillStyle = style === 'tactical' ? '#0ea5e9' : '#c79e5a';
+      ctx.beginPath(); ctx.moveTo(0, -(rad - 12)); ctx.lineTo(3.6, 0); ctx.lineTo(0, 0); ctx.closePath(); ctx.fill();
+      ctx.fillStyle = style === 'tactical' ? '#0369a1' : '#6b4d24';
+      ctx.beginPath(); ctx.moveTo(0, -(rad - 12)); ctx.lineTo(-3.6, 0); ctx.lineTo(0, 0); ctx.closePath(); ctx.fill();
       ctx.restore();
     }
 
-    // 4 major cardinal spires (North = Crimson Red, E/S/W = Gold/Ivory)
+    // 4 major cardinal spires (shaded two-tone brass / crimson North!)
     for (let i = 0; i < 4; i++) {
       ctx.save();
       ctx.rotate((i * Math.PI) / 2);
-      ctx.fillStyle = i === 0 ? '#ef4444' : (style === 'tactical' ? '#7dd3fc' : '#fde047');
-      ctx.beginPath(); ctx.moveTo(0, -19); ctx.lineTo(4.2, 0); ctx.lineTo(0, 0); ctx.closePath(); ctx.fill();
-      ctx.fillStyle = i === 0 ? '#991b1b' : (style === 'tactical' ? '#0284c7' : '#b45309');
-      ctx.beginPath(); ctx.moveTo(0, -19); ctx.lineTo(-4.2, 0); ctx.lineTo(0, 0); ctx.closePath(); ctx.fill();
+      const len = i === 0 ? rad - 6 : rad - 8;
+      ctx.fillStyle = i === 0 ? (isArt ? '#e6c37a' : '#ef4444') : (style === 'tactical' ? '#7dd3fc' : '#e6c37a');
+      ctx.beginPath(); ctx.moveTo(0, -len); ctx.lineTo(4.8, 0); ctx.lineTo(0, 0); ctx.closePath(); ctx.fill();
+      ctx.fillStyle = i === 0 ? (isArt ? '#7d5b28' : '#991b1b') : (style === 'tactical' ? '#0284c7' : '#7d5b28');
+      ctx.beginPath(); ctx.moveTo(0, -len); ctx.lineTo(-4.8, 0); ctx.lineTo(0, 0); ctx.closePath(); ctx.fill();
+      if (isArt) {
+        ctx.strokeStyle = '#24180e';
+        ctx.lineWidth = 1;
+        ctx.beginPath(); ctx.moveTo(0, -len); ctx.lineTo(4.8, 0); ctx.lineTo(0, 4); ctx.lineTo(-4.8, 0); ctx.closePath(); ctx.stroke();
+      }
       ctx.restore();
     }
 
-    // Center jewel pin
+    // Center antique brass pin
     ctx.fillStyle = '#fef08a';
-    ctx.beginPath(); ctx.arc(0, 0, 2.8, 0, Math.PI * 2); ctx.fill();
+    ctx.beginPath(); ctx.arc(0, 0, 3, 0, Math.PI * 2); ctx.fill();
 
-    // Crisp Cardinal Labels
-    ctx.font = 'bold 9.5px "Courier New", monospace';
+    // Crisp Serif Cardinal Labels
+    ctx.font = isArt ? 'bold 11px Georgia, "Times New Roman", serif' : 'bold 9.5px "Courier New", monospace';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillStyle = '#fca5a5'; ctx.fillText('N', 0, -23.5);
-    ctx.fillStyle = '#e2e8f0'; ctx.fillText('S', 0, 24);
-    ctx.fillText('W', -24, 0.5);
-    ctx.fillText('E', 24, 0.5);
+    const lblOff = rad - 1;
+    if (isArt) {
+      ctx.lineWidth = 3;
+      ctx.strokeStyle = 'rgba(248, 240, 220, 0.85)';
+      for (const [ch, lx, ly] of [['N', 0, -lblOff], ['S', 0, lblOff], ['W', -lblOff, 0.5], ['E', lblOff, 0.5]] as const) {
+        ctx.strokeText(ch, lx, ly);
+        ctx.fillStyle = '#1e140c';
+        ctx.fillText(ch, lx, ly);
+      }
+    } else {
+      ctx.fillStyle = '#fca5a5'; ctx.fillText('N', 0, -23.5);
+      ctx.fillStyle = '#e2e8f0'; ctx.fillText('S', 0, 24);
+      ctx.fillText('W', -24, 0.5);
+      ctx.fillText('E', 24, 0.5);
+    }
     ctx.restore();
   }
 
