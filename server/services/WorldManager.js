@@ -5,6 +5,7 @@ const {
   WORLD_PIXEL_SIZE,
   SOLID_TILES,
   CHARACTER_CLASSES,
+  SKIN_COLORS,
   PLAYER_DEFAULTS
 } = require('../config/gameConfig');
 const env = require('../config/env');
@@ -34,7 +35,8 @@ class WorldManager {
     this.seed = worldRow.seed;
     this.settings = {
       difficulty: settings?.difficulty || worldRow.difficulty || 'normal',
-      dayLengthSec: Number(settings?.dayLengthSec) || env.DEFAULT_DAY_LENGTH_SEC
+      dayLengthSec: Number(settings?.dayLengthSec) || env.DEFAULT_DAY_LENGTH_SEC,
+      startingLocation: settings?.startingLocation || 'shelter_center'
     };
     this.repo = repo;
     this.io = io;
@@ -104,14 +106,14 @@ class WorldManager {
       skinColor: customization.skinColor || 'emerald'
     });
 
-    // Apply updated customization if chosen in Lobby
+    // Apply updated customization if chosen in Lobby (strict whitelist validation)
     if (customization.displayName && customization.displayName.length >= 2) {
-      dbPlayer.name = customization.displayName.slice(0, 20);
+      dbPlayer.name = String(customization.displayName).replace(/[<>"'&]/g, '').trim().slice(0, 20) || dbPlayer.name;
     }
-    if (customization.characterClass && CHARACTER_CLASSES[customization.characterClass]) {
+    if (typeof customization.characterClass === 'string' && Object.hasOwn(CHARACTER_CLASSES, customization.characterClass)) {
       dbPlayer.characterClass = customization.characterClass;
     }
-    if (customization.skinColor) {
+    if (typeof customization.skinColor === 'string' && SKIN_COLORS.some((s) => s.id === customization.skinColor)) {
       dbPlayer.skinColor = customization.skinColor;
     }
 
@@ -136,6 +138,12 @@ class WorldManager {
     const inventory = this.repo.loadInventory(dbPlayer.id);
     const spawnCenter = WORLD_PIXEL_SIZE / 2;
     const isSameWorld = dbPlayer.worldId === this.worldId;
+    const startId = this.settings.startingLocation || 'shelter_center';
+    const startWaystone = !isSameWorld && startId !== 'shelter_center'
+      ? (this.overviewMap?.waystones || []).find((w) => w.id === startId)
+      : null;
+    const spawnX = startWaystone ? startWaystone.x : spawnCenter;
+    const spawnY = startWaystone ? startWaystone.y : spawnCenter;
 
     const player = {
       id: dbPlayer.id,
@@ -156,17 +164,24 @@ class WorldManager {
       thirst: dbPlayer.thirst ?? 100,
       maxThirst: PLAYER_DEFAULTS.BASE_MAX_THIRST,
       temperature: dbPlayer.temperature ?? 21,
-      x: isSameWorld ? dbPlayer.x : spawnCenter + (Math.random() - 0.5) * 80,
-      y: isSameWorld ? dbPlayer.y : spawnCenter + (Math.random() - 0.5) * 80,
+      x: isSameWorld ? dbPlayer.x : spawnX + (Math.random() - 0.5) * 64,
+      y: isSameWorld ? dbPlayer.y : spawnY + (Math.random() - 0.5) * 64,
       worldId: this.worldId,
       equipment: dbPlayer.equipment || { weapon: null, armor: null, tool: null },
-      stats: dbPlayer.stats || {
-        kills: 0,
-        bossesKilled: 0,
-        built: 0,
-        visitedBiomes: ['green_forest'],
-        discoveredWaystones: ['shelter_center']
-      },
+      stats: (() => {
+        const base = dbPlayer.stats || {
+          kills: 0,
+          bossesKilled: 0,
+          built: 0,
+          visitedBiomes: ['green_forest'],
+          discoveredWaystones: ['shelter_center']
+        };
+        if (!Array.isArray(base.discoveredWaystones)) base.discoveredWaystones = ['shelter_center'];
+        if (startWaystone && !base.discoveredWaystones.includes(startWaystone.id)) {
+          base.discoveredWaystones.push(startWaystone.id);
+        }
+        return base;
+      })(),
       inventory,
       alive: true,
       respawnAt: 0,
@@ -639,6 +654,30 @@ class WorldManager {
     }
   }
 
+  getLeaderboard() {
+    const day = this.survivalSystem.dayNumber || 1;
+    const rows = [];
+    for (const p of this.players.values()) {
+      const kills = p.stats?.kills || 0;
+      const bosses = p.stats?.bossesKilled || 0;
+      const built = p.stats?.built || 0;
+      const score = p.level * 120 + kills * 25 + bosses * 450 + built * 15 + day * 50;
+      rows.push({
+        id: p.id,
+        name: p.name,
+        characterClass: p.characterClass,
+        level: p.level,
+        kills,
+        bosses,
+        built,
+        day,
+        score
+      });
+    }
+    rows.sort((a, b) => b.score - a.score);
+    return rows;
+  }
+
   saveWorldState() {
     try {
       this.repo.updateWorldState(this.worldId, {
@@ -660,6 +699,9 @@ class WorldManager {
       for (const p of this.players.values()) {
         this.repo.savePlayer(p);
         this.repo.saveInventory(p.id, p.inventory);
+      }
+      for (const b of this.buildingSystem.buildings.values()) {
+        this.repo.saveBuilding(this.worldId, b);
       }
       this.repo.syncWorldMonsters(this.worldId, Array.from(this.monsterSystem.monsters.values()));
     } catch (err) {

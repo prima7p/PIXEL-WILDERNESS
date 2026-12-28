@@ -25,6 +25,7 @@ export class ChunkManager {
   private readonly scene: THREE.Scene;
   private readonly textures: TextureFactory;
   private readonly chunks = new Map<string, THREE.Group>();
+  private readonly chunkMeta = new Map<string, { cx: number; cz: number; centerX: number; centerZ: number; sphere: THREE.Sphere }>();
   private readonly chunkTiles = new Map<string, number[]>();
   private readonly chunkDataCache = new Map<string, ChunkData>();
   private tilesVersion = 0;
@@ -32,8 +33,11 @@ export class ChunkManager {
   private clock = 0;
 
   // Shared lightweight geometries (instanced across every chunk -> minimal draw calls!)
-  private readonly unitBoxGeo = new THREE.BoxGeometry(1, 1, 1);
-  private readonly wallBoxGeo = new THREE.BoxGeometry(1, 2.2, 1);
+  private readonly waterPlaneGeo = (() => {
+    const g = new THREE.PlaneGeometry(1, 1);
+    g.rotateX(-Math.PI / 2);
+    return g;
+  })();
   private readonly merlonGeo = new THREE.BoxGeometry(0.42, 0.34, 0.42);
   private readonly curbGeo = new THREE.BoxGeometry(0.98, 0.11, 0.14);
   private readonly railBarGeo = new THREE.BoxGeometry(1.02, 0.10, 0.10);
@@ -52,14 +56,14 @@ export class ChunkManager {
   private readonly crystalGeo = new THREE.OctahedronGeometry(0.19, 0);
   private readonly brazierBaseGeo = new THREE.CylinderGeometry(0.24, 0.30, 0.56, 6);
 
-  // Shared PBR Materials
-  private readonly grassTuftMat = new THREE.MeshStandardMaterial({ color: 0x4ca647, roughness: 0.9 });
-  private readonly fernMat = new THREE.MeshStandardMaterial({ color: 0x2f8540, roughness: 0.88 });
+  // Shared PBR Materials (warm sunlit JRPG palette)
+  private readonly grassTuftMat = new THREE.MeshStandardMaterial({ color: 0x64bf52, roughness: 0.88 });
+  private readonly fernMat = new THREE.MeshStandardMaterial({ color: 0x3b944b, roughness: 0.86 });
   private readonly flowerMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.82 });
-  private readonly foamMat = new THREE.MeshBasicMaterial({ color: 0xdff8ff, transparent: true, opacity: 0.62 });
+  private readonly foamMat = new THREE.MeshBasicMaterial({ color: 0xe6fbff, transparent: true, opacity: 0.66 });
   private readonly poisonFoamMat = new THREE.MeshBasicMaterial({ color: 0xd9f99d, transparent: true, opacity: 0.58 });
-  private readonly postMat = new THREE.MeshStandardMaterial({ color: 0x6b4122, roughness: 0.88 });
-  private readonly curbMat = new THREE.MeshStandardMaterial({ color: 0x878379, roughness: 0.9 });
+  private readonly postMat = new THREE.MeshStandardMaterial({ color: 0x7a4a26, roughness: 0.86 });
+  private readonly curbMat = new THREE.MeshStandardMaterial({ color: 0xc2b294, roughness: 0.88 });
   private readonly wallCapMat = new THREE.MeshStandardMaterial({ color: 0x3b334a, roughness: 0.84, metalness: 0.08 });
   private readonly mossyLogMat = new THREE.MeshStandardMaterial({ color: 0x5c3e26, roughness: 0.92 });
   private readonly pebbleMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.88 });
@@ -342,42 +346,214 @@ export class ChunkManager {
     const organicRotateTiles = new Set([0, 1, 3, 5, 7, 13, 14, 15, 16]);
     const tintedTerrainTiles = new Set([0, 1, 3, 5, 7, 9, 12, 13, 14, 15, 16]);
 
-    // === BASE TERRAIN & WALL VOXEL INSTANCES ===
-    for (const [tileId, positions] of buckets.entries()) {
-      const isWall = tileId === 10;
-      const isWater = isLiquid(tileId);
-      const isRoad = tileId === 12;
-      const geo = isWall ? this.wallBoxGeo : this.unitBoxGeo;
+    // === MERGED 1024×512 MULTI-VARIANT TERRAIN ATLAS + VERTEX BIOME EDGE BLENDING (1 Draw Call!) ===
+    const makeBuilder = () => ({
+      pos: [] as number[],
+      norm: [] as number[],
+      uv: [] as number[],
+      col: [] as number[],
+      idx: [] as number[]
+    });
+    const groundB = makeBuilder();
+    const wallB = makeBuilder();
+    const UV_EPS_U = 0.0008;
+    const UV_EPS_V = 0.0014;
+
+    const tileTopY = (tid: number, gx: number, gz: number): number => {
+      if (tid === 10) return 1.7;
+      if (isLiquid(tid)) return -0.18;
+      if (tid === 12) return 0.025;
+      if (tid === 9 || tid === 11) return 0;
+      const h = this._tileHash(gx, gz);
+      return ((h % 11) - 5) * 0.005;
+    };
+
+    const pushQuad = (
+      b: ReturnType<typeof makeBuilder>,
+      p0: [number, number, number],
+      p1: [number, number, number],
+      p2: [number, number, number],
+      p3: [number, number, number],
+      n: [number, number, number],
+      u0: number, v0: number, u1: number, v1: number,
+      rot: number,
+      c0: [number, number, number],
+      c1: [number, number, number],
+      c2: [number, number, number],
+      c3: [number, number, number]
+    ) => {
+      const base = b.pos.length / 3;
+      b.pos.push(
+        p0[0], p0[1], p0[2],
+        p1[0], p1[1], p1[2],
+        p2[0], p2[1], p2[2],
+        p3[0], p3[1], p3[2]
+      );
+      b.norm.push(n[0], n[1], n[2], n[0], n[1], n[2], n[0], n[1], n[2], n[0], n[1], n[2]);
+      b.col.push(
+        c0[0], c0[1], c0[2],
+        c1[0], c1[1], c1[2],
+        c2[0], c2[1], c2[2],
+        c3[0], c3[1], c3[2]
+      );
+      const corners: Array<[number, number]> = [[u0, v1], [u0, v0], [u1, v0], [u1, v1]];
+      for (let c = 0; c < 4; c++) {
+        const uv = corners[(c + rot) & 3];
+        b.uv.push(uv[0], uv[1]);
+      }
+      b.idx.push(base, base + 1, base + 2, base, base + 2, base + 3);
+    };
+
+    // Smooth per-corner biome & shoreline edge blending + wall contact AO (0 extra triangles!)
+    const cornerTint = (tid: number, lx: number, lz: number, dx: number, dz: number, baseShade: number): [number, number, number] => {
+      if (tid === 10) return [baseShade, baseShade, baseShade];
+      let r = baseShade;
+      let g = baseShade;
+      let bl = baseShade;
+      const n1 = tileAt(lx + dx, lz);
+      const n2 = tileAt(lx, lz + dz);
+      const n3 = tileAt(lx + dx, lz + dz);
+      const checkNb = (nb: number, weight: number) => {
+        if (nb === -1 || nb === tid) return;
+        if (nb === 10) {
+          // Crisp Wall Ambient Occlusion contact shadow along castle & dungeon walls!
+          r *= 1 - 0.24 * weight;
+          g *= 1 - 0.24 * weight;
+          bl *= 1 - 0.20 * weight;
+        } else if (isLiquid(nb)) {
+          // Damp natural riverbank soil rim along lakes & rivers!
+          r *= 1 - 0.14 * weight;
+          g *= 1 - 0.09 * weight;
+          bl *= 1 - 0.08 * weight;
+        } else if (nb === 1 && tid === 0) {
+          r *= 1 - 0.10 * weight;
+          g *= 1 - 0.04 * weight;
+          bl *= 1 - 0.08 * weight;
+        } else if (nb === 3 && (tid === 0 || tid === 1)) {
+          r *= 1 + 0.06 * weight;
+          g *= 1 + 0.02 * weight;
+          bl *= 1 - 0.10 * weight;
+        } else if ((nb === 5 || nb === 6) && tid !== 5 && tid !== 6) {
+          r *= 1 - 0.03 * weight;
+          g *= 1 + 0.01 * weight;
+          bl *= 1 + 0.07 * weight;
+        } else if (nb === 12 && tid !== 12) {
+          r *= 1 + 0.03 * weight;
+          g *= 1 + 0.01 * weight;
+          bl *= 1 - 0.04 * weight;
+        } else if (nb === 15 && tid !== 15) {
+          r *= 1 + 0.06 * weight;
+          g *= 1 - 0.07 * weight;
+          bl *= 1 - 0.10 * weight;
+        }
+      };
+      checkNb(n1, 0.55);
+      checkNb(n2, 0.55);
+      checkNb(n3, 0.35);
+      return [r, g, bl];
+    };
+
+    const emitStaticTile = (tid: number, lx: number, lz: number, wx: number, wz: number, gx: number, gz: number) => {
+      const h = this._tileHash(gx, gz);
+      const cell = this.textures.getTerrainAtlasCell(tid, h);
+      if (!cell) return;
+      const isWall = tid === 10;
+      const b = isWall ? wallB : groundB;
+      const topY = tileTopY(tid, gx, gz);
+      const botY = -0.5;
+      const x0 = wx - 0.5;
+      const x1 = wx + 0.5;
+      const z0 = wz - 0.5;
+      const z1 = wz + 0.5;
+      const u0 = cell.col * cell.uStep + UV_EPS_U;
+      const u1 = (cell.col + 1) * cell.uStep - UV_EPS_U;
+      const v0 = 1 - (cell.row + 1) * cell.vStep + UV_EPS_V;
+      const v1 = 1 - cell.row * cell.vStep - UV_EPS_V;
+      const rot = organicRotateTiles.has(tid) ? (h % 4) : 0;
+      const shade = tintedTerrainTiles.has(tid) ? 0.955 + (h % 100) * 0.00095 : 1.0;
+
+      // Top face (+Y) with per-corner biome edge blending & wall AO!
+      const cTL = cornerTint(tid, lx, lz, -1, -1, shade);
+      const cBL = cornerTint(tid, lx, lz, -1, 1, shade);
+      const cBR = cornerTint(tid, lx, lz, 1, 1, shade);
+      const cTR = cornerTint(tid, lx, lz, 1, -1, shade);
+      pushQuad(b, [x0, topY, z0], [x0, topY, z1], [x1, topY, z1], [x1, topY, z0], [0, 1, 0], u0, v0, u1, v1, rot, cTL, cBL, cBR, cTR);
+
+      // Side faces ONLY emitted where exposed (adjacent to lower tile/liquid or outer chunk cliff)
+      const sTop: [number, number, number] = [shade * 0.88, shade * 0.88, shade * 0.88];
+      const sBot: [number, number, number] = [shade * 0.68, shade * 0.68, shade * 0.72];
+      const needSide = (nlx: number, nlz: number): boolean => {
+        const nb = tileAt(nlx, nlz);
+        if (nb === -1) return isWall;
+        if (isWall) return nb !== 10;
+        if (isLiquid(nb)) return true;
+        const nbTop = tileTopY(nb, startX + nlx, startZ + nlz);
+        return topY - nbTop > 0.015;
+      };
+
+      if (needSide(lx, lz + 1)) {
+        pushQuad(b, [x0, topY, z1], [x0, botY, z1], [x1, botY, z1], [x1, topY, z1], [0, 0, 1], u0, v0, u1, v1, 0, sTop, sBot, sBot, sTop);
+      }
+      if (needSide(lx, lz - 1)) {
+        pushQuad(b, [x1, topY, z0], [x1, botY, z0], [x0, botY, z0], [x0, topY, z0], [0, 0, -1], u0, v0, u1, v1, 0, sTop, sBot, sBot, sTop);
+      }
+      if (needSide(lx + 1, lz)) {
+        pushQuad(b, [x1, topY, z1], [x1, botY, z1], [x1, botY, z0], [x1, topY, z0], [1, 0, 0], u0, v0, u1, v1, 0, sTop, sBot, sBot, sTop);
+      }
+      if (needSide(lx - 1, lz)) {
+        pushQuad(b, [x0, topY, z0], [x0, botY, z0], [x0, botY, z1], [x0, topY, z1], [-1, 0, 0], u0, v0, u1, v1, 0, sTop, sBot, sBot, sTop);
+      }
+    };
+
+    for (let lz = 0; lz < CHUNK_TILES; lz++) {
+      for (let lx = 0; lx < CHUNK_TILES; lx++) {
+        const tileId = chunk.tiles[lz * CHUNK_TILES + lx] ?? 0;
+        if (isLiquid(tileId)) continue;
+        const gx = startX + lx;
+        const gz = startZ + lz;
+        emitStaticTile(tileId, lx, lz, gx + 0.5, gz + 0.5, gx, gz);
+      }
+    }
+
+    const atlasMat = this.textures.getTerrainAtlasMaterial();
+    const finalizeMerged = (b: ReturnType<typeof makeBuilder>, castShadow: boolean) => {
+      if (b.idx.length === 0) return;
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.Float32BufferAttribute(b.pos, 3));
+      geo.setAttribute('normal', new THREE.Float32BufferAttribute(b.norm, 3));
+      geo.setAttribute('uv', new THREE.Float32BufferAttribute(b.uv, 2));
+      geo.setAttribute('color', new THREE.Float32BufferAttribute(b.col, 3));
+      geo.setIndex(b.idx);
+      geo.computeBoundingSphere();
+      const mesh = new THREE.Mesh(geo, atlasMat);
+      mesh.receiveShadow = true;
+      mesh.castShadow = castShadow;
+      mesh.frustumCulled = true;
+      mesh.userData.isCoreTerrain = true;
+      mesh.userData.ownGeo = true;
+      group.add(mesh);
+    };
+    finalizeMerged(groundB, false);
+    finalizeMerged(wallB, true);
+
+    // === ANIMATED LIQUID PLANES (Water, Oasis, Poison Swamp — 2 tris/tile instead of 12!) ===
+    for (const tileId of [2, 4, 8]) {
+      const positions = buckets.get(tileId);
+      if (!positions || positions.length === 0) continue;
       const mat = this.textures.getVoxelMaterial(`tile_${tileId}`);
-
-      const inst = new THREE.InstancedMesh(geo, mat, positions.length);
+      const inst = new THREE.InstancedMesh(this.waterPlaneGeo, mat, positions.length);
       inst.receiveShadow = true;
-      inst.castShadow = isWall;
+      inst.castShadow = false;
       inst.frustumCulled = true;
-
-      const doTint = tintedTerrainTiles.has(tileId);
-      const doRot = organicRotateTiles.has(tileId);
-
       for (let i = 0; i < positions.length; i++) {
-        const { x, z, gx, gz } = positions[i];
-        const h = this._tileHash(gx, gz);
-        // Subtle organic micro-elevation (±0.025 on natural ground, +0.025 crisp flagstone roads!)
-        const microY = isWall || isWater || isRoad || tileId === 9 || tileId === 11 ? 0 : ((h % 11) - 5) * 0.005;
-        const y = isWall ? 0.6 : isWater ? -0.68 : isRoad ? -0.475 : -0.5 + microY;
-        dummy.position.set(x, y, z);
-        dummy.rotation.set(0, doRot ? (h % 4) * (Math.PI / 2) : 0, 0);
+        const { x, z } = positions[i];
+        dummy.position.set(x, -0.18, z);
+        dummy.rotation.set(0, 0, 0);
         dummy.scale.set(1, 1, 1);
         dummy.updateMatrix();
         inst.setMatrixAt(i, dummy.matrix);
-
-        if (doTint) {
-          const shade = 0.948 + (h % 100) * 0.00105;
-          tmpColor.setRGB(shade, shade, shade);
-          inst.setColorAt(i, tmpColor);
-        }
       }
       inst.instanceMatrix.needsUpdate = true;
-      if (doTint && inst.instanceColor) inst.instanceColor.needsUpdate = true;
       inst.computeBoundingSphere();
       inst.userData.isCoreTerrain = true;
       group.add(inst);
@@ -824,6 +1000,15 @@ export class ChunkManager {
 
     this.scene.add(group);
     this.chunks.set(key, group);
+    const centerX = (chunk.chunkX + 0.5) * CHUNK_TILES;
+    const centerZ = (chunk.chunkY + 0.5) * CHUNK_TILES;
+    this.chunkMeta.set(key, {
+      cx: chunk.chunkX,
+      cz: chunk.chunkY,
+      centerX,
+      centerZ,
+      sphere: new THREE.Sphere(new THREE.Vector3(centerX, 0.5, centerZ), CHUNK_TILES * 0.82)
+    });
     this.chunkTiles.set(key, chunk.tiles);
     this.tilesVersion++;
   }
@@ -879,18 +1064,23 @@ export class ChunkManager {
   }
 
   /**
-   * Tightens visible chunk area using exact chunk-center distance so off-frustum chunks incur 0 draw calls
-   * while guaranteeing seamless coverage even right on chunk borders (zero clipped corners!).
+   * Zero-GC Distance + True Camera Frustum Culling across loaded chunks so chunks outside
+   * the viewport (or behind the camera) incur ZERO draw calls!
    */
-  updateChunkVisibility(centerX: number, centerZ: number, preset: 'low' | 'medium' | 'high'): void {
-    const halfView = preset === 'low' ? 25 : preset === 'medium' ? 34 : 50;
+  updateChunkVisibility(
+    centerX: number,
+    centerZ: number,
+    preset: 'low' | 'medium' | 'high',
+    frustum?: THREE.Frustum
+  ): void {
+    const halfView = preset === 'low' ? 24 : preset === 'medium' ? 32 : 48;
     for (const [key, group] of this.chunks.entries()) {
-      const [cx, cz] = key.split(',').map(Number);
-      const chunkCenterX = (cx + 0.5) * CHUNK_TILES;
-      const chunkCenterZ = (cz + 0.5) * CHUNK_TILES;
-      group.visible =
-        Math.abs(chunkCenterX - centerX) <= halfView &&
-        Math.abs(chunkCenterZ - centerZ) <= halfView;
+      const meta = this.chunkMeta.get(key);
+      if (!meta) continue;
+      const inRange =
+        Math.abs(meta.centerX - centerX) <= halfView &&
+        Math.abs(meta.centerZ - centerZ) <= halfView;
+      group.visible = inRange && (!frustum || frustum.intersectsSphere(meta.sphere));
     }
   }
 
@@ -910,16 +1100,21 @@ export class ChunkManager {
   }
 
   /**
-   * Gently breathes shoreline foam opacity and pulses roadside lanterns, swamp mushrooms & dungeon braziers!
+   * Gently breathes shoreline foam opacity and pulses roadside lanterns, swamp mushrooms,
+   * crystal shards, lotus blossoms, volcanic magma vents & dungeon braziers!
    */
   update(dtSec: number): void {
     this.clock += dtSec;
     this.foamMat.opacity = 0.48 + Math.sin(this.clock * 2.2) * 0.16;
     this.poisonFoamMat.opacity = 0.44 + Math.cos(this.clock * 1.8) * 0.16;
+    if (this.detailPreset === 'low') return;
     this.lampGlowMat.emissiveIntensity = 1.25 + Math.sin(this.clock * 5.2) * 0.25;
     this.swampGlowMat.emissiveIntensity = 0.95 + Math.sin(this.clock * 2.4) * 0.3;
     this.arcaneGlowMat.emissiveIntensity = 1.15 + Math.sin(this.clock * 4.4) * 0.35;
     this.lavaEmberMat.emissiveIntensity = 1.2 + Math.sin(this.clock * 5.6) * 0.45;
+    this.frostCrystalMat.emissiveIntensity = 0.52 + Math.sin(this.clock * 2.1) * 0.22;
+    this.rubyCrystalMat.emissiveIntensity = 0.82 + Math.cos(this.clock * 2.8) * 0.28;
+    this.lotusMat.emissiveIntensity = 0.24 + Math.sin(this.clock * 1.6) * 0.12;
   }
 
   /**
@@ -931,21 +1126,29 @@ export class ChunkManager {
     const pcz = Math.floor(centerZ / CHUNK_TILES);
     let removed = 0;
     for (const [key, group] of this.chunks.entries()) {
-      const [cx, cz] = key.split(',').map(Number);
-      if (Math.abs(cx - pcx) > keepRadiusChunks || Math.abs(cz - pcz) > keepRadiusChunks) {
+      const meta = this.chunkMeta.get(key);
+      if (!meta) continue;
+      if (Math.abs(meta.cx - pcx) > keepRadiusChunks || Math.abs(meta.cz - pcz) > keepRadiusChunks) {
         this.scene.remove(group);
-        group.traverse((obj) => {
-          if ((obj as THREE.InstancedMesh).isInstancedMesh) {
-            (obj as THREE.InstancedMesh).dispose();
-          }
-        });
+        this._disposeChunkGroup(group);
         this.chunks.delete(key);
+        this.chunkMeta.delete(key);
         this.chunkTiles.delete(key);
         this.chunkDataCache.delete(key);
         removed++;
       }
     }
     return removed;
+  }
+
+  private _disposeChunkGroup(group: THREE.Group): void {
+    group.traverse((obj) => {
+      if ((obj as THREE.InstancedMesh).isInstancedMesh) {
+        (obj as THREE.InstancedMesh).dispose();
+      } else if (obj.userData?.ownGeo && (obj as THREE.Mesh).geometry) {
+        (obj as THREE.Mesh).geometry.dispose();
+      }
+    });
   }
 
   public getDebugInfo(): { total: number; visible: number; childMeshesVisible: number; sampleKey: string | null } {
@@ -965,13 +1168,10 @@ export class ChunkManager {
   clearAll(): void {
     for (const group of this.chunks.values()) {
       this.scene.remove(group);
-      group.traverse((obj) => {
-        if ((obj as THREE.InstancedMesh).isInstancedMesh) {
-          (obj as THREE.InstancedMesh).dispose();
-        }
-      });
+      this._disposeChunkGroup(group);
     }
     this.chunks.clear();
+    this.chunkMeta.clear();
     this.chunkTiles.clear();
     this.chunkDataCache.clear();
     this.tilesVersion++;

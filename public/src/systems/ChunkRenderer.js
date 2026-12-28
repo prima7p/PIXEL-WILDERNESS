@@ -81,15 +81,31 @@ export class ChunkRenderer {
     const img = this.scene.add.image(chunk.chunkX * sizePx, chunk.chunkY * sizePx, texKey);
     img.setOrigin(0, 0);
     img.setDepth(0);
-    this.chunkImages.set(key, img);
+    this.chunkImages.set(key, { img, cx: chunk.chunkX, cy: chunk.chunkY, texKey });
+
+    // Prevent unbounded 512x512 CanvasTexture GPU/RAM OOM on the 64x64 world map!
+    if (this.chunkImages.size > 42) {
+      this.pruneDistantChunks(chunk.chunkX, chunk.chunkY, 5);
+    }
+  }
+
+  pruneDistantChunks(centerCx, centerCy, maxRadius = 5) {
+    for (const [key, entry] of this.chunkImages.entries()) {
+      if (Math.abs(entry.cx - centerCx) > maxRadius || Math.abs(entry.cy - centerCy) > maxRadius) {
+        entry.img.destroy();
+        if (entry.texKey && this.scene.textures.exists(entry.texKey)) {
+          this.scene.textures.remove(entry.texKey);
+        }
+        this.chunkImages.delete(key);
+      }
+    }
   }
 
   clearAll() {
-    for (const img of this.chunkImages.values()) {
-      const texKey = img.texture?.key;
-      img.destroy();
-      if (texKey && this.scene.textures.exists(texKey)) {
-        this.scene.textures.remove(texKey);
+    for (const entry of this.chunkImages.values()) {
+      entry.img.destroy();
+      if (entry.texKey && this.scene.textures.exists(entry.texKey)) {
+        this.scene.textures.remove(entry.texKey);
       }
     }
     this.chunkImages.clear();

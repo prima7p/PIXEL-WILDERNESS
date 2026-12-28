@@ -48,6 +48,7 @@ class PixelWilderness3DApp {
 
   async start(): Promise<void> {
     if (!isWebGLAvailable()) {
+      document.getElementById('splash-loader')?.classList.add('fade-out');
       document.getElementById('screen-main-menu')?.classList.remove('active');
       document.getElementById('webgl-fallback')?.classList.add('active');
       return;
@@ -170,10 +171,24 @@ class PixelWilderness3DApp {
     };
     setSplash(32, 'Memuat katalog dunia & 127 aset 3D / 128-Bit...');
 
-    await Promise.all([
-      this.network.loadCatalog(),
-      this.world.loadCustomAssets()
-    ]);
+    try {
+      await Promise.all([
+        this.network.loadCatalog(),
+        this.world.loadCustomAssets()
+      ]);
+    } catch (err) {
+      setSplash(100, `Gagal terhubung ke server (${(err as Error)?.message || 'Network error'}). Muat ulang halaman untuk mencoba lagi.`);
+      if (splashStatus) {
+        const retryBtn = document.createElement('button');
+        retryBtn.className = 'px-btn px-btn-primary px-btn-sm';
+        retryBtn.style.marginTop = '10px';
+        retryBtn.textContent = '↻ COBA LAGI';
+        retryBtn.addEventListener('click', () => window.location.reload());
+        splashStatus.appendChild(document.createElement('br'));
+        splashStatus.appendChild(retryBtn);
+      }
+      return;
+    }
     setSplash(78, 'Memulihkan profil survivor & koneksi multiplayer...');
     if (await this.network.restoreSession()) {
       try { await this.network.connectSocket(); } catch {}
@@ -208,6 +223,11 @@ class PixelWilderness3DApp {
       this.state.selfPlayerId = data.selfPlayerId;
       this.hud.setOverviewMap(data.overviewMap);
       this.panels.resetExploration();
+      this.panels.resetSessionClock();
+      try {
+        localStorage.setItem('pw_last_world', JSON.stringify({ worldId: data.worldId, name: data.worldName, seed: data.seed }));
+        document.getElementById('btn-menu-continue')?.classList.remove('hidden');
+      } catch {}
       this.menu.showScreen('playing');
     });
 
@@ -241,6 +261,19 @@ class PixelWilderness3DApp {
       if (!document.getElementById('panel-inspect')!.classList.contains('hidden') && this.panels.inspectingUid === b.uid) {
         this.panels.renderInspect(b);
       }
+      if (!document.getElementById('panel-building')!.classList.contains('hidden')) {
+        this.panels.renderBaseCommand();
+      }
+    });
+    net.on('building:placed', () => {
+      if (!document.getElementById('panel-building')!.classList.contains('hidden')) {
+        this.panels.renderBaseCommand();
+      }
+    });
+    net.on('building:removed', () => {
+      if (!document.getElementById('panel-building')!.classList.contains('hidden')) {
+        this.panels.renderBaseCommand();
+      }
     });
 
     net.on('quests:update', (ev: { quests: QuestProgress[]; achievements: Array<{ code: string }> }) => {
@@ -252,25 +285,29 @@ class PixelWilderness3DApp {
 
     net.on('quest:completed', (q: { title: string }) => {
       this.audio.playSfx('levelup');
+      this.panels.logJournalEvent('QUEST', `Completed: ${q.title}`);
       this.menu.toast(`Quest Completed: ${q.title}! Open [Q] to claim!`, 'success');
     });
     net.on('achievement:unlocked', (a: { title: string }) => {
       this.audio.playSfx('levelup');
+      this.panels.logJournalEvent('ACHIEVEMENT', `Unlocked: ${a.title}`);
       this.menu.toast(`🏆 Achievement Unlocked: ${a.title}!`, 'success');
     });
     net.on('world:announcement', (ev: { text: string; type?: string }) => {
       this.hud.showAnnouncement(ev.text, ev.type);
+      this.panels.logJournalEvent('EVENT', ev.text);
       this.panels.addChatMessage({ system: true, text: ev.text });
     });
     net.on('player:died', (ev: { playerId: number; cause: string }) => {
       if (ev.playerId === this.state.selfPlayerId) {
         this.hud.showAnnouncement(`You were defeated by ${ev.cause}! Respawning...`, 'danger');
-        this.panels.showMatchResult('defeat', `Defeated by ${ev.cause}`);
+        this.panels.showDeathScreen(ev.cause || 'Wilderness Hazard');
       }
     });
     net.on('player:respawned', (ev: { playerId: number; x?: number; y?: number }) => {
       if (ev.playerId === this.state.selfPlayerId) {
-        // Auto-dismiss Defeat modal when respawn completes so WASD & 3D rendering NEVER stay frozen!
+        this.panels.hideDeathScreen();
+        // Auto-dismiss the match result modal when respawn completes.
         const resModal = document.getElementById('panel-result');
         if (resModal && !resModal.classList.contains('hidden')) {
           this.menu.closeAllModals();
@@ -290,6 +327,18 @@ class PixelWilderness3DApp {
     net.on('monster:died', (ev: { isBoss?: boolean; name?: string }) => {
       if (ev.isBoss) {
         this.panels.showMatchResult('victory', `${ev.name || 'Colossal Boss'} Slain!`);
+      }
+    });
+    net.on('loot:collected', (ev: { playerId?: number; itemId: string; quantity: number }) => {
+      if (ev.playerId === this.state.selfPlayerId) {
+        this.hud.pushLootFeed(ev.itemId, ev.quantity, net.catalog?.items?.[ev.itemId]);
+      }
+    });
+    net.on('resource:depleted', (ev: { playerId?: number; gained?: Array<{ itemId: string; quantity: number }> }) => {
+      if (ev.playerId === this.state.selfPlayerId && Array.isArray(ev.gained)) {
+        for (const g of ev.gained) {
+          this.hud.pushLootFeed(g.itemId, g.quantity, net.catalog?.items?.[g.itemId]);
+        }
       }
     });
     net.on('chat:message', (msg: { sender?: string; text: string; system?: boolean }) => this.panels.addChatMessage(msg));

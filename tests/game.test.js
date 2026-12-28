@@ -276,8 +276,9 @@ test('Pixel Wilderness Full End-to-End, Frontend Integrity & 4-Player Multiplaye
       world.inventorySystem.addItem(p1, id, qty);
     }
 
-    const gx = Math.floor(p1.x / 32) + 1;
+    let gx = Math.floor(p1.x / 32) + 1;
     const gy = Math.floor(p1.y / 32);
+    if (gx === 512 && gy === 512) gx = 513;
 
     // Place Storage Chest + Base Torch (walkable light source)
     const chestRes = await emitAck(sockets[0], 'building:place', { type: 'storage_chest', gridX: gx, gridY: gy });
@@ -341,5 +342,59 @@ test('Pixel Wilderness Full End-to-End, Frontend Integrity & 4-Player Multiplaye
     assert.equal(room.world.players.size, 4, 'Reconnected player restores cleanly without duplication');
 
     for (const s of [sockets[0], sock2Re, sockets[2], sockets[3]]) s.disconnect();
+  });
+
+  await t.test('7. Security Hardening: Prototype-Lookup Guard, World-Hijack Lock, Anti-Dupe & API JSON Errors', async () => {
+    // 7a. Unauthenticated /api/worlds must return 401; unknown /api/* must return 404 JSON; malformed JSON must return 400 JSON
+    const worldsUnauth = await fetch(`${baseUrl}/api/worlds`);
+    assert.equal(worldsUnauth.status, 401, 'GET /api/worlds must require authentication');
+
+    const notFoundApi = await fetch(`${baseUrl}/api/nonexistent-security-check`);
+    assert.equal(notFoundApi.status, 404);
+    assert.ok((notFoundApi.headers.get('content-type') || '').includes('application/json'));
+
+    const badJsonRes = await fetch(`${baseUrl}/api/auth/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: '{"malformed": '
+    });
+    assert.equal(badJsonRes.status, 400);
+    assert.ok((badJsonRes.headers.get('content-type') || '').includes('application/json'));
+
+    // 7b. Host P1 creates a fresh room -> P2 cannot hijack P1's saved worldId
+    const s1 = await connectClient(baseUrl, tokens[0]);
+    const s2 = await connectClient(baseUrl, tokens[1]);
+    const created = await emitAck(s1, 'room:create', { name: 'SecAuditRoom', autoStart: true });
+    assert.equal(created.ok, true);
+    const ownedWorldId = created.room.worldId;
+
+    const hijackRes = await emitAck(s2, 'room:create', { name: 'HijackAttempt', worldId: ownedWorldId });
+    assert.equal(hijackRes.ok, false, 'Non-owner must not be able to host another user saved world');
+
+    // 7c. Prototype-lookup attacks ("toString" / "constructor") must fail safely without crashing server
+    const protoBuild = await emitAck(s1, 'building:place', { type: 'toString', gridX: 515, gridY: 512 });
+    assert.equal(protoBuild.ok, false, 'Prototype property building type must be rejected');
+    const protoShop = await emitAck(s1, 'shop:trade', { mode: 'buy', itemId: 'toString', qty: 1 });
+    assert.equal(protoShop.ok, false, 'Prototype property shop itemId must be rejected');
+
+    // 7d. Torch demolish must NOT inflate fiber (anti-infinite-fiber loop)
+    const secRoom = server.roomManager.rooms.get(created.room.code);
+    const secP1 = secRoom.world.getPlayerBySocket(s1.id);
+    const fiberBefore = secRoom.world.inventorySystem.countItem(secP1, 'fiber');
+    const placeTorch = await emitAck(s1, 'building:place', { type: 'torch', gridX: 514, gridY: 512 });
+    assert.equal(placeTorch.ok, true);
+    const demoTorch = await emitAck(s1, 'building:demolish', { uid: placeTorch.building.uid });
+    assert.equal(demoTorch.ok, true);
+    const fiberAfter = secRoom.world.inventorySystem.countItem(secP1, 'fiber');
+    assert.ok(fiberAfter <= fiberBefore, `Demolishing torch must never yield net-positive fiber (${fiberBefore} -> ${fiberAfter})`);
+
+    // 7e. Alive shelter-return cooldown blocks rapid spam
+    const ret1 = await emitAck(s1, 'player:respawn');
+    assert.equal(ret1.ok, true);
+    const ret2 = await emitAck(s1, 'player:respawn');
+    assert.equal(ret2.ok, false, 'Rapid alive shelter-return must be blocked by 30s cooldown');
+
+    s1.disconnect();
+    s2.disconnect();
   });
 });

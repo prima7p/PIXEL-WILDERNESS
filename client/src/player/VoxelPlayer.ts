@@ -4,6 +4,42 @@ import type { InstantiatedModel } from '../core/AssetLoader.ts';
 import type { PlayerState } from '../core/types.ts';
 import type { VoxelModels } from '../world/VoxelModels.ts';
 
+export const HERO_CLASS_COLORS: Record<string, number> = {
+  ranger: 0x4ade80,
+  knight: 0x60a5fa,
+  mage: 0xc084fc,
+  builder: 0xfb923c,
+  samurai: 0x22d3ee,
+  paladin: 0xfde047,
+  tamer: 0xf472b6,
+  alchemist: 0x4ade80,
+  engineer: 0xf59e0b,
+  necromancer: 0xa855f7,
+  dragoon: 0xf97316,
+  valkyrie: 0x38bdf8
+};
+
+interface HeroEvoGeos {
+  pauldron: THREE.BoxGeometry;
+  ring: THREE.RingGeometry;
+  halo: THREE.TorusGeometry;
+  wing: THREE.BoxGeometry;
+  mote: THREE.OctahedronGeometry;
+}
+let _heroEvoGeos: HeroEvoGeos | null = null;
+function getHeroEvoGeos(): HeroEvoGeos {
+  if (!_heroEvoGeos) {
+    _heroEvoGeos = {
+      pauldron: new THREE.BoxGeometry(0.18, 0.14, 0.22),
+      ring: new THREE.RingGeometry(0.58, 0.67, 20),
+      halo: new THREE.TorusGeometry(0.32, 0.04, 6, 14),
+      wing: new THREE.BoxGeometry(0.38, 0.22, 0.06),
+      mote: new THREE.OctahedronGeometry(0.095, 0)
+    };
+  }
+  return _heroEvoGeos;
+}
+
 /**
  * 64-Bit Low-Poly 3D Hero Character (N64 / Valheim / Tunic aesthetic).
  * Supports custom `.glb` / `.gltf` models (with optional glTF AnimationClips)
@@ -42,10 +78,17 @@ export class VoxelPlayer {
   private unitPlate: THREE.Sprite;
   private lastPlateSig = '';
   private footAura?: THREE.Mesh;
+  private contactShadow?: THREE.Mesh;
+  private readonly heroEvoGroup = new THREE.Group();
+  private heroEvoOrbit: THREE.Group | null = null;
+  private heroEvoHalo: THREE.Object3D | null = null;
+  private heroEvoRingMat: THREE.MeshBasicMaterial | null = null;
+  private builtHeroEvoTier = 0;
   private readonly mountGroup = new THREE.Group();
   private mountLegs: THREE.Mesh[] = [];
   private isMounted = false;
   private mountTier = 1;
+  private leanX = 0;
 
   public targetPos = new THREE.Vector3();
   private serverVelX = 0;
@@ -73,6 +116,7 @@ export class VoxelPlayer {
 
     this.root.add(this.bodyGroup);
     this._buildBody();
+    this.root.add(this.heroEvoGroup);
 
     // Soft stylized ground contact shadow under every hero (zero shadow-map overhead!)
     this.root.add(models.createBlobShadow(1.05, 0.95, 0.032));
@@ -89,6 +133,19 @@ export class VoxelPlayer {
     this.unitPlate.position.set(0, 2.25, 0);
     this.root.add(this.unitPlate);
     this.lastPlateSig = `${this.lastLabel}:${Math.round(hpRatio * 100)}`;
+
+    // Grounded 3/4 Top-Down & Orbit contact shadow disc (works for both .glb and procedural heroes)
+    const shadowGeo = new THREE.CircleGeometry(0.46, 16);
+    const shadowMat = new THREE.MeshBasicMaterial({
+      color: 0x050812,
+      transparent: true,
+      opacity: 0.42,
+      depthWrite: false
+    });
+    this.contactShadow = new THREE.Mesh(shadowGeo, shadowMat);
+    this.contactShadow.rotation.x = -Math.PI / 2;
+    this.contactShadow.position.y = 0.025;
+    this.root.add(this.contactShadow);
 
     // Subtle glowing foot halo under the local Hero so you always stand out cleanly on terrain!
     if (isLocal) {
@@ -122,6 +179,10 @@ export class VoxelPlayer {
 
   private _buildBody(): void {
     this._disposeCostumeSprite();
+    if (this.customModel?.mixer) {
+      this.customModel.mixer.stopAllAction();
+      this.customModel.mixer.uncacheRoot(this.customModel.mixer.getRoot());
+    }
     this.bodyGroup.clear();
     this.customModel = null;
     this.activeAction = null;
@@ -188,6 +249,19 @@ export class VoxelPlayer {
     if (custom) {
       this.customModel = custom;
       this.bodyGroup.add(custom.root);
+      // Attach live equipped weapon & armor sockets directly to the animated `.glb` rightArm & body nodes!
+      this.weaponGroup = new THREE.Group();
+      this.weaponGroup.position.set(0.04, -0.44, 0.22);
+      const glbRightArm = custom.root.getObjectByName('rightArm');
+      if (glbRightArm) glbRightArm.add(this.weaponGroup);
+      else custom.root.add(this.weaponGroup);
+
+      this.armorGroup = new THREE.Group();
+      this.armorGroup.position.set(0, 0.32, 0);
+      const glbBody = custom.root.getObjectByName('body');
+      if (glbBody) glbBody.add(this.armorGroup);
+      else custom.root.add(this.armorGroup);
+
       this.lastWeapon = null;
       this.lastArmor = null;
       return;
@@ -296,7 +370,42 @@ export class VoxelPlayer {
   private _buildHeadgear(): void {
     const m = this.models;
     this.headgear.clear();
-    if (this.characterClass === 'ranger') {
+    if (this.characterClass === 'samurai') {
+      // Wide Ronin Kasa hat + golden crescent crest
+      this.headgear.add(m.cyl(0.10, 0.50, 0.16, 8, m.mat(0xb45309), 0, 0.24, 0));
+      this.headgear.add(m.box(0.22, 0.10, 0.06, m.mat(0xfde047, 0xb45309), 0, 0.26, 0.26, false));
+    } else if (this.characterClass === 'paladin') {
+      // Radiant Winged Gold-White Paladin Greathelm
+      this.headgear.add(m.cyl(0.28, 0.30, 0.34, 8, m.mat(0xf1f5f9), 0, 0.14, 0));
+      this.headgear.add(m.box(0.08, 0.26, 0.20, m.mat(0xfde047, 0xb45309), -0.32, 0.26, -0.02, false));
+      this.headgear.add(m.box(0.08, 0.26, 0.20, m.mat(0xfde047, 0xb45309), 0.32, 0.26, -0.02, false));
+    } else if (this.characterClass === 'tamer') {
+      // Fox-Spirit Eared Hood
+      this.headgear.add(m.cyl(0.28, 0.30, 0.14, 7, m.mat(0x9d174d), 0, 0.18, 0));
+      this.headgear.add(m.cone(0.08, 0.26, 4, m.mat(0xf472b6, 0x9d174d), -0.15, 0.36, 0));
+      this.headgear.add(m.cone(0.08, 0.26, 4, m.mat(0xf472b6, 0x9d174d), 0.15, 0.36, 0));
+    } else if (this.characterClass === 'alchemist') {
+      // Chrono-Alchemist Hood + Neon Cyan/Emerald Goggles
+      this.headgear.add(m.cyl(0.26, 0.31, 0.20, 8, m.mat(0x581c87), 0, 0.19, 0));
+      this.headgear.add(m.box(0.11, 0.09, 0.06, m.mat(0x4ade80, 0x16a34a), -0.10, 0.14, 0.26, false));
+      this.headgear.add(m.box(0.11, 0.09, 0.06, m.mat(0x4ade80, 0x16a34a), 0.10, 0.14, 0.26, false));
+    } else if (this.characterClass === 'engineer') {
+      this.headgear.add(m.cyl(0.26, 0.32, 0.22, 8, m.mat(0xd97706), 0, 0.19, 0));
+      this.headgear.add(m.box(0.11, 0.09, 0.06, m.mat(0x22d3ee, 0x0284c7), -0.10, 0.14, 0.26, false));
+      this.headgear.add(m.box(0.11, 0.09, 0.06, m.mat(0x22d3ee, 0x0284c7), 0.10, 0.14, 0.26, false));
+    } else if (this.characterClass === 'necromancer') {
+      this.headgear.add(m.cyl(0.28, 0.30, 0.18, 7, m.mat(0x1e1033), 0, 0.18, 0));
+      this.headgear.add(m.cone(0.07, 0.30, 4, m.mat(0x22d3ee, 0x0284c7), -0.20, 0.36, 0));
+      this.headgear.add(m.cone(0.07, 0.30, 4, m.mat(0x22d3ee, 0x0284c7), 0.20, 0.36, 0));
+    } else if (this.characterClass === 'dragoon') {
+      this.headgear.add(m.cyl(0.28, 0.30, 0.34, 8, m.mat(0x991b1b), 0, 0.14, 0));
+      this.headgear.add(m.cone(0.08, 0.32, 5, m.mat(0xfbbf24, 0x92400e), -0.22, 0.38, -0.02));
+      this.headgear.add(m.cone(0.08, 0.32, 5, m.mat(0xfbbf24, 0x92400e), 0.22, 0.38, -0.02));
+    } else if (this.characterClass === 'valkyrie') {
+      this.headgear.add(m.cyl(0.27, 0.30, 0.20, 8, m.mat(0xe0f2fe), 0, 0.18, 0));
+      this.headgear.add(m.box(0.08, 0.28, 0.22, m.mat(0x38bdf8, 0x0284c7), -0.32, 0.28, -0.02, false));
+      this.headgear.add(m.box(0.08, 0.28, 0.22, m.mat(0x38bdf8, 0x0284c7), 0.32, 0.28, -0.02, false));
+    } else if (this.characterClass === 'ranger') {
       // Conical green archer cap + red feather plume
       this.headgear.add(m.cyl(0.32, 0.34, 0.06, 7, m.mat(0x1c4a2b), 0, 0.16, 0));
       const cap = m.cone(0.24, 0.36, 7, m.mat(0x286e3d), 0, 0.34, -0.04);
@@ -327,13 +436,14 @@ export class VoxelPlayer {
   }
 
   private _syncEquipment(weapon: string | null | undefined, armor: string | null | undefined): void {
-    if (this.customModel) return;
     const m = this.models;
     const w = weapon || null;
     if (w !== this.lastWeapon) {
       this.lastWeapon = w;
       this.weaponGroup.clear();
-      if (w === 'bow') {
+      // For animated .glb heroes, display high-tier forged weapons live over their hand socket!
+      const showOnGlb = !this.customModel || (w === 'mythril_sword' || w === 'dragon_blade' || w === 'iron_sword' || w === 'bow');
+      if (w === 'bow' && showOnGlb) {
         // Curved low-poly wooden bow arc + bowstring + arrow!
         const arc = m.mesh(new THREE.TorusGeometry(0.36, 0.04, 5, 10, Math.PI), m.mat(0x8a5832), 0, 0, 0.12);
         arc.rotation.y = Math.PI / 2;
@@ -341,19 +451,34 @@ export class VoxelPlayer {
         const arrow = m.cyl(0.02, 0.02, 0.56, 4, m.mat(0xe2e8f0), 0, 0, 0.3, false);
         arrow.rotation.x = Math.PI / 2;
         this.weaponGroup.add(arc, string, arrow);
-      } else if (w) {
+      } else if (w === 'mythril_sword' && showOnGlb) {
+        // Forged 128-Bit Mythril Greatsword: glowing cyan-azure blade + silver wing guard + amethyst pommel
+        const hilt = m.cyl(0.04, 0.04, 0.26, 6, m.mat(0x1e293b), 0, 0, 0);
+        hilt.rotation.x = Math.PI / 2;
+        const pommel = m.octa(0.075, m.mat(0xc084fc, 0x7e22ce), 0, 0, -0.14, false);
+        const guard = m.box(0.36, 0.075, 0.09, m.mat(0x7dd3fc, 0x0369a1), 0, 0, 0.14, false);
+        const blade = m.box(0.13, 0.055, 0.70, m.mat(0x38bdf8, 0x0284c7), 0, 0, 0.51);
+        const core = m.box(0.05, 0.068, 0.54, m.mat(0xe0f2fe, 0x38bdf8), 0, 0, 0.49, false);
+        const tip = m.cone(0.09, 0.26, 4, m.mat(0x7dd3fc, 0x0284c7), 0, 0, 0.98);
+        tip.rotation.x = Math.PI / 2;
+        this.weaponGroup.add(hilt, pommel, guard, blade, core, tip);
+      } else if (w && showOnGlb) {
+        const isDragon = w === 'dragon_blade';
         const bladeColor =
-          w === 'dragon_blade' ? 0xf97316 :
+          isDragon ? 0xf97316 :
           w === 'iron_sword' ? 0xe2e8f0 :
           w === 'stone_sword' ? 0x94a3b8 : 0xa66d3f;
-        const emissive = w === 'dragon_blade' ? 0xb91c1c : 0x000000;
-        const hilt = m.cyl(0.04, 0.04, 0.26, 6, m.mat(0x5c3a1f), 0, 0, 0);
+        const emissive = isDragon ? 0xb91c1c : 0x000000;
+        const hilt = m.cyl(0.04, 0.04, 0.26, 6, m.mat(isDragon ? 0x3b0712 : 0x5c3a1f), 0, 0, 0);
         hilt.rotation.x = Math.PI / 2;
-        const guard = m.box(0.32, 0.07, 0.08, m.mat(0xf59e0b), 0, 0, 0.14, false);
-        const blade = m.box(0.12, 0.05, 0.64, m.mat(bladeColor, emissive), 0, 0, 0.48);
-        const tip = m.cone(0.08, 0.24, 4, m.mat(bladeColor, emissive), 0, 0, 0.92);
+        const guard = m.box(isDragon ? 0.38 : 0.32, 0.07, 0.08, m.mat(0xf59e0b, isDragon ? 0x92400e : 0x000000), 0, 0, 0.14, false);
+        const blade = m.box(isDragon ? 0.14 : 0.12, 0.05, isDragon ? 0.72 : 0.64, m.mat(bladeColor, emissive), 0, 0, isDragon ? 0.52 : 0.48);
+        const tip = m.cone(isDragon ? 0.095 : 0.08, 0.25, 4, m.mat(bladeColor, emissive), 0, 0, isDragon ? 1.0 : 0.92);
         tip.rotation.x = Math.PI / 2;
         this.weaponGroup.add(hilt, guard, blade, tip);
+        if (isDragon) {
+          this.weaponGroup.add(m.octa(0.08, m.mat(0xfef08a, 0xea580c), 0, 0, -0.14, false));
+        }
       }
     }
 
@@ -361,9 +486,18 @@ export class VoxelPlayer {
     if (a !== this.lastArmor) {
       this.lastArmor = a;
       this.armorGroup.clear();
-      if (a === 'iron_armor') {
+      if (a === 'obsidian_armor') {
+        // Volcanic 128-Bit Obsidian Plate + glowing ruby chest core + armored shoulder pauldrons
+        this.armorGroup.add(m.cyl(0.34, 0.28, 0.54, 7, m.mat(0x1e1b2e, 0x2e1065), 0, 0.02, 0));
+        this.armorGroup.add(m.box(0.46, 0.10, 0.32, m.mat(0x312e81, 0x1e1b4b), 0, 0.24, 0, false));
+        this.armorGroup.add(m.octa(0.13, m.mat(0xf43f5e, 0xbe123c), 0, 0.10, 0.30, false));
+        this.armorGroup.add(m.dodec(0.15, m.mat(0x27203d, 0x4c1d95), -0.36, 0.24, 0));
+        this.armorGroup.add(m.dodec(0.15, m.mat(0x27203d, 0x4c1d95), 0.36, 0.24, 0));
+      } else if (a === 'iron_armor') {
         this.armorGroup.add(m.cyl(0.32, 0.26, 0.5, 7, m.mat(0x94a3b8), 0, 0.02, 0));
         this.armorGroup.add(m.octa(0.11, m.mat(0x38bdf8, 0x0284c7), 0, 0.1, 0.28, false));
+        this.armorGroup.add(m.box(0.16, 0.10, 0.22, m.mat(0xcbd5e1), -0.35, 0.24, 0, false));
+        this.armorGroup.add(m.box(0.16, 0.10, 0.22, m.mat(0xcbd5e1), 0.35, 0.24, 0, false));
       } else if (a === 'leather_armor') {
         this.armorGroup.add(m.cyl(0.31, 0.25, 0.48, 7, m.mat(0x8a5224), 0, 0.02, 0));
       }
@@ -412,8 +546,10 @@ export class VoxelPlayer {
       this.skinColor = data.skinColor || 'emerald';
       this.characterClass = data.characterClass || 'ranger';
       this._buildBody();
+      this.builtHeroEvoTier = -1;
     }
 
+    this._syncHeroEvolution(data.level || 1);
     this._syncEquipment(data.equipment?.weapon, data.equipment?.armor);
 
     const nextLabel = `${data.name} Lv.${data.level}`;
@@ -440,6 +576,75 @@ export class VoxelPlayer {
     this.isMounted = Boolean(data.mounted && data.alive);
     this.mountGroup.visible = this.isMounted;
     this.unitPlate.position.y = this.isMounted ? 2.95 : 2.25;
+  }
+
+  /**
+   * Hero Level Visual Evolution (Lv.5 Veteran Prestige Ring + Pauldrons; Lv.10+ Mythic Champion Halo, Wings & Orbiting Motes!).
+   * Lazy-allocates shared geometries only when hero reaches Lv.5+ -> zero cold-start overhead!
+   */
+  private _syncHeroEvolution(level: number): void {
+    const tier = level >= 10 ? 2 : level >= 5 ? 1 : 0;
+    if (tier === this.builtHeroEvoTier) return;
+    this.builtHeroEvoTier = tier;
+    this.heroEvoGroup.clear();
+    this.heroEvoOrbit = null;
+    this.heroEvoHalo = null;
+    if (this.heroEvoRingMat) {
+      this.heroEvoRingMat.dispose();
+      this.heroEvoRingMat = null;
+    }
+    if (tier === 0) return;
+
+    const G = getHeroEvoGeos();
+    const accent = HERO_CLASS_COLORS[this.characterClass] ?? 0xfde047;
+    const goldMat = this.models.mat(0xfbbf24, 0x92400e);
+    const glowMat = this.models.mat(accent, accent);
+
+    // Lv.5+ Veteran: Ground Class Prestige Ring + Gilded Shoulder Pauldrons
+    this.heroEvoRingMat = new THREE.MeshBasicMaterial({
+      color: accent,
+      transparent: true,
+      opacity: tier >= 2 ? 0.65 : 0.42,
+      side: THREE.DoubleSide,
+      depthWrite: false
+    });
+    const ring = new THREE.Mesh(G.ring, this.heroEvoRingMat);
+    ring.rotation.x = -Math.PI / 2;
+    ring.position.y = 0.045;
+    this.heroEvoGroup.add(ring);
+
+    const lPauldron = new THREE.Mesh(G.pauldron, goldMat);
+    lPauldron.position.set(-0.37, 1.04, 0);
+    const rPauldron = new THREE.Mesh(G.pauldron, goldMat);
+    rPauldron.position.set(0.37, 1.04, 0);
+    this.heroEvoGroup.add(lPauldron, rPauldron);
+
+    // Lv.10+ Mythic Champion: Floating Halo Crown + Glowing Back Wing Crests + 2 Orbiting Motes!
+    if (tier >= 2) {
+      const halo = new THREE.Mesh(G.halo, goldMat);
+      halo.rotation.x = Math.PI / 2;
+      halo.position.set(0, 2.02, 0);
+      this.heroEvoGroup.add(halo);
+      this.heroEvoHalo = halo;
+
+      const lWing = new THREE.Mesh(G.wing, glowMat);
+      lWing.position.set(-0.34, 1.12, -0.28);
+      lWing.rotation.set(0, -0.35, 0.32);
+      const rWing = new THREE.Mesh(G.wing, glowMat);
+      rWing.position.set(0.34, 1.12, -0.28);
+      rWing.rotation.set(0, 0.35, -0.32);
+      this.heroEvoGroup.add(lWing, rWing);
+
+      const orbGrp = new THREE.Group();
+      orbGrp.position.set(0, 1.38, 0);
+      const m1 = new THREE.Mesh(G.mote, glowMat);
+      m1.position.set(0.62, 0, 0);
+      const m2 = new THREE.Mesh(G.mote, goldMat);
+      m2.position.set(-0.62, 0, 0);
+      orbGrp.add(m1, m2);
+      this.heroEvoGroup.add(orbGrp);
+      this.heroEvoOrbit = orbGrp;
+    }
   }
 
   private _playCustomClip(animState: string): boolean {
@@ -516,11 +721,24 @@ export class VoxelPlayer {
       const pulse = (this.isMounted ? 1.35 : 1) + Math.sin(this.animPhase * 0.6) * 0.08;
       this.footAura.scale.set(pulse, pulse, 1);
     }
+    if (this.builtHeroEvoTier > 0) {
+      this.heroEvoGroup.rotation.y = this.bodyGroup.rotation.y;
+      this.heroEvoGroup.position.y = this.isMounted ? 0.66 + this.mountGroup.position.y : 0;
+      if (this.heroEvoOrbit) {
+        this.heroEvoOrbit.rotation.y += dtSec * 2.2;
+      }
+      if (this.heroEvoHalo) {
+        this.heroEvoHalo.position.y = 2.02 + Math.sin(this.animPhase * 0.6) * 0.06;
+        this.heroEvoHalo.rotation.z += dtSec * 1.4;
+      }
+    }
 
     const mountSeatY = this.isMounted ? 0.66 : 0;
+    let bobHeight = 0;
     if (this.isMounted) {
       const galloping = this.currentAnim === 'run' || this.currentAnim === 'walk';
       const bob = galloping ? Math.abs(Math.sin(this.animPhase)) * 0.14 : Math.sin(this.animPhase * 0.6) * 0.025;
+      bobHeight = Math.max(0, bob);
       this.mountGroup.position.y = bob;
       if (this.mountLegs.length === 4) {
         const amp = galloping ? 0.72 : 0;
@@ -531,7 +749,32 @@ export class VoxelPlayer {
       }
     }
 
-    this.bodyGroup.rotation.x = 0;
+    if (this.contactShadow) {
+      const shrink = Math.max(0.75, 1 - bobHeight * 0.7);
+      if (this.isMounted) {
+        this.contactShadow.scale.set(1.25 * shrink, 1.72 * shrink, 1);
+        this.contactShadow.rotation.z = -this.bodyGroup.rotation.y;
+      } else {
+        this.contactShadow.scale.set(shrink, shrink, 1);
+        this.contactShadow.rotation.z = 0;
+      }
+    }
+
+    const bankTarget = this.currentAnim === 'run' || this.currentAnim === 'walk'
+      ? Math.max(-0.18, Math.min(0.18, -diff * 0.45))
+      : 0;
+    this.bodyGroup.rotation.z += (bankTarget - this.bodyGroup.rotation.z) * Math.min(1, dtSec * 10);
+
+    let targetLeanX = 0;
+    if (this.currentAnim === 'run' && !this.isMounted) targetLeanX = 0.16;
+    else if (this.currentAnim === 'walk' && !this.isMounted) targetLeanX = 0.06;
+    else if (this.currentAnim === 'attack' || this.currentAnim === 'gather' || this.currentAnim === 'build') {
+      targetLeanX = 0.14 * Math.max(0, Math.sin(this.animPhase * 2.2));
+    } else if (this.currentAnim === 'hurt') {
+      targetLeanX = -0.25;
+    }
+    this.leanX += (targetLeanX - this.leanX) * Math.min(1, dtSec * 14);
+    this.bodyGroup.rotation.x = this.leanX;
     this.bodyGroup.position.y = mountSeatY;
 
     // HD-2D 3-State Animated Pixel-Art Costume Sprite (Idle / Articulated Run / Signature Attack — only 2 GPU triangles!)
@@ -610,13 +853,8 @@ export class VoxelPlayer {
       return;
     }
 
-    // Custom `.glb` model path: drive glTF AnimationMixer + subtle turn banking
+    // Custom `.glb` model path: drive glTF AnimationMixer + smooth banking
     if (this.customModel) {
-      const bankTarget = this.currentAnim === 'run' || this.currentAnim === 'walk'
-        ? Math.max(-0.18, Math.min(0.18, -diff * 0.45))
-        : 0;
-      this.bodyGroup.rotation.z += (bankTarget - this.bodyGroup.rotation.z) * Math.min(1, dtSec * 10);
-
       if (this.customModel.mixer) {
         this._playCustomClip(this.isMounted ? 'idle' : this.currentAnim);
         this.customModel.mixer.update(dtSec);
@@ -628,9 +866,6 @@ export class VoxelPlayer {
         this.bodyGroup.position.y = 0.22;
       } else if (this.currentAnim === 'walk' || this.currentAnim === 'run') {
         this.bodyGroup.position.y = mountSeatY + Math.abs(Math.sin(this.animPhase)) * 0.1;
-        this.bodyGroup.rotation.x = this.currentAnim === 'run' ? 0.14 : 0.05;
-      } else if (this.currentAnim === 'hurt') {
-        this.bodyGroup.rotation.x = -0.22;
       } else {
         this.bodyGroup.position.y = mountSeatY + Math.sin(this.animPhase * 0.7) * 0.03;
       }
@@ -644,6 +879,7 @@ export class VoxelPlayer {
     this.leftArm.rotation.x = 0;
     this.rightArm.rotation.x = 0;
     this.cape.rotation.x = 0.16;
+    if (this.head) this.head.rotation.x = 0;
 
     if (this.currentAnim === 'death') {
       this.bodyGroup.rotation.x = -Math.PI / 2;
@@ -667,16 +903,26 @@ export class VoxelPlayer {
       this.rightLeg.rotation.x = -Math.sin(this.animPhase) * amp;
       this.leftArm.rotation.x = -Math.sin(this.animPhase) * amp * 0.8;
       this.rightArm.rotation.x = Math.sin(this.animPhase) * amp * 0.8;
-      this.bodyGroup.position.y = Math.abs(Math.sin(this.animPhase)) * 0.08;
-      this.cape.rotation.x = 0.38 + Math.sin(this.animPhase) * 0.14;
-      if (this.currentAnim === 'run') this.bodyGroup.rotation.x = 0.14;
+      const stepBob = Math.abs(Math.sin(this.animPhase)) * 0.09;
+      this.bodyGroup.position.y = stepBob;
+      this.cape.rotation.x = (this.currentAnim === 'run' ? 0.48 : 0.34) + Math.sin(this.animPhase) * 0.14;
+      if (this.contactShadow) {
+        const s = 1 - stepBob * 0.8;
+        this.contactShadow.scale.set(s, s, 1);
+      }
     } else if (this.currentAnim === 'attack' || this.currentAnim === 'gather' || this.currentAnim === 'build') {
-      this.rightArm.rotation.x = -1.25 + Math.sin(this.animPhase * 2.2) * 0.92;
+      const swing = Math.sin(this.animPhase * 2.2);
+      this.rightArm.rotation.x = -1.25 + swing * 0.98;
+      this.leftArm.rotation.x = 0.35 - swing * 0.32;
+      this.cape.rotation.x = 0.28 + Math.abs(swing) * 0.18;
     } else if (this.currentAnim === 'hurt') {
-      this.bodyGroup.rotation.x = -0.25;
       this.bodyGroup.position.y = 0.08;
     } else {
-      this.bodyGroup.position.y = Math.sin(this.animPhase * 0.7) * 0.03;
+      const breath = Math.sin(this.animPhase * 0.7);
+      this.bodyGroup.position.y = breath * 0.03;
+      this.leftArm.rotation.x = breath * 0.05;
+      this.rightArm.rotation.x = -breath * 0.05;
+      if (this.head) this.head.rotation.x = breath * 0.04;
     }
   }
 
@@ -692,6 +938,14 @@ export class VoxelPlayer {
     if (this.footAura) {
       this.footAura.geometry.dispose();
       (this.footAura.material as THREE.Material).dispose();
+    }
+    if (this.contactShadow) {
+      this.contactShadow.geometry.dispose();
+      (this.contactShadow.material as THREE.Material).dispose();
+    }
+    if (this.heroEvoRingMat) {
+      this.heroEvoRingMat.dispose();
+      this.heroEvoRingMat = null;
     }
   }
 }

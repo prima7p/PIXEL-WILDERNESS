@@ -22,6 +22,7 @@ export interface AssetManifest {
   textures?: Record<string, string>;
   bumpMaps?: Record<string, string>;
   icons?: Record<string, string>;
+  portraits?: Record<string, string>;
   sprites?: Record<string, string>;
   tilesets?: Record<string, string>;
   ui?: Record<string, string>;

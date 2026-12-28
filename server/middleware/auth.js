@@ -11,11 +11,31 @@ function hashPassword(password, salt = crypto.randomBytes(16).toString('hex')) {
   return { hash: derived, salt };
 }
 
+function hashPasswordAsync(password, salt = crypto.randomBytes(16).toString('hex')) {
+  return new Promise((resolve, reject) => {
+    crypto.scrypt(String(password), salt, 64, (err, derived) => {
+      if (err) return reject(err);
+      resolve({ hash: derived.toString('hex'), salt });
+    });
+  });
+}
+
 function verifyPassword(password, salt, expectedHash) {
   const derived = crypto.scryptSync(String(password), salt, 64);
   const expectedBuf = Buffer.from(expectedHash, 'hex');
   if (derived.length !== expectedBuf.length) return false;
   return crypto.timingSafeEqual(derived, expectedBuf);
+}
+
+function verifyPasswordAsync(password, salt, expectedHash) {
+  return new Promise((resolve, reject) => {
+    crypto.scrypt(String(password), salt, 64, (err, derived) => {
+      if (err) return reject(err);
+      const expectedBuf = Buffer.from(expectedHash, 'hex');
+      if (derived.length !== expectedBuf.length) return resolve(false);
+      resolve(crypto.timingSafeEqual(derived, expectedBuf));
+    });
+  });
 }
 
 /**
@@ -83,7 +103,9 @@ function createAuthMiddleware(repo) {
 
 module.exports = {
   hashPassword,
+  hashPasswordAsync,
   verifyPassword,
+  verifyPasswordAsync,
   createSessionToken,
   verifySessionToken,
   createAuthMiddleware

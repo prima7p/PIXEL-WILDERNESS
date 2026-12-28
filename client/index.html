@@ -4,13 +4,17 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Pixel Wilderness 3D — 3D Voxel Open World Survival Tower Defense</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@500;600;700;800&family=Silkscreen:wght@400;700&display=swap" rel="stylesheet" />
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' shape-rendering='crispEdges'%3E%3Crect width='16' height='16' fill='%230b1120'/%3E%3Crect x='1' y='1' width='14' height='14' fill='%23162238'/%3E%3Crect x='1' y='1' width='14' height='1' fill='%23f59e0b'/%3E%3Crect x='1' y='14' width='14' height='1' fill='%23b45309'/%3E%3Crect x='3' y='11' width='2' height='2' fill='%23f59e0b'/%3E%3Crect x='5' y='9' width='2' height='2' fill='%23fde047'/%3E%3Crect x='6' y='7' width='3' height='3' fill='%2338bdf8'/%3E%3Crect x='8' y='5' width='3' height='3' fill='%237dd3fc'/%3E%3Crect x='10' y='3' width='3' height='3' fill='%23e0f2fe'/%3E%3Crect x='12' y='2' width='2' height='2' fill='%23ffffff'/%3E%3C/svg%3E" />
 </head>
-<body>
+<body class="theme-protocol">
   <div id="app-shell">
     <!-- Animated 128-Bit Splash & Asset Loading Screen -->
     <div id="splash-loader" class="splash-loader">
       <div class="splash-card pixel-panel">
-        <div class="splash-crest">✦ 128-BIT VOXEL ENGINE ✦</div>
+        <div class="splash-crest">✦ 128-BIT SURVIVAL PROTOCOL ENGINE ✦</div>
         <h1 class="splash-title">PIXEL WILDERNESS 3D</h1>
         <div class="splash-bar-track"><div id="splash-bar-fill" class="splash-bar-fill"></div></div>
         <div id="splash-status" class="splash-status">Memuat 127 aset 3D, tekstur 128×128 &amp; VFX...</div>
@@ -40,17 +44,9 @@
     <section id="screen-main-menu" class="screen-overlay menu-cinematic active">
       <canvas id="menu-fx-canvas" class="menu-fx-canvas"></canvas>
 
-      <!-- Floating Top-Right Theme Bar (Live UI + 3D Island Lighting Switch!) -->
-      <div class="menu-theme-bar">
-        <span class="theme-bar-lbl">TEMA 128-BIT:</span>
-        <button type="button" class="theme-chip active" data-menu-theme="classic">🪵 Classic</button>
-        <button type="button" class="theme-chip" data-menu-theme="neon">⚡ Neon 128-Bit</button>
-        <button type="button" class="theme-chip" data-menu-theme="obsidian">🔥 Obsidian</button>
-      </div>
-
       <div class="menu-backdrop menu-stage-backdrop">
         <div class="title-banner title-hero-banner">
-          <div class="pixel-badge pixel-badge-crest">✦ 128-BIT HD VOXEL SURVIVAL • 127 CUSTOM 3D &amp; PBR ASSETS ✦</div>
+          <div class="pixel-badge pixel-badge-crest">✦ 128-BIT SURVIVAL PROTOCOL • 127 CUSTOM 3D &amp; PBR ASSETS ✦</div>
           <h1 class="hero-logo-title">PIXEL WILDERNESS 3D</h1>
           <div class="title-ornament"><span></span><i>◆</i><span></span></div>
           <div class="feature-pills">
@@ -72,15 +68,20 @@
               <span class="btn-sheen"></span>
               ▶ PLAY (QUICK START)
             </button>
+            <button id="btn-menu-continue" class="px-btn px-btn-accent px-btn-menu hidden">⏩ CONTINUE LAST WORLD</button>
+            <button id="btn-menu-create" class="px-btn px-btn-menu">🌍 NEW WORLD &amp; SETUP</button>
+            <button id="btn-menu-saves" class="px-btn px-btn-menu">💾 LOAD / SAVE SLOTS</button>
             <button id="btn-menu-multiplayer" class="px-btn px-btn-menu">⚔ MULTIPLAYER ROOMS</button>
-            <button id="btn-menu-create" class="px-btn px-btn-menu">🌍 CREATE ROOM / WORLD</button>
             <button id="btn-menu-join" class="px-btn px-btn-menu">🔗 JOIN ROOM BY CODE</button>
             <button id="btn-menu-character" class="px-btn px-btn-menu">🛡 CHARACTER &amp; SKIN</button>
             <div class="menu-util-grid">
+              <button id="btn-menu-howto" class="px-btn px-btn-sm">📘 HOW TO PLAY</button>
               <button id="btn-menu-settings" class="px-btn px-btn-sm">⚙ SETTINGS</button>
-              <button id="btn-menu-credits" class="px-btn px-btn-sm">★ CREDITS</button>
             </div>
-            <a href="/2d" class="px-btn px-btn-sm menu-2d-link">↩ SWITCH TO 2D EDITION</a>
+            <div class="menu-util-grid">
+              <button id="btn-menu-credits" class="px-btn px-btn-sm">★ CREDITS</button>
+              <a href="/2d" class="px-btn px-btn-sm menu-2d-link" style="margin:0">↩ 2D EDITION</a>
+            </div>
           </div>
 
           <!-- CENTER OPEN VIEWPORT FRAMING THE LIVE 3D HERO ISLAND -->
@@ -114,10 +115,18 @@
               <label>Hero Name <input id="input-hero-name" type="text" maxlength="20" placeholder="Survivor" /></label>
               <label>Voxel Class
                 <select id="select-hero-class">
-                  <option value="ranger">Ranger (+Speed, +Bow)</option>
-                  <option value="knight">Knight (+HP, +Melee)</option>
-                  <option value="mage">Arcanist (+Stamina, +XP)</option>
-                  <option value="builder">Engineer (+Gather, +Base HP)</option>
+                  <option value="engineer">⚙ Dwarven Engineer (+Tower Speed, +Base)</option>
+                  <option value="necromancer">💀 Soul Necromancer (22% Lifesteal, +ATK)</option>
+                  <option value="dragoon">🐉 Dragon Knight (+25% Boss DMG, +DEF)</option>
+                  <option value="valkyrie">❄ Frost Valkyrie (35% Slow, +Speed)</option>
+                  <option value="samurai">⚔ Shadow Samurai (+Speed, +Melee)</option>
+                  <option value="paladin">🛡 Radiant Paladin (+45 HP, +DEF)</option>
+                  <option value="tamer">🦊 Beast Tamer (+Speed, +25% XP)</option>
+                  <option value="alchemist">⚗ Chrono Alchemist (+Gather, +Base)</option>
+                  <option value="ranger">🏹 Ranger (+Speed, +Bow)</option>
+                  <option value="knight">🗡 Knight (+HP, +Melee)</option>
+                  <option value="mage">✨ Arcanist (+Stamina, +XP)</option>
+                  <option value="builder">⛏ Master Builder (+Gather, +Base HP)</option>
                 </select>
               </label>
             </div>
@@ -129,6 +138,7 @@
               <div id="skin-swatch-row" class="costume-card-grid"></div>
             </div>
             <div class="inline-btns profile-save-row">
+              <button type="button" id="btn-randomize-hero" class="px-btn px-btn-sm">🎲 RANDOMIZE</button>
               <button id="btn-save-profile" class="px-btn px-btn-sm px-btn-primary hidden">💾 SAVE PROFILE</button>
               <button id="btn-signout" class="px-btn px-btn-danger px-btn-sm hidden">SIGN OUT</button>
             </div>
@@ -184,16 +194,28 @@
           </label>
           <label>Difficulty
             <select id="create-difficulty">
-              <option value="easy">Easy</option>
-              <option value="normal" selected>Normal</option>
-              <option value="hard">Hard</option>
+              <option value="easy">Easy (Relaxed Survival)</option>
+              <option value="normal" selected>Normal (Balanced)</option>
+              <option value="hard">Hard (Fierce Raids)</option>
+              <option value="extreme">Extreme (Survival Protocol!)</option>
+            </select>
+          </label>
+          <label>Starting Location
+            <select id="create-start-loc">
+              <option value="shelter_center" selected>🛡 Central Shelter (Green Forest)</option>
+              <option value="forest_watchtower">🌲 Whispering Forest Watchtower (South)</option>
+              <option value="city_warehouse">🏚 Abandoned City Warehouse (West)</option>
+              <option value="mountain_outpost">🏔 Frost Mountain Outpost (North)</option>
+              <option value="swamp_pier">🌫 Misty Swamp Pier (East)</option>
             </select>
           </label>
           <label>Day/Night Cycle Length
             <select id="create-day-length">
-              <option value="120">Fast (2 min/day)</option>
-              <option value="240" selected>Standard (4 min/day)</option>
-              <option value="360">Relaxed (6 min/day)</option>
+              <option value="240">Blitz (4 min/day)</option>
+              <option value="600">Fast (10 min/day)</option>
+              <option value="1440" selected>Standard (24 min/day • 1s = 1m)</option>
+              <option value="2400">Relaxed (40 min/day)</option>
+              <option value="3600">Marathon (60 min/day)</option>
             </select>
           </label>
           <label>Or Load Saved SQLite World
@@ -254,10 +276,12 @@
                   <option value="easy">Easy</option>
                   <option value="normal">Normal</option>
                   <option value="hard">Hard</option>
+                  <option value="extreme">Extreme</option>
                 </select>
               </label>
               <label>Day Length (Pagi–Malam)
                 <select id="lobby-set-daylen">
+                  <option value="240">4 mnt / Hari (Blitz)</option>
                   <option value="600">10 mnt / Hari (Cepat)</option>
                   <option value="1440" selected>24 mnt / Hari (Santai • 1 dtk = 1 mnt)</option>
                   <option value="2400">40 mnt / Hari (Lambat)</option>
@@ -315,19 +339,49 @@
         <div id="hud-quest-tracker" class="quest-tracker-pill" title="Click to open Quests [Q]">📜 Quest: Loading...</div>
       </div>
 
+      <!-- #15 MULTIPLAYER TEAM / SQUAD STATUS HUD -->
+      <div id="hud-team-panel" class="hud-team-panel pixel-panel-compact hud-glass hidden">
+        <div class="team-panel-head">
+          <span>🛡 SQUAD STATUS</span>
+          <span id="hud-team-count" class="team-count-pill">1 Online</span>
+        </div>
+        <div id="hud-team-list" class="team-list"></div>
+      </div>
+
       <div class="hud-top-center">
-        <div id="boss-bar-wrap" class="boss-bar-box hidden">
-          <div class="boss-bar-head">
-            <span id="boss-bar-name">BOSS</span>
-            <span id="boss-bar-hp">1000 / 1000</span>
+        <!-- #7 WAVE & MONSTER THREAT INDICATOR -->
+        <div id="wave-threat-bar" class="wave-threat-bar hidden">
+          <div class="wave-threat-head">
+            <span id="wave-threat-title" class="wave-title">⚠ WAVE #1 — NIGHT RAID</span>
+            <span id="wave-threat-level" class="threat-badge threat-high">☠ HIGH THREAT</span>
           </div>
-          <div class="boss-track">
-            <div id="boss-bar-ghost" class="boss-ghost"></div>
-            <div id="boss-bar-fill" class="boss-fill"></div>
-            <div class="boss-segments"><span></span><span></span><span></span></div>
+          <div class="wave-threat-meta">
+            <span id="wave-threat-count">👹 0 Raiders Active</span>
+            <span id="wave-threat-lanes" class="wave-lanes">Perimeter Watch</span>
+          </div>
+          <div class="wave-track">
+            <div id="wave-threat-fill" class="wave-fill"></div>
+          </div>
+        </div>
+
+        <div id="boss-bar-wrap" class="boss-bar-box hidden">
+          <div class="boss-bar-inner">
+            <img id="boss-bar-portrait" class="boss-bar-portrait hidden" alt="Boss" />
+            <div class="boss-bar-col">
+              <div class="boss-bar-head">
+                <span id="boss-bar-name">BOSS</span>
+                <span id="boss-bar-hp">1000 / 1000</span>
+              </div>
+              <div class="boss-track">
+                <div id="boss-bar-ghost" class="boss-ghost"></div>
+                <div id="boss-bar-fill" class="boss-fill"></div>
+                <div class="boss-segments"><span></span><span></span><span></span></div>
+              </div>
+            </div>
           </div>
         </div>
         <div id="hud-objective-compass" class="hud-objective-compass hidden">◆ NE 40m • Boss Shrine</div>
+        <div id="hud-biome-banner" class="hud-biome-banner hidden"></div>
         <div id="announcement-banner" class="announcement-banner hidden"></div>
       </div>
 
@@ -357,10 +411,16 @@
               <button id="btn-minimap-expand" class="mm-btn" title="Open Full Map [M]">MAP</button>
             </div>
           </div>
-          <canvas id="minimap-canvas" width="172" height="172"></canvas>
+          <div class="minimap-canvas-frame">
+            <span class="mm-compass mm-n">N</span>
+            <span class="mm-compass mm-s">S</span>
+            <span class="mm-compass mm-w">W</span>
+            <span class="mm-compass mm-e">E</span>
+            <canvas id="minimap-canvas" width="172" height="172"></canvas>
+          </div>
           <div class="minimap-legend">
             <span><i style="background:#fde047"></i>You</span>
-            <span><i style="background:#38bdf8"></i>Base</span>
+            <span><i style="background:#38bdf8"></i>Tower/Base</span>
             <span><i style="background:#ef4444"></i>Mob</span>
             <span><i style="background:#f59e0b"></i>Boss</span>
           </div>
@@ -374,6 +434,9 @@
           <button type="submit" class="px-btn px-btn-xs">SEND</button>
         </form>
       </div>
+
+      <!-- Floating 128-Bit Loot Pickup Feed -->
+      <div id="hud-loot-feed" class="hud-loot-feed"></div>
 
       <!-- Live Performance & VFX Testing Monitor [F3] -->
       <div id="perf-overlay" class="perf-overlay pixel-panel-compact hud-glass hidden">
@@ -397,24 +460,45 @@
         <div id="hotbar-active-label" class="hotbar-active-label hidden"></div>
         <div id="hotbar-slots" class="hotbar-row hud-glass"></div>
         <div class="hud-menu-strip">
-          <button class="px-btn px-btn-dock" data-panel="inventory" title="Inventory [I]">🎒 <b>I</b> Bag</button>
-          <button class="px-btn px-btn-dock" data-panel="crafting" title="Crafting [C]">⚒ <b>C</b> Craft</button>
-          <button class="px-btn px-btn-dock" id="btn-hud-shop" title="Merchant Shop [T]">🛒 <b>T</b> Shop</button>
-          <button class="px-btn px-btn-dock" data-panel="building" title="Build &amp; Towers [B]">🏰 <b>B</b> Build</button>
-          <button class="px-btn px-btn-dock" data-panel="quests" title="Quests [Q]">📜 <b>Q</b> Quest</button>
-          <button class="px-btn px-btn-dock" id="btn-hud-compendium" title="RPG Item Compendium / Codex [K]">📖 <b>K</b> Codex</button>
-          <button class="px-btn px-btn-dock" data-panel="map" title="World Map [M]">🗺 <b>M</b> Map</button>
-          <button class="px-btn px-btn-dock" data-panel="character" title="Character &amp; Skill Tree [P]">🛡 <b>P</b> Skills</button>
-          <button class="px-btn px-btn-dock" id="btn-hud-mount" title="Summon / Dismount Expedition Steed 10 m/s [H]">🐎 <b>H</b> Mount</button>
-          <button class="px-btn px-btn-dock" id="btn-hud-guide" title="NPC Guide Dialog [G]">💬 <b>G</b> Guide</button>
-          <button class="px-btn px-btn-dock" id="btn-hud-cam" title="Toggle Top-Down / Free Orbit 3D Camera [V]">🎥 <b>V</b> Top</button>
-          <button class="px-btn px-btn-dock" id="btn-hud-theme" title="Cycle Visual Theme: Classic / Neon 128-Bit / Obsidian [N]">✨ <b>N</b> Classic</button>
-          <button class="px-btn px-btn-dock" id="btn-hud-save" title="Save World">💾</button>
-          <button class="px-btn px-btn-dock" id="btn-hud-pause" title="Pause [Esc]">⚙</button>
+          <button class="px-btn px-btn-dock" data-panel="inventory" title="Inventory [I]"><img class="dock-px-ico" data-dock-ico="bag" alt="" /><span class="dock-lbl"><b>I</b> Bag</span></button>
+          <button class="px-btn px-btn-dock" data-panel="crafting" title="Crafting [C]"><img class="dock-px-ico" data-dock-ico="craft" alt="" /><span class="dock-lbl"><b>C</b> Craft</span></button>
+          <button class="px-btn px-btn-dock" id="btn-hud-shop" title="Merchant Shop [T]"><img class="dock-px-ico" data-dock-ico="shop" alt="" /><span class="dock-lbl"><b>T</b> Shop</span></button>
+          <button class="px-btn px-btn-dock" data-panel="building" title="Build &amp; Towers [B]"><img class="dock-px-ico" data-dock-ico="build" alt="" /><span class="dock-lbl"><b>B</b> Build</span></button>
+          <button class="px-btn px-btn-dock" data-panel="quests" title="Quests [Q]"><img class="dock-px-ico" data-dock-ico="quest" alt="" /><span class="dock-lbl"><b>Q</b> Quest</span></button>
+          <button class="px-btn px-btn-dock" id="btn-hud-compendium" title="RPG Item Compendium / Codex [K]"><img class="dock-px-ico" data-dock-ico="codex" alt="" /><span class="dock-lbl"><b>K</b> Codex</span></button>
+          <button class="px-btn px-btn-dock" id="btn-hud-journal" title="Survival Journal &amp; Bestiary [J]"><img class="dock-px-ico" data-dock-ico="journal" alt="" /><span class="dock-lbl"><b>J</b> Journal</span></button>
+          <button class="px-btn px-btn-dock" data-panel="map" title="World Map [M]"><img class="dock-px-ico" data-dock-ico="map" alt="" /><span class="dock-lbl"><b>M</b> Map</span></button>
+          <button class="px-btn px-btn-dock" data-panel="character" title="Character &amp; Skill Tree [P]"><img class="dock-px-ico" data-dock-ico="skills" alt="" /><span class="dock-lbl"><b>P</b> Skills</span></button>
+          <button class="px-btn px-btn-dock" id="btn-hud-leaderboard" title="Survival Leaderboard"><img class="dock-px-ico" data-dock-ico="rank" alt="" /><span class="dock-lbl"><b>L</b> Rank</span></button>
+          <button class="px-btn px-btn-dock px-btn-accent" id="btn-hud-skill" title="Cast Class Signature Skill [Space]"><img class="dock-px-ico" data-dock-ico="skill" alt="" /><span class="dock-lbl"><b>SPC</b> Skill</span></button>
+          <button class="px-btn px-btn-dock" id="btn-hud-mount" title="Summon / Dismount Expedition Steed 10 m/s [H]"><img class="dock-px-ico" data-dock-ico="mount" alt="" /><span class="dock-lbl"><b>H</b> Mount</span></button>
+          <button class="px-btn px-btn-dock" id="btn-hud-guide" title="NPC Guide Dialog [G]"><img class="dock-px-ico" data-dock-ico="guide" alt="" /><span class="dock-lbl"><b>G</b> Guide</span></button>
+          <button class="px-btn px-btn-dock" id="btn-hud-cam" title="Toggle Top-Down / Free Orbit 3D Camera [V]"><img class="dock-px-ico" data-dock-ico="cam" alt="" /><span class="dock-lbl"><b>V</b> Top</span></button>
+          <button class="px-btn px-btn-dock" id="btn-hud-save" title="Save World"><img class="dock-px-ico" data-dock-ico="save" alt="" /></button>
+          <button class="px-btn px-btn-dock" id="btn-hud-pause" title="Pause [Esc]"><img class="dock-px-ico" data-dock-ico="pause" alt="" /></button>
         </div>
-        <div class="controls-hint">WASD Move • Shift Run • H Mount (10m/s) • Scroll Zoom • RMB Orbit 360° • LMB Attack/Gather • E Interact • 1-8 Hotbar</div>
+        <div class="controls-hint">WASD Move • Shift Run • Space Class Skill • H Mount • J Journal • F Eat • X Potion • Scroll Zoom • RMB Orbit 360° • LMB Attack/Gather • E Interact • 1-8 Hotbar</div>
+      </div>
+
+      <!-- Responsive Mobile / Tablet Virtual Touch Controls (auto-shown on touchscreen or Settings toggle) -->
+      <div id="mobile-touch-controls" class="mobile-touch-controls hidden" aria-label="Touch Controls">
+        <div class="touch-dpad">
+          <button type="button" id="touch-up" class="touch-btn touch-up">▲</button>
+          <button type="button" id="touch-left" class="touch-btn touch-left">◀</button>
+          <button type="button" id="touch-right" class="touch-btn touch-right">▶</button>
+          <button type="button" id="touch-down" class="touch-btn touch-down">▼</button>
+        </div>
+        <div class="touch-actions">
+          <button type="button" id="touch-atk" class="touch-btn touch-act-atk">⚔ ATK</button>
+          <button type="button" id="touch-interact" class="touch-btn touch-act-use">✋ USE</button>
+          <button type="button" id="touch-skill" class="touch-btn touch-act-skill">⚡ SKILL</button>
+          <button type="button" id="touch-sprint" class="touch-btn touch-act-run">💨 RUN</button>
+        </div>
       </div>
     </div>
+
+    <!-- === MODAL FOCUS BACKDROP === -->
+    <div id="modal-backdrop" class="modal-backdrop hidden"></div>
 
     <!-- === IN-GAME MODALS === -->
     <div id="panel-inventory" class="game-modal pixel-panel inv-studio-modal panel-anim-paused hidden">
@@ -491,12 +575,36 @@
     </div>
 
     <div id="panel-building" class="game-modal pixel-panel hidden">
-      <div class="panel-header-row"><h2>3D BASE BUILDING &amp; 6 DEFENSIVE TOWERS</h2><button class="px-btn px-btn-xs" data-close-modal>✖</button></div>
-      <p class="muted-text">Select a structure or tower to enter 3D Build Mode. Press <strong>R</strong> to rotate, <strong>Left-Click</strong> to place, <strong>Right-Click</strong> to exit.</p>
-      <h3>DEFENSIVE TOWERS</h3>
-      <div id="build-towers-grid" class="build-grid"></div>
-      <h3>BASE STRUCTURES</h3>
-      <div id="build-structures-grid" class="build-grid"></div>
+      <div class="panel-header-row"><h2>🏰 BASE MANAGEMENT &amp; 6 DEFENSIVE TOWERS [B]</h2><button class="px-btn px-btn-xs" data-close-modal>✖</button></div>
+      <div class="tab-row">
+        <button type="button" class="px-tab active" data-build-tab="palette">🔨 Build &amp; Towers</button>
+        <button type="button" class="px-tab" data-build-tab="command">🛡 Base Command &amp; Integrity</button>
+      </div>
+      <div id="build-palette-view">
+        <p class="muted-text" style="margin-top:4px">Select a structure or tower to enter 3D Build Mode. Press <strong>R</strong> to rotate, <strong>Left-Click</strong> to place, <strong>Right-Click</strong> to exit.</p>
+        <h3>DEFENSIVE TOWERS (LV.1 → LV.10 APEX)</h3>
+        <div id="build-towers-grid" class="build-grid"></div>
+        <h3>BASE STRUCTURES &amp; FORTIFICATIONS</h3>
+        <div id="build-structures-grid" class="build-grid"></div>
+      </div>
+      <div id="build-command-view" class="hidden">
+        <div class="base-cmd-integrity">
+          <div class="base-cmd-int-head">
+            <span>🏰 FORTRESS STRUCTURAL INTEGRITY</span>
+            <strong id="base-integrity-pct" class="gold-text">100%</strong>
+          </div>
+          <div class="bar-track bar-track-lg">
+            <div id="base-integrity-fill" class="bar-fill stamina" style="width:100%"></div>
+            <span id="base-integrity-txt" class="bar-val">0 / 0 HP</span>
+          </div>
+        </div>
+        <div id="base-cmd-kpis" class="base-cmd-kpis"></div>
+        <div class="panel-header-row" style="margin-top:10px;margin-bottom:6px">
+          <h3 style="margin:0">🔧 DAMAGED STRUCTURES &amp; TOWER ROSTER</h3>
+          <button type="button" id="btn-base-repair-all" class="px-btn px-btn-primary px-btn-xs">🔧 REPAIR DAMAGED NEARBY</button>
+        </div>
+        <div id="base-damaged-list" class="base-damaged-list"></div>
+      </div>
     </div>
 
     <div id="panel-inspect" class="game-modal pixel-panel hidden">
@@ -600,7 +708,7 @@
         <button class="px-btn px-btn-xs" data-close-modal>✖</button>
       </div>
       <div class="dialog-layout">
-        <canvas id="dialog-portrait" width="64" height="64" class="dialog-portrait"></canvas>
+        <canvas id="dialog-portrait" width="128" height="128" class="dialog-portrait"></canvas>
         <div class="dialog-content">
           <p id="dialog-text" class="dialog-text">Selamat datang di alam liar! Pilih topik di bawah untuk strategi bertahan hidup.</p>
           <div id="dialog-choices" class="dialog-choices"></div>
@@ -608,20 +716,117 @@
       </div>
     </div>
 
-    <!-- === VICTORY / DEFEAT MATCH RESULT SUMMARY === -->
+    <!-- === #16 DEDICATED DEATH & RESPAWN COUNTDOWN SCREEN === -->
+    <div id="panel-death-screen" class="game-modal pixel-panel modal-sm death-modal hidden">
+      <div class="death-crest">☠</div>
+      <h2 class="death-title">YOU WERE DEFEATED</h2>
+      <p id="death-cause-text" class="death-cause">Slain in the Wilderness</p>
+      <div class="death-cd-box">
+        <div class="death-cd-head">
+          <span>SHELTER REVIVAL TIMER</span>
+          <strong id="death-cd-sec">3.5s</strong>
+        </div>
+        <div class="bar-track bar-track-lg">
+          <div id="death-cd-bar" class="bar-fill hp" style="width:100%"></div>
+        </div>
+      </div>
+      <p class="muted-text" style="text-align:center;margin:8px 0">Tip: Bangun Campfire + Tower sebelum malam &amp; simpan Potion di Hotbar [X].</p>
+      <div class="inline-btns" style="justify-content:center;flex-wrap:wrap;margin-top:10px">
+        <button id="btn-death-respawn" class="px-btn px-btn-primary px-btn-sm" disabled>⚡ RESPAWN AT SHELTER</button>
+        <button id="btn-death-summary" class="px-btn px-btn-accent px-btn-sm">📊 DEFEAT SUMMARY</button>
+      </div>
+    </div>
+
+    <!-- === #17 VICTORY / DEFEAT MATCH RESULT SUMMARY === -->
     <div id="panel-result" class="game-modal pixel-panel modal-sm result-modal hidden">
       <div class="result-head">
-        <h2 id="result-title">🏆 VICTORY!</h2>
-        <div id="result-stars" class="result-stars">★ ★ ★</div>
+        <div id="result-rank" class="result-rank-badge rank-s">S</div>
+        <div>
+          <h2 id="result-title">🏆 VICTORY!</h2>
+          <div id="result-stars" class="result-stars">★ ★ ★</div>
+        </div>
       </div>
+      <div id="result-cause" class="result-cause-pill"></div>
       <div id="result-body" class="result-body"></div>
-      <button id="btn-result-continue" class="px-btn px-btn-primary full-width">▶ CONTINUE ADVENTURE</button>
+      <div class="inline-btns" style="margin-top:12px;justify-content:center;flex-wrap:wrap">
+        <button id="btn-result-respawn" class="px-btn px-btn-primary px-btn-sm hidden">⚡ RESPAWN NOW</button>
+        <button id="btn-result-load" class="px-btn px-btn-accent px-btn-sm hidden">📂 SAVE SLOTS</button>
+        <button id="btn-result-continue" class="px-btn px-btn-primary px-btn-sm">▶ CONTINUE</button>
+        <button id="btn-result-menu" class="px-btn px-btn-danger px-btn-sm">🚪 MAIN MENU</button>
+      </div>
+    </div>
+
+    <!-- === SURVIVAL JOURNAL & BESTIARY ([J]) === -->
+    <div id="panel-journal" class="game-modal pixel-panel modal-lg hidden">
+      <div class="panel-header-row">
+        <h2>📓 SURVIVAL JOURNAL — LOGS, REGIONS &amp; BESTIARY [J]</h2>
+        <button class="px-btn px-btn-xs" data-close-modal>✖</button>
+      </div>
+      <div class="tab-row">
+        <button type="button" class="px-tab active" data-journal-tab="history">📜 Daily Records</button>
+        <button type="button" class="px-tab" data-journal-tab="locations">🗺 Discovered Areas</button>
+        <button type="button" class="px-tab" data-journal-tab="bestiary">🐉 Enemy Bestiary</button>
+        <button type="button" class="px-tab" data-journal-tab="recipes">⚒ Known Recipes</button>
+      </div>
+      <div id="journal-body" class="journal-body"></div>
+    </div>
+
+    <!-- === SURVIVAL LEADERBOARD === -->
+    <div id="panel-leaderboard" class="game-modal pixel-panel modal-sm hidden">
+      <div class="panel-header-row">
+        <h2>🏆 SURVIVAL LEADERBOARD</h2>
+        <div class="inline-btns">
+          <button type="button" id="btn-refresh-leaderboard" class="px-btn px-btn-xs">↻</button>
+          <button class="px-btn px-btn-xs" data-close-modal>✖</button>
+        </div>
+      </div>
+      <div id="leaderboard-body" class="leaderboard-body"></div>
+    </div>
+
+    <!-- === SAVE SLOTS MANAGER (3 LOCAL BOOKMARKS + SQLITE WORLDS) === -->
+    <div id="panel-saves" class="game-modal pixel-panel modal-sm hidden">
+      <div class="panel-header-row">
+        <h2>💾 SAVE SLOTS &amp; WORLD ARCHIVE</h2>
+        <button class="px-btn px-btn-xs" data-close-modal>✖</button>
+      </div>
+      <p class="muted-text" style="margin-top:0">Simpan atau muat cepat dunia SQLite &amp; profil survivor Anda (3 Slot Cepat + Riwayat Dunia Server):</p>
+      <div id="save-slots-list" class="save-slots-list"></div>
+    </div>
+
+    <!-- === HOW TO PLAY / INTERACTIVE TUTORIAL === -->
+    <div id="panel-howto" class="game-modal pixel-panel modal-lg hidden">
+      <div class="panel-header-row">
+        <h2>📘 HOW TO PLAY — SURVIVAL PROTOCOL GUIDE</h2>
+        <button class="px-btn px-btn-xs" data-close-modal>✖</button>
+      </div>
+      <div id="howto-body" class="howto-body">
+        <div class="form-grid">
+          <div class="howto-card">
+            <h3>1. SURVIVAL &amp; GATHERING</h3>
+            <p>Jaga bar <strong>HP, Hunger, Thirst, Stamina &amp; Temperature</strong>. Kumpulkan Kayu, Batu, Iron, &amp; Air sebelum malam tiba. Tekan <kbd>F</kbd> untuk makan &amp; <kbd>X</kbd> untuk minum Potion.</p>
+          </div>
+          <div class="howto-card">
+            <h3>2. BASE &amp; TOWER DEFENSE (LV.1–10)</h3>
+            <p>Tekan <kbd>B</kbd> untuk membangun Tembok, Campfire &amp; <strong>6 Tower Otomatis</strong>. Klik tower untuk upgrade hingga <strong>Lv.5 Evolution</strong> &amp; <strong>Lv.10 Apex Paragon</strong>!</p>
+          </div>
+          <div class="howto-card">
+            <h3>3. 12 HERO CLASSES &amp; SKILL [SPACE]</h3>
+            <p>Setiap Hero punya pasif unik &amp; <strong>Signature Skill [<kbd>SPACE</kbd>]</strong>. Naikkan level ke <strong>Lv.5</strong> (Prestige Ring) &amp; <strong>Lv.10</strong> (Mythic Halo + Wings)!</p>
+          </div>
+          <div class="howto-card">
+            <h3>4. KEYBOARD &amp; TOUCH CONTROLS</h3>
+            <p><kbd>WASD</kbd> Gerak • <kbd>Shift</kbd> Lari • <kbd>Space</kbd> Skill • <kbd>E</kbd> Interaksi • <kbd>I</kbd> Bag • <kbd>C</kbd> Craft • <kbd>B</kbd> Build • <kbd>M</kbd> Map • <kbd>J</kbd> Journal • <kbd>K</kbd> Codex • <kbd>V</kbd> Camera • <kbd>Esc</kbd> Pause.</p>
+          </div>
+        </div>
+      </div>
     </div>
 
     <div id="panel-pause" class="game-modal pixel-panel modal-sm hidden">
       <h2>PAUSED</h2>
       <button id="btn-pause-resume" class="px-btn px-btn-primary full-width">▶ RESUME 3D WORLD</button>
       <button id="btn-pause-save" class="px-btn full-width">💾 SAVE WORLD &amp; INVENTORY</button>
+      <button id="btn-pause-load" class="px-btn full-width">📂 SAVE SLOTS / LOAD WORLD</button>
+      <button id="btn-pause-restart" class="px-btn px-btn-accent full-width">↺ RESPAWN AT SHELTER</button>
       <button id="btn-pause-settings" class="px-btn full-width">⚙ SETTINGS</button>
       <button id="btn-pause-leave" class="px-btn px-btn-danger full-width">🚪 LEAVE TO MAIN MENU</button>
     </div>
@@ -639,10 +844,10 @@
     <div id="panel-settings" class="game-modal pixel-panel modal-sm hidden">
       <div class="panel-header-row"><h2>SETTINGS</h2><button class="px-btn px-btn-xs" data-close-modal>✖</button></div>
       <div class="form-stack">
-        <label>Master Volume <input id="set-master-vol" type="range" min="0" max="1" step="0.05" value="0.55" /></label>
-        <label>Music Volume <input id="set-bgm-vol" type="range" min="0" max="1" step="0.05" value="0.35" /></label>
-        <label>SFX Volume <input id="set-sfx-vol" type="range" min="0" max="1" step="0.05" value="0.75" /></label>
-        <label class="checkbox-row"><input id="set-mute" type="checkbox" /> Mute All Audio</label>
+        <label><span class="range-head"><span>Master Volume</span><span id="val-master-vol" class="range-val-pill">55%</span></span><input id="set-master-vol" type="range" min="0" max="1" step="0.05" value="0.55" /></label>
+        <label><span class="range-head"><span>Music Volume</span><span id="val-bgm-vol" class="range-val-pill">35%</span></span><input id="set-bgm-vol" type="range" min="0" max="1" step="0.05" value="0.35" /></label>
+        <label><span class="range-head"><span>SFX Volume</span><span id="val-sfx-vol" class="range-val-pill">75%</span></span><input id="set-sfx-vol" type="range" min="0" max="1" step="0.05" value="0.75" /></label>
+        <label class="checkbox-row toggle-row"><input id="set-mute" type="checkbox" class="px-toggle" /> <span>Mute All Audio</span></label>
         <div class="divider"></div>
         <label>UI Scale (Keterbacaan Multi-Layar)
           <select id="set-ui-scale">
@@ -658,14 +863,12 @@
             <option value="high">High (Efek Penuh)</option>
           </select>
         </label>
-        <div class="radio-group-wrap">
-          <span class="field-label">Visual Theme (Radio)</span>
-          <div class="radio-row">
-            <label class="radio-chip"><input type="radio" name="set-theme" value="classic" checked /> 🪵 Classic</label>
-            <label class="radio-chip"><input type="radio" name="set-theme" value="neon" /> ⚡ Neon</label>
-            <label class="radio-chip"><input type="radio" name="set-theme" value="obsidian" /> 🔥 Obsidian</label>
-          </div>
-        </div>
+        <label>Language / Bahasa
+          <select id="set-language">
+            <option value="id" selected>🇮🇩 Bahasa Indonesia</option>
+            <option value="en">🇬🇧 English</option>
+          </select>
+        </label>
         <div class="radio-group-wrap">
           <span class="field-label">3D Camera Mode (Radio)</span>
           <div class="radio-row">
@@ -673,11 +876,16 @@
             <label class="radio-chip"><input type="radio" name="set-camera" value="orbit" /> 🎥 Orbit 3D</label>
           </div>
         </div>
-        <label class="checkbox-row"><input id="set-reduced-motion" type="checkbox" /> Mode Nyaman (Reduce Shake &amp; Flash)</label>
-        <label class="checkbox-row"><input id="set-perf-overlay" type="checkbox" /> Show Performance &amp; VFX Monitor [F3]</label>
-        <label class="checkbox-row"><input id="set-shadows" type="checkbox" checked /> 3D Voxel Shadows</label>
-        <label class="checkbox-row"><input id="set-minimap" type="checkbox" checked /> Show Minimap</label>
-        <label class="checkbox-row"><input id="set-dmg-nums" type="checkbox" checked /> Floating Damage Numbers</label>
+        <label class="checkbox-row toggle-row"><input id="set-touch-controls" type="checkbox" class="px-toggle" /> <span>Virtual Touch Controls (Mobile / Tablet)</span></label>
+        <label class="checkbox-row toggle-row"><input id="set-reduced-motion" type="checkbox" class="px-toggle" /> <span>Mode Nyaman (Reduce Shake &amp; Flash)</span></label>
+        <label class="checkbox-row toggle-row"><input id="set-perf-overlay" type="checkbox" class="px-toggle" /> <span>Show Performance &amp; VFX Monitor [F3]</span></label>
+        <label class="checkbox-row toggle-row"><input id="set-shadows" type="checkbox" class="px-toggle" checked /> <span>3D Voxel Shadows</span></label>
+        <label class="checkbox-row toggle-row"><input id="set-minimap" type="checkbox" class="px-toggle" checked /> <span>Show Minimap</span></label>
+        <label class="checkbox-row toggle-row"><input id="set-dmg-nums" type="checkbox" class="px-toggle" checked /> <span>Floating Damage Numbers</span></label>
+        <div class="inline-btns" style="margin-top:8px">
+          <button type="button" id="btn-set-fullscreen" class="px-btn px-btn-accent px-btn-sm" style="flex:1">⛶ FULLSCREEN</button>
+          <button type="button" id="btn-settings-reset" class="px-btn px-btn-danger px-btn-sm">↺ RESET DEFAULT</button>
+        </div>
       </div>
     </div>
 

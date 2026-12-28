@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { BIOME_FOG_COLORS } from '../core/constants.ts';
 
-export type VisualThemeMode = 'classic' | 'neon' | 'obsidian';
+export type VisualThemeMode = 'classic' | 'neon' | 'obsidian' | 'protocol';
 
 /**
  * Dynamic 3D Lighting & Fog Controller.
@@ -19,10 +19,17 @@ export class LightingController {
   private readonly fog: THREE.Fog;
 
   private currentBiome = 'green_forest';
+  private currentWeather = 'clear';
   private timeOfDay = 0.3;
-  public themeMode: VisualThemeMode = 'classic';
+  public themeMode: VisualThemeMode = 'protocol';
   private readonly skyColor = new THREE.Color(0x7cb8d8);
   private readonly targetSkyColor = new THREE.Color(0x7cb8d8);
+  private readonly scratchNightColor = new THREE.Color(0x0b1228);
+  private readonly scratchTintColor = new THREE.Color(0xc26138);
+
+  public setWeather(weather: string): void {
+    this.currentWeather = weather || 'clear';
+  }
 
   public get neonMode(): boolean {
     return this.themeMode === 'neon';
@@ -182,8 +189,16 @@ export class LightingController {
     this.hemi.color.setHex(isDawn ? 0xffe8c2 : isDusk ? 0xffb380 : nightFactor > 0.6 ? 0x4f6db3 : 0xd6f3ff);
     this.hemi.groundColor.setHex(nightFactor > 0.6 ? 0x1a2638 : 0x487a46);
     this.playerLantern.color.setHex(0xffd27d);
-    this.neonCyan.intensity = 0;
-    this.neonMagenta.intensity = 0;
+    if (this.themeMode === 'protocol' && !this.lowSpecMode && nightFactor > 0.45) {
+      // Subtle cool tactical rim light at night for crisp silhouette readability
+      this.neonCyan.color.setHex(0x38bdf8);
+      this.neonCyan.position.set(focusX - 5.0, 3.6, focusZ + 3.5);
+      this.neonCyan.intensity = (nightFactor - 0.45) * 1.1;
+      this.neonMagenta.intensity = 0;
+    } else {
+      this.neonCyan.intensity = 0;
+      this.neonMagenta.intensity = 0;
+    }
 
     // Blend light intensities (crisp warm golden sun by day, luminous silver-blue moonlight by night)
     this.sun.intensity = THREE.MathUtils.lerp(1.46, 0.56, nightFactor);
@@ -195,19 +210,26 @@ export class LightingController {
     this.playerLantern.position.set(focusX, 1.85, focusZ);
     this.playerLantern.intensity = nightFactor * 2.75;
 
-    // Smooth Sky & Fog transition per biome + time of day
+    // Smooth Sky & Fog transition per biome + time of day + weather (reused scratch colors)
     const dayFogHex = BIOME_FOG_COLORS[this.currentBiome] ?? 0x8fd3f4;
-    const nightFogColor = new THREE.Color(isDungeon ? 0x161026 : 0x101c3a);
-    this.targetSkyColor.setHex(dayFogHex).lerp(nightFogColor, nightFactor * 0.84);
+    this.scratchNightColor.setHex(isDungeon ? 0x161026 : 0x101c3a);
+    this.targetSkyColor.setHex(dayFogHex).lerp(this.scratchNightColor, nightFactor * 0.84);
     if (isDusk) {
-      this.targetSkyColor.lerp(new THREE.Color(0xd47144), 0.32);
+      this.scratchTintColor.setHex(0xd47144);
+      this.targetSkyColor.lerp(this.scratchTintColor, 0.32);
     } else if (isDawn) {
-      this.targetSkyColor.lerp(new THREE.Color(0xf2be85), 0.22);
+      this.scratchTintColor.setHex(0xf2be85);
+      this.targetSkyColor.lerp(this.scratchTintColor, 0.22);
+    }
+    if (this.currentWeather === 'fog') {
+      this.scratchTintColor.setHex(0x9fb3c4);
+      this.targetSkyColor.lerp(this.scratchTintColor, 0.45);
     }
 
     this.skyColor.lerp(this.targetSkyColor, Math.min(1, dtSec * 3.5));
     this.fog.color.copy(this.skyColor);
-    this.fog.near = this.currentBiome === 'dark_swamp' ? 14 : 28;
-    this.fog.far = this.currentBiome === 'dark_swamp' ? 38 : 64;
+    const isFoggy = this.currentWeather === 'fog';
+    this.fog.near = isFoggy ? 10 : this.currentBiome === 'dark_swamp' ? 14 : 28;
+    this.fog.far = isFoggy ? 28 : this.currentBiome === 'dark_swamp' ? 38 : 64;
   }
 }

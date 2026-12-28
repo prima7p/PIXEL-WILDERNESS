@@ -376,26 +376,38 @@ export class VoxelModels {
     const roof = this.textures.getVoxelMaterial('roof_red');
 
     if (type === 'wooden_wall') {
-      // Pointed log palisade wall!
-      for (const lx of [-0.36, -0.12, 0.12, 0.36]) {
-        root.add(this.cyl(0.11, 0.12, 0.96, 6, bark, lx, 0.48, 0));
-        root.add(this.cone(0.11, 0.22, 6, plank, lx, 1.07, 0));
+      // Tier 1 Frontier Timber Palisade with staggered sharpened logs & hemp rope lashings!
+      const ropeMat = this.mat(0xd4a96a);
+      const specs: Array<[number, number]> = [[-0.36, 0.94], [-0.12, 1.06], [0.12, 0.98], [0.36, 1.10]];
+      for (const [lx, h] of specs) {
+        root.add(this.cyl(0.11, 0.12, h, 6, bark, lx, h / 2, 0));
+        root.add(this.cone(0.11, 0.22, 6, plank, lx, h + 0.11, 0));
       }
-      root.add(this.box(0.96, 0.14, 0.26, plank, 0, 0.42, 0));
-      root.add(this.box(0.96, 0.14, 0.26, plank, 0, 0.78, 0));
+      root.add(this.box(0.98, 0.14, 0.28, plank, 0, 0.38, 0));
+      root.add(this.box(0.98, 0.14, 0.28, plank, 0, 0.78, 0));
+      root.add(this.box(0.10, 0.18, 0.32, ropeMat, -0.34, 0.78, 0, false));
+      root.add(this.box(0.10, 0.18, 0.32, ropeMat, 0.34, 0.78, 0, false));
       return { root };
     }
     if (type === 'stone_wall') {
-      root.add(this.box(0.98, 1.18, 0.92, stone, 0, 0.59, 0));
-      root.add(this.box(0.32, 0.24, 0.32, stone, -0.32, 1.28, -0.28));
-      root.add(this.box(0.32, 0.24, 0.32, stone, 0.32, 1.28, 0.28));
+      // Tier 2 Medieval Sandstone Castle Rampart + battlement merlons + warm wall torch!
+      const sandStone = this.mat(0xc4b59a);
+      root.add(this.box(0.98, 1.16, 0.90, sandStone, 0, 0.58, 0));
+      for (const [mx, mz] of [[-0.32, -0.28], [0.32, 0.28], [0.32, -0.28], [-0.32, 0.28]]) {
+        root.add(this.box(0.30, 0.26, 0.28, sandStone, mx, 1.28, mz));
+      }
+      root.add(this.octa(0.10, this.mat(0xfbbf24, 0xf97316), 0.28, 0.94, 0.50, false));
       return { root };
     }
     if (type === 'gate') {
-      root.add(this.cyl(0.13, 0.16, 1.35, 6, bark, -0.38, 0.67, 0));
-      root.add(this.cyl(0.13, 0.16, 1.35, 6, bark, 0.38, 0.67, 0));
-      root.add(this.box(1.02, 0.2, 0.28, bark, 0, 1.34, 0));
-      root.add(this.box(0.58, 0.82, 0.12, plank, 0, 0.44, 0));
+      const sandStone = this.mat(0xc4b59a);
+      root.add(this.box(0.30, 0.24, 0.38, sandStone, -0.38, 0.12, 0));
+      root.add(this.box(0.30, 0.24, 0.38, sandStone, 0.38, 0.12, 0));
+      root.add(this.cyl(0.13, 0.16, 1.35, 6, bark, -0.38, 0.76, 0));
+      root.add(this.cyl(0.13, 0.16, 1.35, 6, bark, 0.38, 0.76, 0));
+      root.add(this.box(1.04, 0.22, 0.30, bark, 0, 1.42, 0));
+      root.add(this.box(0.58, 0.88, 0.12, plank, 0, 0.46, 0));
+      root.add(this.box(0.14, 0.18, 0.14, this.mat(0xfde047, 0xf59e0b), 0, 1.22, 0.22, false));
       return { root };
     }
     if (type === 'floor') {
@@ -462,18 +474,20 @@ export class VoxelModels {
       return { root, animPart: crops };
     }
 
-    // === 6 ICONIC 64-BIT LOW-POLY CASTLE TOWERS ===
+    // === 6 ICONIC HYBRID WILDERNESS -> MEDIEVAL ARCANE FANTASY TOWERS ===
+    const sandStone = this.mat(0xc2b296);
     const towerMat =
       type === 'archer_tower' ? plank :
+      type === 'cannon_tower' ? sandStone :
       type === 'magic_tower' ? this.mat(0x524378) :
       type === 'ice_tower' ? this.mat(0x4f8cb8) :
       type === 'fire_tower' ? this.mat(0x5e3636) :
-      type === 'tesla_tower' ? this.mat(0x475569) : stone;
+      type === 'tesla_tower' ? this.mat(0x475569) : sandStone;
 
-    // Octagonal 64-bit castle pedestal + tapered cylindrical shaft + battlement ring
-    root.add(this.cyl(0.5, 0.56, 0.38, 8, stone, 0, 0.19, 0));
+    // Warm medieval sandstone pedestal + tapered cylindrical shaft + battlement ring
+    root.add(this.cyl(0.52, 0.58, 0.38, 8, type === 'fire_tower' ? this.mat(0x261a24) : sandStone, 0, 0.19, 0));
     root.add(this.cyl(0.36, 0.44, 1.18, 8, towerMat, 0, 0.95, 0));
-    root.add(this.cyl(0.48, 0.42, 0.22, 8, stone, 0, 1.62, 0));
+    root.add(this.cyl(0.48, 0.42, 0.22, 8, type === 'magic_tower' ? this.mat(0xe2d8c5) : sandStone, 0, 1.62, 0));
 
     const turretHead = new THREE.Group();
     turretHead.position.set(0, 1.78, 0);
@@ -482,57 +496,59 @@ export class VoxelModels {
     let animPart: THREE.Object3D | undefined;
 
     if (type === 'archer_tower') {
-      // Conical medieval watchtower roof on 4 corner posts + rotating crossbow!
+      // Tier 1 Wilderness Timber Watchtower: roof posts + emerald banner + rotating timber ballista!
       for (const [px, pz] of [[-0.28, -0.28], [0.28, -0.28], [-0.28, 0.28], [0.28, 0.28]]) {
         root.add(this.cyl(0.05, 0.05, 0.58, 5, bark, px, 2.0, pz));
       }
-      root.add(this.cone(0.58, 0.52, 8, roof, 0, 2.52, 0));
-      turretHead.add(this.box(0.56, 0.1, 0.12, bark, 0, 0.12, 0));
-      turretHead.add(this.cyl(0.05, 0.05, 0.65, 6, this.mat(0xe2e8f0), 0, 0.14, 0.14));
+      root.add(this.cone(0.60, 0.54, 8, roof, 0, 2.54, 0));
+      root.add(this.box(0.32, 0.44, 0.04, this.mat(0x16a34a), 0, 1.32, 0.48, false));
+      turretHead.add(this.box(0.62, 0.1, 0.12, bark, 0, 0.12, 0));
+      turretHead.add(this.cyl(0.05, 0.05, 0.72, 6, this.mat(0xe2e8f0), 0, 0.14, 0.14));
       turretHead.children[1].rotation.x = Math.PI / 2;
     } else if (type === 'cannon_tower') {
-      // Cylindrical iron fortress turret + heavy tilted cannon barrel + brass ring!
-      turretHead.add(this.cyl(0.34, 0.38, 0.32, 8, this.mat(0x272c36), 0, 0.14, 0));
-      const barrel = this.cyl(0.14, 0.19, 0.88, 8, this.mat(0x16191f), 0, 0.26, 0.28);
-      barrel.rotation.x = Math.PI / 2 - 0.18;
-      const ring = this.mesh(new THREE.TorusGeometry(0.17, 0.04, 6, 10), this.mat(0xf59e0b), 0, 0.24, 0.18, false);
-      turretHead.add(barrel, ring);
+      // Tier 2 Medieval Fortress Cannon Bastion: oak-iron carriage + bronze-banded heavy siege cannon!
+      turretHead.add(this.cyl(0.34, 0.38, 0.30, 8, plank, 0, 0.14, 0));
+      const barrel = this.cyl(0.15, 0.20, 0.92, 8, this.mat(0x1e222b), 0, 0.28, 0.30);
+      barrel.rotation.x = Math.PI / 2 - 0.16;
+      const ring = this.mesh(new THREE.TorusGeometry(0.18, 0.045, 6, 10), this.mat(0xd97706), 0, 0.26, 0.22, false);
+      const muzzle = this.mesh(new THREE.TorusGeometry(0.16, 0.045, 6, 10), this.mat(0xf59e0b), 0, 0.34, 0.64, false);
+      turretHead.add(barrel, ring, muzzle);
     } else if (type === 'magic_tower') {
-      // Golden arcane halo ring + floating spinning octahedral violet crystal!
-      const halo = this.mesh(new THREE.TorusGeometry(0.38, 0.04, 6, 12), this.mat(0xfbbf24, 0x78350f), 0, 0.45, 0, false);
+      // Tier 3 Ivory & Amethyst Arcane Spire: gilded halo + levitating spinning amethyst prism!
+      const halo = this.mesh(new THREE.TorusGeometry(0.40, 0.045, 6, 12), this.mat(0xfbbf24, 0x92400e), 0, 0.45, 0, false);
       halo.rotation.x = Math.PI / 2;
-      const crystal = this.octa(0.34, this.mat(0xa855f7, 0x6b21a8), 0, 0.54, 0, false);
-      crystal.scale.set(0.85, 1.45, 0.85);
+      const crystal = this.octa(0.34, this.mat(0xa855f7, 0x6b21a8), 0, 0.56, 0, false);
+      crystal.scale.set(0.85, 1.48, 0.85);
       turretHead.add(halo, crystal);
       animPart = crystal;
     } else if (type === 'ice_tower') {
-      // Crown of frost spikes + floating spinning frost diamond!
+      // Tier 3 Glacial Frost Obelisk: crown of frost spikes + levitating glacial diamond!
       for (let i = 0; i < 6; i++) {
         const a = (i / 6) * Math.PI * 2;
-        const sp = this.cone(0.1, 0.34, 5, this.mat(0x7dd3fc, 0x0284c7), Math.cos(a) * 0.36, 0.14, Math.sin(a) * 0.36, false);
+        const sp = this.cone(0.1, 0.38, 5, this.mat(0x7dd3fc, 0x0284c7), Math.cos(a) * 0.38, 0.16, Math.sin(a) * 0.38, false);
         turretHead.add(sp);
       }
-      const crystal = this.octa(0.36, this.mat(0x38bdf8, 0x0369a1), 0, 0.58, 0, false);
-      crystal.scale.set(0.8, 1.5, 0.8);
+      const crystal = this.octa(0.36, this.mat(0x38bdf8, 0x0369a1), 0, 0.60, 0, false);
+      crystal.scale.set(0.8, 1.52, 0.8);
       turretHead.add(crystal);
       animPart = crystal;
     } else if (type === 'fire_tower') {
-      // Flared obsidian brazier bowl + roaring conical flames!
-      turretHead.add(this.cyl(0.46, 0.28, 0.28, 8, this.mat(0x261515), 0, 0.14, 0));
+      // Tier 2 Forged-Iron Flame Brazier Tower: iron-spiked cauldron + roaring blaze!
+      turretHead.add(this.cyl(0.48, 0.28, 0.28, 8, this.mat(0x261515), 0, 0.14, 0));
       const blaze = new THREE.Group();
-      blaze.add(this.cone(0.36, 0.68, 7, this.mat(0xef4444, 0xdc2626), 0, 0.52, 0, false));
-      blaze.add(this.cone(0.22, 0.48, 6, this.mat(0xfde047, 0xf97316), 0, 0.58, 0, false));
+      blaze.add(this.cone(0.38, 0.72, 7, this.mat(0xef4444, 0xdc2626), 0, 0.52, 0, false));
+      blaze.add(this.cone(0.24, 0.50, 6, this.mat(0xfde047, 0xf97316), 0, 0.58, 0, false));
       turretHead.add(blaze);
       animPart = blaze;
     } else if (type === 'tesla_tower') {
-      // Copper coil torus stack + faceted crackling plasma sphere!
-      turretHead.add(this.cyl(0.08, 0.12, 0.78, 8, this.mat(0xcbd5e1), 0, 0.38, 0));
-      for (const [ry, rad] of [[0.2, 0.34], [0.42, 0.28], [0.62, 0.22]]) {
-        const coil = this.mesh(new THREE.TorusGeometry(rad, 0.045, 6, 12), this.mat(0xf59e0b, 0x78350f), 0, ry, 0, false);
+      // Tier 3 Arcane-Copper Aether Spire: medieval stone-iron mast + 3 copper coils + aether orb!
+      turretHead.add(this.cyl(0.09, 0.13, 0.82, 8, this.mat(0x94a3b8), 0, 0.40, 0));
+      for (const [ry, rad] of [[0.2, 0.36], [0.44, 0.29], [0.66, 0.22]]) {
+        const coil = this.mesh(new THREE.TorusGeometry(rad, 0.048, 6, 12), this.mat(0xd97706, 0x78350f), 0, ry, 0, false);
         coil.rotation.x = Math.PI / 2;
         turretHead.add(coil);
       }
-      const orb = this.mesh(new THREE.IcosahedronGeometry(0.26, 0), this.mat(0x38bdf8, 0x0ea5e9), 0, 0.9, 0, false);
+      const orb = this.mesh(new THREE.IcosahedronGeometry(0.26, 0), this.mat(0x22d3ee, 0x0ea5e9), 0, 0.94, 0, false);
       turretHead.add(orb);
       animPart = orb;
     }

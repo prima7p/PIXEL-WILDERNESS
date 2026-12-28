@@ -84,14 +84,24 @@ class QuestSystem {
     if (q.rewardXp > 0) {
       this.world.combatSystem.awardXp(player, q.rewardXp);
     }
+    let droppedOverflow = false;
     for (const [itemId, qty] of Object.entries(q.rewardItems || {})) {
-      this.world.inventorySystem.addItem(player, itemId, qty);
+      const added = this.world.inventorySystem.addItem(player, itemId, qty);
+      if (added < qty && this.world.monsterSystem?.spawnLootDrop) {
+        this.world.monsterSystem.spawnLootDrop(player.x + 24, player.y + 24, itemId, qty - added);
+        droppedOverflow = true;
+      }
     }
 
     this.world.emitPlayerInventory(player);
     this.world.emitPlayerQuests(player);
     this.world.savePlayerAsync(player);
-    return { ok: true, message: `Claimed reward for "${q.title}"!` };
+    return {
+      ok: true,
+      message: droppedOverflow
+        ? `Claimed "${q.title}"! Extra rewards dropped at your feet.`
+        : `Claimed reward for "${q.title}"!`
+    };
   }
 
   unlockAchievement(player, code) {

@@ -1,4 +1,4 @@
-import { BIOME_COLORS, RARITY_COLORS, SKIN_HEX, WORLD_PIXEL_SIZE, WORLD_TILES, getHeroCostume, getHeroCostumeSheetImage } from '../core/constants.ts';
+import { BIOME_COLORS, RARITY_COLORS, SKIN_HEX, WORLD_PIXEL_SIZE, WORLD_TILES, escapeHtml, getHeroCostume, getHeroCostumeSheetImage } from '../core/constants.ts';
 import type {
   BuildingState,
   EquipmentState,
@@ -96,10 +96,19 @@ export class Panels3D {
   private invFxTimers = new Set<number>();
   private invBenchRunning = false;
   private activeCraftCat = 'all';
+  private activeBuildTab: 'palette' | 'command' = 'palette';
+  private deathCountdownTimer: number | null = null;
+  private lastDeathCause = 'Slain in the Wilderness';
   private activeShopTab: 'buy' | 'sell' = 'buy';
+  private lastShopGold: number | null = null;
+  private goldRollTimer: number | null = null;
+  private lockedItemIds = new Set<string>(this._loadLockedItems());
   private activeQuestTab = 'quests';
   private activeCodexCat = 'all';
   private selectedCodexItem: string | null = null;
+  private activeJournalTab: 'history' | 'locations' | 'bestiary' | 'recipes' = 'history';
+  private journalLog: Array<{ day: number; time: string; tag: string; text: string }> = [];
+  private sessionStartMs = Date.now();
   private discoveredItems = new Set<string>();
   public inspectingUid: string | null = null;
 
@@ -207,6 +216,9 @@ export class Panels3D {
     });
 
     this._initFullScreenMapControls();
+    // Pre-build reusable Inventory DOM & Spark Pool once at boot to eliminate first-open spike on Low-Spec CPUs!
+    this._ensureInventoryDom();
+    this._ensureSparkPool();
   }
 
   private _worldTiles(): number {
@@ -974,7 +986,8 @@ export class Panels3D {
       const matchesCat = matchesCategory(def);
       const isRare = Boolean(!isLow && def && ['rare', 'epic', 'legendary'].includes(def.rarity.toLowerCase()));
 
-      const nextCellClass = `slot-box${def?.rarity ? ` rarity-${def.rarity.toLowerCase()}` : ''}${isRare ? ' rare-glint' : ''}${this.selectedInvSlot === i ? ' selected' : ''}${(!matchesRarity || !matchesCat) && slot ? ' dimmed' : ''}`;
+      const isLocked = Boolean(slot && this.lockedItemIds.has(slot.itemId));
+      const nextCellClass = `slot-box${def?.rarity ? ` rarity-${def.rarity.toLowerCase()}` : ''}${isRare ? ' rare-glint' : ''}${this.selectedInvSlot === i ? ' selected' : ''}${isLocked ? ' is-locked' : ''}${(!matchesRarity || !matchesCat) && slot ? ' dimmed' : ''}`;
       if (node.lastClass !== nextCellClass) {
         node.lastClass = nextCellClass;
         node.cell.className = nextCellClass;
@@ -1128,7 +1141,41 @@ export class Panels3D {
     px(61, 31, 2, 2, cls === 'mage' ? '#c084fc' : '#38bdf8');
     px(46, 30, 1, 1, '#ffffff'); px(60, 30, 1, 1, '#ffffff');
 
-    if (cls === 'knight' || armorId === 'iron_armor' || armorId === 'obsidian_armor') {
+    if (cls === 'engineer' && armorId !== 'obsidian_armor') {
+      px(34, 12, 44, 13, '#0b1120'); px(36, 14, 40, 9, '#b45309'); px(40, 10, 32, 6, '#f59e0b');
+      px(42, 18, 11, 7, '#0b1120'); px(44, 19, 7, 5, '#38bdf8'); px(45, 20, 3, 2, '#e0f2fe');
+      px(59, 18, 11, 7, '#0b1120'); px(61, 19, 7, 5, '#38bdf8'); px(62, 20, 3, 2, '#e0f2fe');
+      px(40, 44, 32, 9, '#92400e'); px(44, 46, 24, 5, '#d97706');
+    } else if (cls === 'necromancer' && armorId !== 'obsidian_armor') {
+      px(30, 8, 52, 22, '#0b1120'); px(32, 10, 48, 16, '#1e1b4b'); px(36, 12, 40, 8, '#3b0764');
+      px(48, 6, 16, 6, '#a855f7'); px(53, 8, 6, 4, '#22d3ee');
+      px(46, 30, 6, 6, '#a855f7'); px(60, 30, 6, 6, '#a855f7');
+    } else if (cls === 'dragoon' && armorId !== 'obsidian_armor') {
+      px(34, 10, 44, 15, '#0b1120'); px(36, 12, 40, 11, '#991b1b'); px(38, 13, 36, 4, '#dc2626');
+      px(24, 3, 12, 14, '#f97316'); px(26, 4, 6, 8, '#fde047');
+      px(76, 3, 12, 14, '#f97316'); px(80, 4, 6, 8, '#fde047');
+      px(50, 7, 12, 8, '#facc15');
+    } else if (cls === 'valkyrie' && armorId !== 'obsidian_armor') {
+      px(35, 11, 42, 14, '#0b1120'); px(37, 13, 38, 10, '#e0f2fe'); px(39, 14, 34, 4, '#ffffff');
+      px(20, 4, 16, 14, '#38bdf8'); px(24, 6, 10, 8, '#f0f9ff');
+      px(76, 4, 16, 14, '#38bdf8'); px(78, 6, 10, 8, '#f0f9ff');
+      px(51, 8, 10, 7, '#0284c7');
+    } else if (cls === 'samurai' && armorId !== 'obsidian_armor') {
+      px(18, 14, 76, 8, '#0b1120'); px(22, 15, 68, 6, '#b45309'); px(32, 10, 48, 6, '#f59e0b');
+      px(48, 7, 16, 6, '#fef08a'); px(38, 46, 36, 6, '#dc2626');
+    } else if (cls === 'paladin' && armorId !== 'obsidian_armor') {
+      px(36, 12, 40, 14, '#0b1120'); px(38, 14, 36, 10, '#f1f5f9'); px(40, 15, 32, 3, '#ffffff');
+      px(26, 7, 12, 12, '#fde047'); px(74, 7, 12, 12, '#fde047'); px(51, 6, 10, 9, '#38bdf8');
+    } else if (cls === 'tamer' && armorId !== 'obsidian_armor') {
+      px(34, 14, 44, 9, '#9d174d');
+      px(34, 4, 10, 12, '#f472b6'); px(37, 7, 4, 6, '#fdf2f8');
+      px(68, 4, 10, 12, '#f472b6'); px(71, 7, 4, 6, '#fdf2f8');
+      px(36, 46, 40, 6, '#22d3ee');
+    } else if (cls === 'alchemist' && armorId !== 'obsidian_armor') {
+      px(36, 13, 40, 11, '#581c87'); px(40, 10, 32, 5, '#9333ea');
+      px(43, 19, 10, 6, '#0b1120'); px(45, 20, 6, 4, '#4ade80');
+      px(59, 19, 10, 6, '#0b1120'); px(61, 20, 6, 4, '#4ade80');
+    } else if (cls === 'knight' || armorId === 'iron_armor' || armorId === 'obsidian_armor') {
       const helmCol = armorId === 'obsidian_armor' ? '#312e42' : '#64748b';
       px(36, 12, 40, 14, '#0b1120');
       px(38, 14, 36, 10, helmCol);
@@ -1444,22 +1491,84 @@ export class Panels3D {
           this.unequipSlot(equippedSlot);
         });
         actionsEl.appendChild(unBtn);
-      } else if (bagIndex !== null && (def.equipSlot || def.category === 'food' || def.category === 'potion' || def.buildingType || def.id === 'boss_summon_orb')) {
-        const actBtn = document.createElement('button');
-        actBtn.type = 'button';
-        actBtn.className = 'px-btn px-btn-primary px-btn-xs full-width';
-        actBtn.textContent = def.equipSlot
-          ? `⚔ EQUIP ${def.equipSlot.toUpperCase()}`
-          : def.buildingType
-            ? '🏰 PLACE BUILDING'
-            : `✨ USE ${def.name.toUpperCase()}`;
-        actBtn.addEventListener('click', () => {
-          if (def.equipSlot) this._flashPaperDoll();
-          this.useSlot(bagIndex);
+      } else if (bagIndex !== null) {
+        if (def.equipSlot || def.category === 'food' || def.category === 'potion' || def.buildingType || def.id === 'boss_summon_orb') {
+          const actBtn = document.createElement('button');
+          actBtn.type = 'button';
+          actBtn.className = 'px-btn px-btn-primary px-btn-xs';
+          actBtn.style.flex = '1';
+          actBtn.textContent = def.equipSlot
+            ? `⚔ EQUIP ${def.equipSlot.toUpperCase()}`
+            : def.buildingType
+              ? '🏰 PLACE BUILDING'
+              : `✨ USE ${def.name.toUpperCase()}`;
+          actBtn.addEventListener('click', () => {
+            if (def.equipSlot) this._flashPaperDoll();
+            this.useSlot(bagIndex);
+          });
+          actionsEl.appendChild(actBtn);
+        }
+        const locked = this.lockedItemIds.has(def.id);
+        const lockBtn = document.createElement('button');
+        lockBtn.type = 'button';
+        lockBtn.className = `px-btn px-btn-xs${locked ? ' px-btn-accent' : ''}`;
+        lockBtn.title = locked ? 'Buka kunci agar bisa dijual di Shop' : 'Kunci favorit agar tidak sengaja terjual di Shop';
+        lockBtn.textContent = locked ? '🔒 LOCKED' : '🔓 LOCK';
+        lockBtn.addEventListener('click', () => {
+          this._toggleItemLock(def.id);
+          this.audio.playSfx('ui_click');
+          this.renderInventory();
         });
-        actionsEl.appendChild(actBtn);
+        actionsEl.appendChild(lockBtn);
+
+        const slotObj = this.getState().inventory?.slots?.[bagIndex];
+        if (slotObj && slotObj.quantity >= 2) {
+          const splitBtn = document.createElement('button');
+          splitBtn.type = 'button';
+          splitBtn.className = 'px-btn px-btn-xs';
+          splitBtn.title = 'Split stack in half into next free slot';
+          splitBtn.textContent = '✂ SPLIT';
+          splitBtn.addEventListener('click', () => {
+            this.network.send('inventory:split', { slotIndex: bagIndex }).then((res) => {
+              if (res.ok) { this.audio.playSfx('ui_click'); this.toast(res.message, 'info'); }
+              else this.toast(res.error || 'Could not split stack.', 'error');
+            });
+          });
+          actionsEl.appendChild(splitBtn);
+        }
+
+        const dropBtn = document.createElement('button');
+        dropBtn.type = 'button';
+        dropBtn.className = 'px-btn px-btn-danger px-btn-xs';
+        dropBtn.title = 'Drop 1 item onto the ground';
+        dropBtn.textContent = '🗑 DROP';
+        dropBtn.addEventListener('click', () => {
+          this.network.send('inventory:drop', { slotIndex: bagIndex, dropAll: false }).then((res) => {
+            if (res.ok) { this.audio.playSfx('ui_click'); this.toast(res.message, 'info'); }
+            else this.toast(res.error || 'Could not drop item.', 'error');
+          });
+        });
+        actionsEl.appendChild(dropBtn);
       }
     }
+  }
+
+  private _loadLockedItems(): string[] {
+    try {
+      const raw = localStorage.getItem('pw_locked_items');
+      const parsed = raw ? JSON.parse(raw) : [];
+      return Array.isArray(parsed) ? parsed.filter((v): v is string => typeof v === 'string') : [];
+    } catch {
+      return [];
+    }
+  }
+
+  private _toggleItemLock(itemId: string): void {
+    if (this.lockedItemIds.has(itemId)) this.lockedItemIds.delete(itemId);
+    else this.lockedItemIds.add(itemId);
+    try {
+      localStorage.setItem('pw_locked_items', JSON.stringify([...this.lockedItemIds]));
+    } catch {}
   }
 
   // === CRAFTING ===
@@ -1495,12 +1604,12 @@ export class Panels3D {
         .map(([k, req]) => {
           const have = countOwned(k);
           if (have < req) canCraft = false;
-          return `<span class="ing-tag ${have >= req ? 'ing-ok' : 'ing-miss'}">${catalog.items[k]?.name || k} ${have}/${req}</span>`;
+          return `<span class="ing-tag ${have >= req ? 'ing-ok' : 'ing-miss'}">${have >= req ? '✓' : '✖'} ${catalog.items[k]?.name || k} ${have}/${req}</span>`;
         })
         .join('');
 
       const row = document.createElement('div');
-      row.className = 'recipe-row';
+      row.className = `recipe-row${canCraft ? ' craft-ready' : ' craft-locked'}`;
       let craftQty = 1;
       const maxCraftable = Math.max(
         1,
@@ -1509,12 +1618,13 @@ export class Panels3D {
           ...Object.entries(r.ingredients).map(([k, req]) => Math.floor(countOwned(k) / Math.max(1, req)))
         )
       );
+      const rarityCol = RARITY_COLORS[out.rarity] || '#e2e8f0';
       row.innerHTML = `
         <div class="recipe-left">
-          ${icons[out.id] ? `<img src="${icons[out.id]}" alt="${out.id}"/>` : ''}
+          <div class="craft-icon-frame" style="border-color:${rarityCol}">${icons[out.id] ? `<img src="${icons[out.id]}" alt="${out.id}"/>` : ''}</div>
           <div>
-            <div><strong>${out.name}</strong> ${r.outputQty > 1 ? `x${r.outputQty}` : ''}</div>
-            <div style="margin-top:2px">${ingHtml}</div>
+            <div><strong style="color:${rarityCol}">${out.name}</strong> ${r.outputQty > 1 ? `<span class="craft-qty-pill">×${r.outputQty}</span>` : ''}</div>
+            <div class="craft-ing-row">${ingHtml}</div>
           </div>
         </div>
         <div class="stepper-row">
@@ -1523,7 +1633,7 @@ export class Panels3D {
             <span class="stepper-val">1</span>
             <button type="button" class="stepper-btn" data-step="1">+</button>
           </div>
-          <button type="button" class="px-btn px-btn-sm craft-go-btn ${canCraft ? 'px-btn-primary' : ''}" ${canCraft ? '' : 'disabled'}>CRAFT</button>
+          <button type="button" class="px-btn px-btn-sm craft-go-btn ${canCraft ? 'px-btn-primary' : ''}" ${canCraft ? '' : 'disabled'}>⚒ CRAFT</button>
         </div>
       `;
       const valEl = row.querySelector('.stepper-val')!;
@@ -1557,7 +1667,72 @@ export class Panels3D {
     }
   }
 
-  // === WILDERNESS MERCHANT SHOP (+ TOKO & QUANTITY STEPPER) ===
+  private _rollGoldBadge(el: HTMLElement, nextGold: number): void {
+    if (this.goldRollTimer !== null) {
+      window.clearInterval(this.goldRollTimer);
+      this.goldRollTimer = null;
+    }
+    const prev = this.lastShopGold;
+    this.lastShopGold = nextGold;
+    if (prev === null || prev === nextGold || this.perfPreset === 'low' || document.body.classList.contains('reduced-motion')) {
+      el.textContent = `🪙 ${nextGold} Gold Ore`;
+      return;
+    }
+    let step = 0;
+    const totalSteps = 6;
+    el.classList.add('gold-rolling');
+    this.goldRollTimer = window.setInterval(() => {
+      step++;
+      const val = Math.round(prev + ((nextGold - prev) * step) / totalSteps);
+      el.textContent = `🪙 ${val} Gold Ore`;
+      if (step >= totalSteps) {
+        if (this.goldRollTimer !== null) window.clearInterval(this.goldRollTimer);
+        this.goldRollTimer = null;
+        el.classList.remove('gold-rolling');
+      }
+    }, 45);
+  }
+
+  private _spawnShopFloatText(anchorEl: HTMLElement, text: string, kind: 'ok' | 'err'): void {
+    if (this.perfPreset === 'low') return;
+    const rect = anchorEl.getBoundingClientRect();
+    const el = document.createElement('span');
+    el.className = `shop-float-txt ${kind}`;
+    el.textContent = text;
+    el.style.left = `${Math.round(rect.left + rect.width / 2)}px`;
+    el.style.top = `${Math.round(rect.top + 8)}px`;
+    document.body.appendChild(el);
+    window.setTimeout(() => el.remove(), 560);
+  }
+
+  private _playShopSuccessFx(row: HTMLElement, label: string): void {
+    if (this.perfPreset === 'low' || document.body.classList.contains('reduced-motion')) return;
+    const flash = document.createElement('span');
+    flash.className = 'shop-flash-2f';
+    row.appendChild(flash);
+    window.setTimeout(() => flash.remove(), 55);
+    this._burstSlotVfx(row);
+    this._spawnShopFloatText(row, label, 'ok');
+  }
+
+  private _playShopFailFx(row: HTMLElement, warnText: string): void {
+    const priceEl = row.querySelector<HTMLElement>('.shop-price-txt');
+    if (this.perfPreset !== 'low' && !document.body.classList.contains('reduced-motion')) {
+      row.classList.remove('shop-shake-4px');
+      void row.offsetWidth;
+      row.classList.add('shop-shake-4px');
+      window.setTimeout(() => row.classList.remove('shop-shake-4px'), 240);
+      if (priceEl) {
+        priceEl.classList.remove('shop-price-blink-err');
+        void priceEl.offsetWidth;
+        priceEl.classList.add('shop-price-blink-err');
+        window.setTimeout(() => priceEl.classList.remove('shop-price-blink-err'), 420);
+      }
+      this._spawnShopFloatText(row, warnText, 'err');
+    }
+  }
+
+  // === WILDERNESS MERCHANT SHOP (+ TOKO, ROLLING GOLD, JUICY 128-BIT FX & QUANTITY STEPPER) ===
   renderShop(): void {
     const catalog = this.network.catalog;
     const list = document.getElementById('shop-list');
@@ -1568,24 +1743,37 @@ export class Panels3D {
     const slots = this.getState().inventory?.slots || [];
     const countOwned = (id: string) => slots.reduce((sum, s) => sum + (s && s.itemId === id ? s.quantity : 0), 0);
     const goldOwned = countOwned('gold_ore');
-    if (goldBadge) goldBadge.textContent = `🪙 ${goldOwned} Gold Ore`;
+    if (goldBadge) this._rollGoldBadge(goldBadge, goldOwned);
 
     const buyOffers: Array<{ itemId: string; price: number }> = [
       { itemId: 'healing_potion', price: 2 },
+      { itemId: 'stamina_tonic', price: 2 },
+      { itemId: 'antidote_elixir', price: 2 },
+      { itemId: 'herb_bread', price: 1 },
+      { itemId: 'starlight_tea', price: 2 },
       { itemId: 'cooked_meat', price: 1 },
       { itemId: 'water_flask', price: 1 },
       { itemId: 'iron_ore', price: 2 },
       { itemId: 'crystal', price: 4 },
       { itemId: 'iron_sword', price: 6 },
       { itemId: 'iron_armor', price: 8 },
+      { itemId: 'mythril_sword', price: 12 },
       { itemId: 'boss_summon_orb', price: 10 }
     ];
     const sellOffers: Array<{ itemId: string; per: number; gold: number }> = [
       { itemId: 'wood', per: 5, gold: 1 },
       { itemId: 'stone', per: 5, gold: 1 },
+      { itemId: 'copper_ore', per: 3, gold: 1 },
+      { itemId: 'silver_ore', per: 2, gold: 1 },
       { itemId: 'slime_gel', per: 2, gold: 1 },
       { itemId: 'iron_ore', per: 2, gold: 1 },
-      { itemId: 'crystal', per: 1, gold: 2 }
+      { itemId: 'moonpetal', per: 2, gold: 1 },
+      { itemId: 'glowcap', per: 2, gold: 1 },
+      { itemId: 'crystal', per: 1, gold: 2 },
+      { itemId: 'mythril_ore', per: 1, gold: 2 },
+      { itemId: 'obsidian_shard', per: 1, gold: 2 },
+      { itemId: 'amethyst', per: 1, gold: 3 },
+      { itemId: 'ruby_gem', per: 1, gold: 4 }
     ];
 
     list.innerHTML = '';
@@ -1595,15 +1783,14 @@ export class Panels3D {
         if (!def) continue;
         let qty = 1;
         const row = document.createElement('div');
-        row.className = 'recipe-row';
+        row.className = 'recipe-row shop-card-row';
         const renderRowState = () => {
           const total = offer.price * qty;
           const ok = goldOwned >= total;
           const btn = row.querySelector<HTMLButtonElement>('.shop-act-btn')!;
           const priceEl = row.querySelector('.shop-price-txt')!;
           priceEl.innerHTML = `<span class="ing-tag ${ok ? 'ing-ok' : 'ing-miss'}">🪙 ${total} Gold Ore</span> <span class="muted-text">(Owned: ${countOwned(offer.itemId)})</span>`;
-          btn.disabled = !ok;
-          btn.className = `px-btn px-btn-sm shop-act-btn ${ok ? 'px-btn-primary' : ''}`;
+          btn.className = `px-btn px-btn-sm shop-act-btn ${ok ? 'px-btn-primary' : 'shop-short-btn'}`;
           row.querySelector('.stepper-val')!.textContent = String(qty);
         };
         row.innerHTML = `
@@ -1630,13 +1817,26 @@ export class Panels3D {
             renderRowState();
           });
         });
-        row.querySelector('.shop-act-btn')!.addEventListener('click', () => {
+        const actBtn = row.querySelector<HTMLButtonElement>('.shop-act-btn')!;
+        actBtn.addEventListener('click', () => {
+          const total = offer.price * qty;
+          actBtn.classList.add('btn-pressed-4px');
+          window.setTimeout(() => actBtn.classList.remove('btn-pressed-4px'), 100);
+          if (goldOwned < total) {
+            this.audio.playSfx('hurt');
+            this._playShopFailFx(row, 'GOLD KURANG!');
+            this.toast(`Butuh ${total} Gold Ore (punya ${goldOwned}).`, 'error');
+            return;
+          }
           this.network.send('shop:trade', { mode: 'buy', itemId: offer.itemId, qty }).then((res) => {
             if (res.ok) {
               this.audio.playSfx('loot');
+              this._playShopSuccessFx(row, `-${total} 🪙`);
               this.toast(res.message, 'success');
-              this.renderShop();
+              window.setTimeout(() => this.renderShop(), 130);
             } else {
+              this.audio.playSfx('hurt');
+              this._playShopFailFx(row, 'GAGAL!');
               this.toast(res.error || 'Trade failed.', 'error');
             }
           });
@@ -1649,17 +1849,19 @@ export class Panels3D {
         if (!def) continue;
         let qty = 1;
         const owned = countOwned(offer.itemId);
+        const isLocked = this.lockedItemIds.has(offer.itemId);
         const row = document.createElement('div');
-        row.className = 'recipe-row';
+        row.className = 'recipe-row shop-card-row';
         const renderRowState = () => {
           const need = offer.per * qty;
           const gain = offer.gold * qty;
-          const ok = owned >= need;
+          const ok = !isLocked && owned >= need;
           const btn = row.querySelector<HTMLButtonElement>('.shop-act-btn')!;
-          row.querySelector('.shop-price-txt')!.innerHTML =
-            `<span class="ing-tag ${ok ? 'ing-ok' : 'ing-miss'}">Sell ${need}× (${owned} owned)</span> → <strong style="color:#fde047">+${gain} 🪙 Gold</strong>`;
-          btn.disabled = !ok;
-          btn.className = `px-btn px-btn-sm shop-act-btn ${ok ? 'px-btn-accent' : ''}`;
+          row.querySelector('.shop-price-txt')!.innerHTML = isLocked
+            ? `<span class="ing-tag ing-miss">🔒 TERKUNCI DI INVENTORY</span>`
+            : `<span class="ing-tag ${ok ? 'ing-ok' : 'ing-miss'}">Sell ${need}× (${owned} owned)</span> → <strong style="color:#fde047">+${gain} 🪙 Gold</strong>`;
+          btn.textContent = isLocked ? '🔒' : 'SELL';
+          btn.className = `px-btn px-btn-sm shop-act-btn ${ok ? 'px-btn-accent' : 'shop-short-btn'}`;
           row.querySelector('.stepper-val')!.textContent = String(qty);
         };
         row.innerHTML = `
@@ -1686,13 +1888,33 @@ export class Panels3D {
             renderRowState();
           });
         });
-        row.querySelector('.shop-act-btn')!.addEventListener('click', () => {
+        const actBtn = row.querySelector<HTMLButtonElement>('.shop-act-btn')!;
+        actBtn.addEventListener('click', () => {
+          const need = offer.per * qty;
+          const gain = offer.gold * qty;
+          actBtn.classList.add('btn-pressed-4px');
+          window.setTimeout(() => actBtn.classList.remove('btn-pressed-4px'), 100);
+          if (isLocked) {
+            this.audio.playSfx('hurt');
+            this._playShopFailFx(row, 'TERKUNCI 🔒');
+            this.toast(`${def.name} dikunci favorit — buka kunci di Inventory [I] dulu.`, 'warning');
+            return;
+          }
+          if (owned < need) {
+            this.audio.playSfx('hurt');
+            this._playShopFailFx(row, 'BAHAN KURANG!');
+            this.toast(`Butuh ${need}× ${def.name} (punya ${owned}).`, 'error');
+            return;
+          }
           this.network.send('shop:trade', { mode: 'sell', itemId: offer.itemId, qty }).then((res) => {
             if (res.ok) {
               this.audio.playSfx('loot');
+              this._playShopSuccessFx(row, `+${gain} 🪙`);
               this.toast(res.message, 'success');
-              this.renderShop();
+              window.setTimeout(() => this.renderShop(), 130);
             } else {
+              this.audio.playSfx('hurt');
+              this._playShopFailFx(row, 'GAGAL!');
               this.toast(res.error || 'Trade failed.', 'error');
             }
           });
@@ -1714,13 +1936,14 @@ export class Panels3D {
 
     for (const def of Object.values(catalog.buildings)) {
       const costStr = Object.entries(def.cost).map(([k, v]) => `${catalog.items[k]?.name || k}: ${v}`).join(', ');
+      const elClass = def.isTower ? ` tower-card-${def.id.replace('_tower', '')}` : '';
       const card = document.createElement('div');
-      card.className = 'build-card';
+      card.className = `build-card${elClass}`;
       card.innerHTML = `
-        <div class="build-card-head">${icons[def.id] ? `<img src="${icons[def.id]}" alt="${def.id}"/>` : ''}<span>${def.name}</span></div>
+        <div class="build-card-head">${icons[def.id] ? `<img src="${icons[def.id]}" alt="${def.id}"/>` : ''}<span>${def.name}</span>${def.isTower ? `<span class="tower-mini-lv">LV.1–${def.maxLevel || 10}</span>` : ''}</div>
         <div class="muted-text" style="margin:2px 0 4px">${def.description}</div>
-        ${def.isTower ? `<div style="color:#7dd3fc">DMG ${def.damage} • RNG ${def.range}</div>` : `<div style="color:#86efac">HP ${def.maxHp}</div>`}
-        <div style="color:#fde047;margin-top:3px">${costStr}</div>
+        ${def.isTower ? `<div style="color:#7dd3fc">⚔ DMG ${def.damage} • 🎯 RNG ${def.range}</div>` : `<div style="color:#86efac">🛡 HP ${def.maxHp}</div>`}
+        <div style="color:#fde047;margin-top:3px;font-size:10.5px">${costStr}</div>
       `;
       card.addEventListener('click', () => {
         this.closeAllModals();
@@ -1728,6 +1951,122 @@ export class Panels3D {
       });
       if (def.isTower) tGrid.appendChild(card);
       else sGrid.appendChild(card);
+    }
+    this.setBuildTab(this.activeBuildTab);
+  }
+
+  public setBuildTab(tab: 'palette' | 'command'): void {
+    this.activeBuildTab = tab;
+    document.querySelectorAll<HTMLElement>('[data-build-tab]').forEach((b) => {
+      b.classList.toggle('active', b.dataset.buildTab === tab);
+    });
+    document.getElementById('build-palette-view')?.classList.toggle('hidden', tab !== 'palette');
+    document.getElementById('build-command-view')?.classList.toggle('hidden', tab !== 'command');
+    if (tab === 'command') this.renderBaseCommand();
+  }
+
+  public renderBaseCommand(): void {
+    const world = this.getWorld();
+    const listEl = document.getElementById('base-damaged-list');
+    const kpisEl = document.getElementById('base-cmd-kpis');
+    if (!world || !listEl || !kpisEl) return;
+
+    const all = Array.from(world.buildings.values()).map((vb) => vb.data);
+    let totalHp = 0;
+    let totalMaxHp = 0;
+    let towers = 0;
+    let walls = 0;
+    let utility = 0;
+    let totalKills = 0;
+
+    for (const b of all) {
+      totalHp += Math.max(0, b.hp || 0);
+      totalMaxHp += Math.max(1, b.maxHp || 1);
+      if (b.isTower) {
+        towers++;
+        totalKills += b.kills || 0;
+      } else if (b.type.includes('wall') || b.type === 'gate') {
+        walls++;
+      } else {
+        utility++;
+      }
+    }
+
+    const integrityPct = totalMaxHp > 0 ? Math.round((totalHp / totalMaxHp) * 100) : 100;
+    const pctEl = document.getElementById('base-integrity-pct');
+    const fillEl = document.getElementById('base-integrity-fill');
+    const txtEl = document.getElementById('base-integrity-txt');
+    if (pctEl) pctEl.textContent = `${integrityPct}%`;
+    if (fillEl) {
+      fillEl.style.width = `${integrityPct}%`;
+      fillEl.className = `bar-fill ${integrityPct < 45 ? 'hp' : integrityPct < 80 ? 'hunger' : 'stamina'}`;
+    }
+    if (txtEl) txtEl.textContent = all.length ? `${Math.round(totalHp)} / ${Math.round(totalMaxHp)} HP` : 'Belum ada struktur';
+
+    kpisEl.innerHTML = `
+      <div class="base-kpi-card"><span>TOWERS</span><strong style="color:#38bdf8">${towers}</strong></div>
+      <div class="base-kpi-card"><span>WALLS / GATES</span><strong style="color:#86efac">${walls}</strong></div>
+      <div class="base-kpi-card"><span>UTILITY / CHEST</span><strong style="color:#fde047">${utility}</strong></div>
+      <div class="base-kpi-card"><span>TOWER KILLS</span><strong style="color:#fb7185">${totalKills}</strong></div>
+    `;
+
+    const sorted = [...all].sort((a, b) => (a.hp / Math.max(1, a.maxHp)) - (b.hp / Math.max(1, b.maxHp)));
+    listEl.innerHTML = '';
+    if (!sorted.length) {
+      listEl.innerHTML = '<p class="muted-text" style="text-align:center">Belum ada benteng atau tower. Buka tab <strong>Build &amp; Towers</strong> untuk mulai membangun!</p>';
+      return;
+    }
+
+    for (const b of sorted.slice(0, 24)) {
+      const dmgd = b.hp < b.maxHp;
+      const pct = Math.round((b.hp / Math.max(1, b.maxHp)) * 100);
+      const row = document.createElement('div');
+      row.className = `base-struct-row${dmgd ? ' damaged' : ''}`;
+      row.innerHTML = `
+        <div>
+          <strong>${b.isTower ? '🗼' : '🧱'} ${escapeHtml(b.name)} (Lv.${b.level || 1})</strong>
+          <div class="muted-text" style="font-size:10px">HP ${Math.round(b.hp)}/${b.maxHp} (${pct}%)${b.isTower ? ` • Kills ${b.kills || 0}` : ''}</div>
+        </div>
+        <div class="inline-btns">
+          ${dmgd ? `<button type="button" class="px-btn px-btn-accent px-btn-xs" data-cmd-rep="${b.uid}">🔧 REPAIR</button>` : ''}
+          <button type="button" class="px-btn px-btn-xs" data-cmd-ins="${b.uid}">INSPECT</button>
+        </div>
+      `;
+      row.querySelector(`[data-cmd-rep="${b.uid}"]`)?.addEventListener('click', async () => {
+        const res = await this.network.send('building:repair', { uid: b.uid });
+        if (res.ok) { this.audio.playSfx('build'); this.toast(res.message, 'success'); this.renderBaseCommand(); }
+        else this.toast(res.error || 'Move closer or need materials.', 'error');
+      });
+      row.querySelector(`[data-cmd-ins="${b.uid}"]`)?.addEventListener('click', () => {
+        this.openInspect(b);
+      });
+      listEl.appendChild(row);
+    }
+  }
+
+  public async repairDamagedNearby(): Promise<void> {
+    const world = this.getWorld();
+    if (!world) return;
+    const damaged = Array.from(world.buildings.values())
+      .map((vb) => vb.data)
+      .filter((b) => b.hp < b.maxHp);
+    if (!damaged.length) {
+      this.toast('Seluruh struktur markas dalam kondisi 100% utuh!', 'info');
+      return;
+    }
+    let repaired = 0;
+    let lastErr = '';
+    for (const b of damaged.slice(0, 12)) {
+      const res = await this.network.send('building:repair', { uid: b.uid });
+      if (res.ok) repaired++;
+      else if (res.error) lastErr = res.error;
+    }
+    if (repaired > 0) {
+      this.audio.playSfx('build');
+      this.toast(`Berhasil memperbaiki ${repaired} struktur markas!`, 'success');
+      this.renderBaseCommand();
+    } else {
+      this.toast(lastErr || 'Dekati struktur yang rusak atau siapkan 2 Wood/Stone.', 'warning');
     }
   }
 
@@ -1750,31 +2089,135 @@ export class Panels3D {
     const def = this.network.catalog?.buildings?.[b.type];
     const items = this.network.catalog?.items || {};
     const maxLv = def?.maxLevel || 5;
-    document.getElementById('inspect-title')!.textContent = `${b.name} (Lv.${b.level}/${maxLv})`;
+    const lv = Math.max(1, b.level || 1);
+    const tierIdx = lv >= 9 ? 4 : lv >= 7 ? 3 : lv >= 5 ? 2 : lv >= 3 ? 1 : 0;
+    const tierLabels = ['TIER I • FRONTIER', 'TIER II • BASTION', 'TIER III • CITADEL', 'TIER IV • MASTERWORK', 'TIER V • MYTHIC APEX'];
+    const evoName = b.isTower && def?.evolutionNames?.[tierIdx] ? def.evolutionNames[tierIdx] : b.name;
+    document.getElementById('inspect-title')!.textContent = `${lv >= 10 ? '👑 ' : ''}${evoName} (Lv.${lv}/${maxLv})`;
 
-    const nextCost: string[] = [];
-    for (const [k, v] of Object.entries(def?.upgradeCost || def?.cost || {})) {
-      nextCost.push(`${items[k]?.name || k} x${Math.ceil(v * (1 + (b.level - 1) * 0.5))}`);
+    const slots = this.getState().inventory?.slots || [];
+    const countOwned = (id: string) => slots.reduce((sum, s) => sum + (s && s.itemId === id ? s.quantity : 0), 0);
+
+    // Authoritative upgrade cost from server (fallback mirrors BuildingSystem.computeUpgradeCost)
+    let costMap: Record<string, number> | null = b.nextUpgradeCost ?? null;
+    if (!costMap && lv < maxLv && def) {
+      costMap = {};
+      const mult = 1 + (lv - 1) * 0.45;
+      for (const [k, v] of Object.entries(def.upgradeCost || def.cost || {})) {
+        costMap[k] = Math.ceil(v * mult);
+      }
+      if (def.isTower) {
+        if (lv >= 4) {
+          const mid = (lv - 3) * 2;
+          costMap.gold_ore = Math.max(costMap.gold_ore || 0, mid);
+          costMap.crystal = Math.max(costMap.crystal || 0, mid);
+        }
+        if (lv >= 7) {
+          const hi = (lv - 6) * 2;
+          costMap.mythril_ore = (costMap.mythril_ore || 0) + hi;
+          costMap.obsidian_shard = (costMap.obsidian_shard || 0) + hi;
+        }
+        if (lv === 9) costMap.rare_material = (costMap.rare_material || 0) + 1;
+      }
+    }
+
+    let canAfford = lv < maxLv;
+    const costPills = costMap
+      ? Object.entries(costMap)
+          .map(([k, req]) => {
+            const have = countOwned(k);
+            if (have < req) canAfford = false;
+            return `<span class="ing-tag ${have >= req ? 'ing-ok' : 'ing-miss'}">${items[k]?.name || k} ${have}/${req}</span>`;
+          })
+          .join(' ')
+      : '<span class="ing-tag ing-ok">👑 MAX LEVEL REACHED</span>';
+
+    const calcTowerStats = (level: number) => {
+      if (!def) return { dmg: 0, rng: 0, spd: 1, splash: 0, slow: 0, burn: 0, chain: 1 };
+      let dmg = Math.round((def.damage || 10) * (1 + (level - 1) * 0.30));
+      const rng = Math.round((def.range || 200) * (1 + (level - 1) * 0.06));
+      let rateMs = Math.max(240, Math.round((def.fireRateMs || 1000) * Math.pow(0.93, level - 1)));
+      let splash = def.splashRadius ? Math.round(def.splashRadius * (1 + (level - 1) * 0.06)) : 0;
+      let slow = Math.round((def.slowFactor || 0) * 100);
+      let burn = def.burnDps ? Math.round(def.burnDps * (1 + (level - 1) * 0.25)) : 0;
+      let chain = def.chainCount ? def.chainCount + Math.floor((level - 1) / 3) : 1;
+      if (level >= 5) {
+        if (b.type === 'archer_tower') rateMs = Math.max(220, Math.round(rateMs * 0.88));
+        else if (b.type === 'cannon_tower' || b.type === 'fire_tower') splash = Math.round(splash * 1.15);
+        else if (b.type === 'ice_tower') slow = Math.max(slow, 55);
+        else if (b.type === 'tesla_tower') chain += 1;
+      }
+      if (level >= 10) {
+        if (b.type === 'cannon_tower') { dmg = Math.round(dmg * 1.2); splash = Math.round(splash * 1.35); }
+        else if (b.type === 'ice_tower') { slow = 65; splash = 56; }
+        else if (b.type === 'fire_tower') { burn = Math.round(burn * 2.0); splash = Math.round(splash * 1.25); }
+        else if (b.type === 'tesla_tower') chain = Math.max(chain, 6);
+      }
+      return { dmg, rng, spd: Number((rateMs / 1000).toFixed(2)), splash, slow, burn, chain };
+    };
+
+    let towerHtml = '';
+    if (b.isTower && def) {
+      const cur = calcTowerStats(lv);
+      const nxt = lv < maxLv ? calcTowerStats(lv + 1) : null;
+      const hpGain = Math.round(def.maxHp * (lv + 1 >= 8 ? 0.42 : 0.32));
+      const pips = Array.from({ length: maxLv }, (_, idx) => {
+        const step = idx + 1;
+        const filled = step <= lv ? ' filled' : '';
+        const mile = step === 5 || step === 10 ? ' milestone' : '';
+        return `<span class="tower-pip${filled}${mile}" title="Lv.${step}${step === 5 ? ' Evolution' : step === 10 ? ' Apex Paragon' : ''}"></span>`;
+      }).join('');
+
+      const diffRow = (lbl: string, val: string, nextVal?: string) =>
+        `<div class="tower-stat-cell"><span>${lbl}</span><strong>${val}${nextVal && nextVal !== val ? ` <em class="cmp-up">→ ${nextVal}</em>` : ''}</strong></div>`;
+
+      const extraRows: string[] = [];
+      if (cur.splash || nxt?.splash) extraRows.push(diffRow('SPLASH', `${cur.splash}px`, nxt ? `${nxt.splash}px` : undefined));
+      if (cur.slow || nxt?.slow) extraRows.push(diffRow('SLOW', `${cur.slow}%`, nxt ? `${nxt.slow}%` : undefined));
+      if (cur.burn || nxt?.burn) extraRows.push(diffRow('BURN', `${cur.burn}/s`, nxt ? `${nxt.burn}/s` : undefined));
+      if (def.chainCount) extraRows.push(diffRow('CHAINS', `${cur.chain}x`, nxt ? `${nxt.chain}x` : undefined));
+
+      const milestoneText =
+        lv >= 10
+          ? `👑 <strong>APEX PARAGON AKTIF:</strong> ${def.apexSkill || 'Max Power!'}`
+          : lv < 5
+          ? `⚡ <strong>Evolusi Lv.5 (${def.evolutionNames?.[2] || 'Citadel'}):</strong> Upgrade siluet senjata 3D & bonus kekuatan besar!`
+          : `👑 <strong>Evolusi Puncak Lv.10 (${def.evolutionNames?.[4] || 'Apex'}):</strong> ${def.apexSkill || 'Mythic Halo & Apex Skill!'}`;
+
+      towerHtml = `
+        <div class="tower-evo-head">
+          <span class="tower-tier-badge tier-${tierIdx + 1}">${tierLabels[tierIdx]}</span>
+          <span class="muted-text">Kills: <strong style="color:#fde047">${b.kills || 0}</strong></span>
+        </div>
+        <div class="tower-pips">${pips}</div>
+        <div class="tower-stat-diff">
+          ${diffRow('HP', `${b.maxHp}`, nxt ? `${b.maxHp + hpGain}` : undefined)}
+          ${diffRow('DMG', `${cur.dmg}`, nxt ? `${nxt.dmg}` : undefined)}
+          ${diffRow('RNG', `${cur.rng}`, nxt ? `${nxt.rng}` : undefined)}
+          ${diffRow('RELOAD', `${cur.spd}s`, nxt ? `${nxt.spd}s` : undefined)}
+          ${extraRows.join('')}
+        </div>
+        <div class="tower-milestone-box${lv >= 10 ? ' apex' : ''}">${milestoneText}</div>
+        <label style="display:block;margin:8px 0">Target Selection
+          <select id="inspect-target-mode">
+            <option value="nearest" ${b.targetMode === 'nearest' ? 'selected' : ''}>Nearest Monster</option>
+            <option value="lowest_hp" ${b.targetMode === 'lowest_hp' ? 'selected' : ''}>Lowest HP</option>
+            <option value="strongest" ${b.targetMode === 'strongest' ? 'selected' : ''}>Strongest / Boss</option>
+          </select>
+        </label>
+      `;
     }
 
     const body = document.getElementById('inspect-body')!;
     body.innerHTML = `
-      <p><strong>HP:</strong> ${b.hp}/${b.maxHp} • <strong>Owner:</strong> ${b.ownerName || 'Survivor'}</p>
-      ${
-        b.isTower && def
-          ? `<p><strong>Damage:</strong> ${Math.round((def.damage || 10) * (1 + (b.level - 1) * 0.35))} • <strong>Kills:</strong> ${b.kills || 0}</p>
-             <label>Target Selection
-               <select id="inspect-target-mode">
-                 <option value="nearest" ${b.targetMode === 'nearest' ? 'selected' : ''}>Nearest Monster</option>
-                 <option value="lowest_hp" ${b.targetMode === 'lowest_hp' ? 'selected' : ''}>Lowest HP</option>
-                 <option value="strongest" ${b.targetMode === 'strongest' ? 'selected' : ''}>Strongest / Boss</option>
-               </select>
-             </label>`
-          : ''
-      }
-      <p class="muted-text">Upgrade Cost: ${b.level >= maxLv ? 'MAX LEVEL' : nextCost.join(', ')}</p>
-      <div class="inline-btns" style="margin-bottom:12px">
-        <button id="btn-bld-upgrade" class="px-btn px-btn-primary px-btn-sm" ${b.level >= maxLv ? 'disabled' : ''}>⬆ UPGRADE</button>
+      <p style="margin:0 0 8px"><strong>HP:</strong> ${b.hp}/${b.maxHp} • <strong>Owner:</strong> ${escapeHtml(b.ownerName || 'Survivor')}</p>
+      ${towerHtml}
+      <div style="margin:8px 0">
+        <div class="muted-text" style="margin-bottom:4px">Upgrade Cost (Lv.${lv} → ${lv >= maxLv ? 'MAX' : `Lv.${lv + 1}`}):</div>
+        <div style="display:flex;flex-wrap:wrap;gap:4px">${costPills}</div>
+      </div>
+      <div class="inline-btns" style="margin:10px 0 12px">
+        <button id="btn-bld-upgrade" class="px-btn ${canAfford ? 'px-btn-primary' : ''} px-btn-sm" ${lv >= maxLv ? 'disabled' : ''}>${lv >= maxLv ? '👑 MAX LV' : lv === 4 ? '⚡ EVOLVE LV.5' : lv === 9 ? '👑 ASCEND LV.10' : `⬆ UPGRADE LV.${lv + 1}`}</button>
         <button id="btn-bld-repair" class="px-btn px-btn-accent px-btn-sm" ${b.hp >= b.maxHp ? 'disabled' : ''}>🔧 REPAIR</button>
         <button id="btn-bld-demolish" class="px-btn px-btn-danger px-btn-sm">✖ DEMOLISH</button>
       </div>
@@ -1822,17 +2265,23 @@ export class Panels3D {
         box.className = 'slot-box';
         if (s) {
           box.innerHTML = `${icons[s.itemId] ? `<img src="${icons[s.itemId]}"/>` : ''}<span class="slot-qty">${s.quantity}</span>`;
-          box.addEventListener('click', () => this.network.send('storage:transfer', { buildingUid: b.uid, direction: 'withdraw', slotIndex: idx, quantity: s.quantity }));
+          box.addEventListener('click', () => {
+            this.network.send('storage:transfer', { buildingUid: b.uid, direction: 'withdraw', slotIndex: idx, quantity: s.quantity })
+              .then((res) => { if (!res.ok) this.toast(res.error || 'Transfer failed.', 'error'); });
+          });
         }
         cGrid.appendChild(box);
       });
       const bGrid = wrap.querySelector('#chest-bag')!;
-      (this.getState().inventory?.slots || []).slice(0, 16).forEach((s, idx) => {
+      (this.getState().inventory?.slots || []).forEach((s, idx) => {
         const box = document.createElement('div');
         box.className = 'slot-box';
         if (s) {
           box.innerHTML = `${icons[s.itemId] ? `<img src="${icons[s.itemId]}"/>` : ''}<span class="slot-qty">${s.quantity}</span>`;
-          box.addEventListener('click', () => this.network.send('storage:transfer', { buildingUid: b.uid, direction: 'deposit', slotIndex: idx, quantity: s.quantity }));
+          box.addEventListener('click', () => {
+            this.network.send('storage:transfer', { buildingUid: b.uid, direction: 'deposit', slotIndex: idx, quantity: s.quantity })
+              .then((res) => { if (!res.ok) this.toast(res.error || 'Transfer failed.', 'error'); });
+          });
         }
         bGrid.appendChild(box);
       });
@@ -1847,19 +2296,24 @@ export class Panels3D {
     qList.innerHTML = '';
 
     for (const q of quests) {
-      const rewardStr = [`${q.rewardXp} XP`, ...Object.entries(q.rewardItems || {}).map(([k, v]) => `${v}x ${items[k]?.name || k}`)].join(', ');
+      const rewardStr = [`${q.rewardXp} XP`, ...Object.entries(q.rewardItems || {}).map(([k, v]) => `${v}× ${items[k]?.name || k}`)].join(' • ');
+      const pct = Math.max(0, Math.min(100, Math.round((q.progress / Math.max(1, q.targetCount)) * 100)));
       const card = document.createElement('div');
-      card.className = `quest-card${q.completed ? ' done' : ''}`;
+      card.className = `quest-card${q.completed ? ' done' : ''}${q.claimed ? ' claimed' : ''}`;
       card.innerHTML = `
-        <div>
-          <strong>${q.title}</strong> (${q.progress}/${q.targetCount})
-          <div class="muted-text" style="margin:2px 0">${q.description}</div>
-          <div style="color:#fde047;font-size:11px">Reward: ${rewardStr}</div>
+        <div style="flex:1;min-width:0">
+          <div class="quest-card-top">
+            <strong>${q.claimed ? '✓ ' : q.completed ? '🎁 ' : '📜 '}${escapeHtml(q.title)}</strong>
+            <span class="quest-prog-pill">${q.progress}/${q.targetCount}</span>
+          </div>
+          <div class="muted-text" style="margin:2px 0 5px;font-size:11px">${escapeHtml(q.description)}</div>
+          <div class="quest-prog-track"><div class="quest-prog-fill" style="width:${pct}%"></div></div>
+          <div style="color:#fde047;font-size:10.5px;margin-top:4px">✦ Reward: ${escapeHtml(rewardStr)}</div>
         </div>
-        <div>${
-          q.claimed ? '<span style="color:#4ade80;font-weight:700">✓ CLAIMED</span>'
-            : q.completed ? '<button class="px-btn px-btn-primary px-btn-sm">CLAIM</button>'
-            : '<span class="muted-text">Active</span>'
+        <div style="margin-left:10px;flex-shrink:0">${
+          q.claimed ? '<span class="quest-status-claimed">✓ CLAIMED</span>'
+            : q.completed ? '<button class="px-btn px-btn-primary px-btn-sm">🎁 CLAIM</button>'
+            : `<span class="muted-text" style="font-size:10.5px">${pct}%</span>`
         }</div>
       `;
       card.querySelector('button')?.addEventListener('click', () => {
@@ -3104,16 +3558,63 @@ export class Panels3D {
         { tier: 1, lv: 1, name: 'Master Harvester', desc: 'Faster Wood/Stone/Ore gathering for quick bases.' },
         { tier: 2, lv: 4, name: 'Fortress Architect', desc: 'Reinforced Walls, Gates & 6-Tower killbox layouts.' },
         { tier: 3, lv: 8, name: 'Citadel Commander', desc: 'Self-sustaining Farm Plots, Chests & Boss defenses.' }
+      ],
+      samurai: [
+        { tier: 1, lv: 1, name: 'Iaijutsu Focus', desc: '+16% Move Speed & +6 lethal katana slash damage.' },
+        { tier: 2, lv: 4, name: 'Moonlit Gale', desc: 'High-tempo boss flanking & relentless crit pressure.' },
+        { tier: 3, lv: 8, name: 'Shadow Shogun', desc: 'Master Mythril & Dragonfire arcs across night raids.' }
+      ],
+      paladin: [
+        { tier: 1, lv: 1, name: 'Solar Vow', desc: '+45 Max HP & +4 innate Defense for frontline survival.' },
+        { tier: 2, lv: 4, name: 'Aegis Bastion', desc: 'Holds choke points & absorbs Boss AoE slams cleanly.' },
+        { tier: 3, lv: 8, name: 'Radiant Champion', desc: 'Unbreakable Obsidian-tier tanking for 4-player co-op.' }
+      ],
+      tamer: [
+        { tier: 1, lv: 1, name: 'Wild Spirit Bond', desc: '+14% Speed & +25% XP across 1 km² exploration.' },
+        { tier: 2, lv: 4, name: 'Pack Leader', desc: 'Tame Wolf Pups & Wild Steeds for rapid expedition hunts.' },
+        { tier: 3, lv: 8, name: 'Feygrove Sovereign', desc: 'Commands apex companions across all 9 world regions.' }
+      ],
+      alchemist: [
+        { tier: 1, lv: 1, name: 'Transmutation Craft', desc: '+4 Gather Power for rare ores, herbs, & dream relics.' },
+        { tier: 2, lv: 4, name: 'Elixir Mastery', desc: 'Maximizes Antidote, Stamina Tonic & Rage Elixir sustain.' },
+        { tier: 3, lv: 8, name: 'Chrono Citadel', desc: '+25% reinforced Base & Tower HP for late-game waves.' }
+      ],
+      engineer: [
+        { tier: 1, lv: 1, name: 'Tower Overclock', desc: 'Nearby Defense Towers within 7.5m fire 20% faster!' },
+        { tier: 2, lv: 4, name: 'Bastion Tinkerer', desc: '+35% Base HP & rapid Ore/Stone gathering for Lv.10 Towers.' },
+        { tier: 3, lv: 8, name: 'Overclock Surge', desc: 'Blunderbuss shock blast + instant AoE Tower repairs [Space].' }
+      ],
+      necromancer: [
+        { tier: 1, lv: 1, name: 'Soul Siphon', desc: '22% innate Lifesteal heals you on every combat hit.' },
+        { tier: 2, lv: 4, name: 'Lich Resilience', desc: '+20 Max Stamina & rapid XP progression across dark biomes.' },
+        { tier: 3, lv: 8, name: 'Soul Harvest', desc: 'AoE dark drain healing 35% of all damage dealt [Space].' }
+      ],
+      dragoon: [
+        { tier: 1, lv: 1, name: 'Dragonscale Plate', desc: '+35 Max HP, +3 innate Defense & +6 Lance Attack.' },
+        { tier: 2, lv: 4, name: 'Boss Slayer Vow', desc: 'Deals +25% bonus damage to all 5 Colossal World Bosses!' },
+        { tier: 3, lv: 8, name: 'Dragon Dive', desc: 'Crimson dragonflame AoE (2.25x vs Bosses) + Burn [Space].' }
+      ],
+      valkyrie: [
+        { tier: 1, lv: 1, name: 'Glacial Lance', desc: 'Every strike chills enemies with 35% Frost Slow!' },
+        { tier: 2, lv: 4, name: 'Frostwind Stride', desc: '+15% Move Speed & +2 Defense for effortless kiting.' },
+        { tier: 3, lv: 8, name: 'Glacial Tempest', desc: 'Freezing AoE storm locking enemies at 60% Deep Slow [Space].' }
       ]
     };
     const nodes = trees[self.characterClass] || trees.ranger;
+    const clsAny = cls as ({ skillName?: string; skillDesc?: string; skillCdMs?: number } & typeof cls) | undefined;
+    const heroEvoLabel =
+      self.level >= 10
+        ? '👑 MYTHIC CHAMPION (Lv.10+ Halo, Wings & Orbiting Motes Active!)'
+        : self.level >= 5
+        ? '⚡ VETERAN HERO (Lv.5+ Prestige Ring & Gilded Pauldrons • Next: Lv.10 Mythic Wings)'
+        : '🌱 NOVICE HERO (Reach Lv.5 for Prestige Ring & Lv.10 for Mythic Halo + Wings!)';
 
     body.innerHTML = `
       <div class="form-grid">
         <div>
           <h3>IDENTITY</h3>
-          <p>Name: <strong>${self.name}</strong></p>
-          <p>Class: <strong>${cls?.name || self.characterClass}</strong><br/><span class="muted-text">${cls?.bonus || ''}</span></p>
+          <p>Name: <strong>${escapeHtml(self.name)}</strong></p>
+          <p>Class: <strong>${escapeHtml(cls?.name || self.characterClass)}</strong><br/><span class="muted-text">${escapeHtml(cls?.bonus || '')}</span></p>
           <p>Level: <strong>${self.level}</strong> (XP ${self.xp}/${self.xpNeeded})</p>
           <p>Biome: <strong>${self.biome.replace(/_/g, ' ')}</strong></p>
         </div>
@@ -3125,6 +3626,11 @@ export class Panels3D {
           <p>Kills: <strong>${self.stats?.kills || 0}</strong> • Bosses: <strong>${self.stats?.bossesKilled || 0}</strong></p>
           <p>Built: <strong>${self.stats?.built || 0}</strong> • Biomes: <strong>${(self.stats?.visitedBiomes || []).length}/5</strong></p>
         </div>
+      </div>
+      <div class="hero-sig-skill-box">
+        <div><strong>⚡ SIGNATURE ACTIVE SKILL [<kbd>SPACE</kbd>]:</strong> <span style="color:#fde047">${clsAny?.skillName || 'Hero Skill'}</span> (${Math.round((clsAny?.skillCdMs || 11000) / 1000)}s CD)</div>
+        <div class="muted-text" style="margin:2px 0 4px">${clsAny?.skillDesc || 'Press Space in combat to unleash your class ultimate!'}</div>
+        <div style="color:#7dd3fc;font-size:11px">${heroEvoLabel}</div>
       </div>
       <div class="skill-tree-wrap">
         <h3>✦ CLASS SKILL TREE (${(cls?.name || self.characterClass).toUpperCase()})</h3>
@@ -3160,7 +3666,7 @@ export class Panels3D {
       },
       night: {
         speaker: '🧙 ELDER RANGER — SURVIVAL',
-        text: 'Perhatikan bar Siang/Malam di kanan atas! Bangun Campfire untuk kehangatan, pagar kayu/batu, dan minimal 2 Tower (Archer + Ice/Fire). Tekan [F] untuk makan cepat & [H] untuk Healing Potion.',
+        text: 'Perhatikan bar Siang/Malam di kanan atas! Bangun Campfire untuk kehangatan, pagar kayu/batu, dan minimal 2 Tower (Archer + Ice/Fire). Tekan [F] untuk makan cepat, [X] untuk Healing Potion, & [H] untuk Mount.',
         choices: [
           { label: '🏰 Buka Menu Build & 6 Tower [B]', action: () => this.openModal('panel-building') },
           { label: '← Kembali ke Topik Utama', action: () => this.openGuideDialog('intro') }
@@ -3200,7 +3706,23 @@ export class Panels3D {
     const c = cv.getContext('2d');
     if (!c) return;
     c.imageSmoothingEnabled = false;
-    c.clearRect(0, 0, 64, 64);
+    c.clearRect(0, 0, cv.width, cv.height);
+
+    const guideFile = this.getWorld()?.assets.manifest?.portraits?.elder_guide;
+    if (guideFile) {
+      const img = new Image();
+      img.onload = () => {
+        c.clearRect(0, 0, cv.width, cv.height);
+        c.fillStyle = '#0f2342';
+        c.fillRect(0, 0, cv.width, cv.height);
+        c.drawImage(img, 0, 0, cv.width, cv.height);
+      };
+      img.src = `/assets/portraits/${guideFile}`;
+      return;
+    }
+
+    c.save();
+    c.scale(cv.width / 64, cv.height / 64);
     const px = (x: number, y: number, w: number, h: number, col: string) => { c.fillStyle = col; c.fillRect(x, y, w, h); };
     px(14, 38, 36, 24, '#1e3a5f'); px(14, 38, 36, 4, '#38bdf8');
     px(18, 16, 28, 22, '#f4c7a1');
@@ -3209,9 +3731,62 @@ export class Panels3D {
     // Wise silver beard & wizard/ranger hood
     px(20, 32, 24, 10, '#e2e8f0'); px(24, 42, 16, 6, '#cbd5e1');
     px(12, 12, 40, 7, '#0f294a'); px(18, 5, 28, 8, '#1d4ed8'); px(26, 2, 12, 4, '#fbbf24');
+    c.restore();
   }
 
-  // === VICTORY / DEFEAT MATCH RESULT SUMMARY MODAL ===
+  // === #16 DEDICATED DEATH & RESPAWN COUNTDOWN SCREEN ===
+  public showDeathScreen(cause: string): void {
+    this.lastDeathCause = cause || 'Slain in the Wilderness';
+    this.logJournalEvent('DEFEAT', `Defeated by ${this.lastDeathCause}`);
+    const causeEl = document.getElementById('death-cause-text');
+    const secEl = document.getElementById('death-cd-sec');
+    const barEl = document.getElementById('death-cd-bar');
+    const respawnBtn = document.getElementById('btn-death-respawn') as HTMLButtonElement | null;
+
+    if (causeEl) causeEl.textContent = `Cause of Death: ${this.lastDeathCause}`;
+    if (respawnBtn) respawnBtn.disabled = true;
+
+    if (this.deathCountdownTimer !== null) {
+      window.clearInterval(this.deathCountdownTimer);
+      this.deathCountdownTimer = null;
+    }
+
+    const totalMs = 3500;
+    const startedAt = Date.now();
+    const tick = () => {
+      const elapsed = Date.now() - startedAt;
+      const remMs = Math.max(0, totalMs - elapsed);
+      if (secEl) secEl.textContent = remMs > 0 ? `${(remMs / 1000).toFixed(1)}s` : 'READY!';
+      if (barEl) barEl.style.width = `${Math.round((remMs / totalMs) * 100)}%`;
+      if (remMs <= 0) {
+        if (respawnBtn) respawnBtn.disabled = false;
+        if (this.deathCountdownTimer !== null) {
+          window.clearInterval(this.deathCountdownTimer);
+          this.deathCountdownTimer = null;
+        }
+      }
+    };
+    tick();
+    this.deathCountdownTimer = window.setInterval(tick, 100);
+    this.openModal('panel-death-screen');
+  }
+
+  public hideDeathScreen(): void {
+    if (this.deathCountdownTimer !== null) {
+      window.clearInterval(this.deathCountdownTimer);
+      this.deathCountdownTimer = null;
+    }
+    const el = document.getElementById('panel-death-screen');
+    if (el && !el.classList.contains('hidden')) {
+      this.closeAllModals();
+    }
+  }
+
+  public getLastDeathCause(): string {
+    return this.lastDeathCause;
+  }
+
+  // === #17 VICTORY / DEFEAT / GAME OVER & RESPAWN MODAL ===
   showMatchResult(outcome: 'victory' | 'defeat', subtitle: string): void {
     const selfId = this.getState().selfPlayerId;
     const self = this.hud.latestSnapshot?.players.find((p) => p.id === selfId);
@@ -3220,18 +3795,261 @@ export class Panels3D {
     const bosses = self?.stats?.bossesKilled || 0;
     const built = self?.stats?.built || 0;
     const biomes = (self?.stats?.visitedBiomes || ['green_forest']).length;
+    const score = (self?.level || 1) * 120 + kills * 25 + bosses * 450 + built * 15 + day * 50;
+    const elapsedSec = Math.max(1, Math.floor((Date.now() - this.sessionStartMs) / 1000));
+    const durStr = `${String(Math.floor(elapsedSec / 60)).padStart(2, '0')}:${String(elapsedSec % 60).padStart(2, '0')}`;
     const stars = outcome === 'victory' ? 3 : Math.min(3, Math.max(1, Math.floor((kills + bosses * 5 + day) / 6)));
+    const rank = outcome === 'victory' || score >= 1800 ? 'S' : score >= 950 ? 'A' : score >= 450 ? 'B' : 'C';
 
-    document.getElementById('result-title')!.textContent = outcome === 'victory' ? `🏆 ${subtitle}` : `☠ ${subtitle}`;
+    this.logJournalEvent(outcome === 'victory' ? 'VICTORY' : 'DEFEAT', subtitle);
+
+    const rankEl = document.getElementById('result-rank');
+    if (rankEl) {
+      rankEl.textContent = rank;
+      rankEl.className = `result-rank-badge rank-${rank.toLowerCase()}`;
+    }
+    document.getElementById('result-title')!.textContent = outcome === 'victory' ? `🏆 ${subtitle}` : `☠ MATCH SUMMARY`;
     document.getElementById('result-stars')!.textContent = '★'.repeat(stars) + '☆'.repeat(3 - stars);
+    const causeEl = document.getElementById('result-cause');
+    if (causeEl) causeEl.textContent = outcome === 'defeat' ? `Cause of Death: ${subtitle}` : `Achievement Unlocked • Final Score: ${score.toLocaleString()}`;
+
     document.getElementById('result-body')!.innerHTML = `
-      <div class="result-stat-card"><span>HERO LEVEL</span><strong>LV ${self?.level || 1}</strong></div>
-      <div class="result-stat-card"><span>SURVIVAL DAY</span><strong>DAY ${day}</strong></div>
+      <div class="result-stat-card"><span>SURVIVAL TIME</span><strong>${durStr}</strong></div>
+      <div class="result-stat-card"><span>DAYS SURVIVED</span><strong>DAY ${day}</strong></div>
       <div class="result-stat-card"><span>MONSTERS SLAIN</span><strong>${kills}</strong></div>
-      <div class="result-stat-card"><span>BOSSES DEFEATED</span><strong>${bosses} / 5</strong></div>
-      <div class="result-stat-card"><span>BASE STRUCTURES</span><strong>${built}</strong></div>
-      <div class="result-stat-card"><span>BIOMES EXPLORED</span><strong>${biomes} / 5</strong></div>
+      <div class="result-stat-card"><span>BOSSES SLAIN</span><strong>${bosses} / 5</strong></div>
+      <div class="result-stat-card"><span>BASE BUILT</span><strong>${built}</strong></div>
+      <div class="result-stat-card"><span>FINAL SCORE</span><strong style="color:#fde047">${score.toLocaleString()}</strong></div>
+      <div class="result-stat-card"><span>BIOMES</span><strong>${biomes} / 5</strong></div>
+      <div class="result-stat-card"><span>HERO LEVEL</span><strong>LV ${self?.level || 1}</strong></div>
     `;
+
+    document.getElementById('btn-result-respawn')?.classList.toggle('hidden', outcome !== 'defeat');
+    document.getElementById('btn-result-load')?.classList.toggle('hidden', outcome !== 'defeat');
+    document.getElementById('btn-result-continue')?.classList.toggle('hidden', outcome === 'defeat');
     this.openModal('panel-result');
+  }
+
+  // === SURVIVAL JOURNAL ([J]): DAILY RECORDS, DISCOVERED AREAS, BESTIARY, RECIPES ===
+  public resetSessionClock(): void {
+    this.sessionStartMs = Date.now();
+    this.journalLog = [{ day: 1, time: '06:00', tag: 'START', text: 'Survival Protocol initiated — Shelter deployed.' }];
+  }
+
+  public logJournalEvent(tag: string, text: string): void {
+    const s = this.hud.latestSnapshot?.survival;
+    this.journalLog.unshift({
+      day: s?.dayNumber || 1,
+      time: s?.timeLabel || '06:00',
+      tag,
+      text
+    });
+    if (this.journalLog.length > 60) this.journalLog.pop();
+  }
+
+  public setJournalTab(tab: 'history' | 'locations' | 'bestiary' | 'recipes'): void {
+    this.activeJournalTab = tab;
+    document.querySelectorAll<HTMLElement>('[data-journal-tab]').forEach((b) => {
+      b.classList.toggle('active', b.dataset.journalTab === tab);
+    });
+    this.renderJournal();
+  }
+
+  public renderJournal(): void {
+    const body = document.getElementById('journal-body');
+    if (!body) return;
+    const catalog = this.network.catalog;
+    const selfId = this.getState().selfPlayerId;
+    const self = this.hud.latestSnapshot?.players.find((p) => p.id === selfId);
+
+    if (this.activeJournalTab === 'history') {
+      const rows = this.journalLog.length
+        ? this.journalLog
+            .map((e) => `<div class="journal-entry"><span class="journal-tag">DAY ${e.day} • ${escapeHtml(e.time)} • ${escapeHtml(e.tag)}</span><div>${escapeHtml(e.text)}</div></div>`)
+            .join('')
+        : '<p class="muted-text">Belum ada catatan perjalanan. Jelajahi dunia untuk merekam riwayat survival!</p>';
+      body.innerHTML = `<div class="journal-list">${rows}</div>`;
+      return;
+    }
+
+    if (this.activeJournalTab === 'locations') {
+      const visited = new Set(self?.stats?.visitedBiomes || ['green_forest']);
+      const discoveredWs = new Set(self?.stats?.discoveredWaystones || ['shelter_center']);
+      const biomes = Object.values(catalog?.biomes || {});
+      const waystones = this.hud.overviewMap?.waystones || [];
+      body.innerHTML = `
+        <h3 style="margin:0 0 6px">5 MAIN BIOMES (${visited.size}/${biomes.length} Discovered)</h3>
+        <div class="journal-grid">
+          ${biomes.map((b) => {
+            const ok = visited.has(b.id);
+            return `<div class="journal-card${ok ? ' unlocked' : ''}"><strong>${ok ? '✓' : '🔒'} ${b.name}</strong><div class="muted-text" style="font-size:10px">${b.description}</div></div>`;
+          }).join('')}
+        </div>
+        <h3 style="margin:10px 0 6px">WAYSTONES &amp; REGIONS (${discoveredWs.size}/${waystones.length || 9})</h3>
+        <div class="journal-grid">
+          ${waystones.map((w) => {
+            const ok = discoveredWs.has(w.id);
+            return `<div class="journal-card${ok ? ' unlocked' : ''}"><strong>${ok ? '🌀' : '🔒'} ${w.name}</strong><div class="muted-text" style="font-size:10px">Coord: ${Math.round(w.x / 32)}, ${Math.round(w.y / 32)}</div></div>`;
+          }).join('')}
+        </div>
+      `;
+      return;
+    }
+
+    if (this.activeJournalTab === 'bestiary') {
+      const monsters = Object.values(catalog?.monsters || {});
+      const portraits = this.getWorld()?.assets.manifest?.portraits || {};
+      body.innerHTML = `
+        <p class="muted-text" style="margin:0 0 8px">Total ${monsters.length} Spesies Satwa Liar, Monster &amp; 5 Boss Kolosal:</p>
+        <div class="journal-grid">
+          ${monsters.map((m) => {
+            const pFile = portraits[m.id];
+            return `
+              <div class="journal-card${m.isBoss ? ' boss' : ' unlocked'}">
+                <div class="journal-boss-row">
+                  ${pFile ? `<img src="/assets/portraits/${pFile}" alt="${escapeHtml(m.name)}" class="journal-boss-portrait" />` : ''}
+                  <div>
+                    <strong>${m.isBoss ? '☠ BOSS: ' : ''}${escapeHtml(m.name)}</strong>
+                    <div class="muted-text" style="font-size:10px">HP: ${m.maxHp} • Biome: ${escapeHtml(m.biome.replace(/_/g, ' '))}</div>
+                  </div>
+                </div>
+              </div>
+            `;
+          }).join('')}
+        </div>
+      `;
+      return;
+    }
+
+    const recipes = catalog?.recipes || [];
+    const items = catalog?.items || {};
+    body.innerHTML = `
+      <p class="muted-text" style="margin:0 0 8px">Total ${recipes.length} Resep Survival &amp; Tower Defense:</p>
+      <div class="journal-grid">
+        ${recipes.map((r) => `
+          <div class="journal-card unlocked">
+            <strong>${items[r.outputItem]?.name || r.outputItem}</strong>
+            <div class="muted-text" style="font-size:10px">${Object.entries(r.ingredients).map(([k, v]) => `${items[k]?.name || k} ×${v}`).join(', ')}</div>
+          </div>
+        `).join('')}
+      </div>
+    `;
+  }
+
+  // === LIVE SURVIVAL LEADERBOARD ===
+  public async renderLeaderboard(): Promise<void> {
+    const body = document.getElementById('leaderboard-body');
+    if (!body) return;
+    body.innerHTML = '<p class="muted-text">Memuat papan skor survival...</p>';
+    try {
+      const res = await this.network.send('world:leaderboard', {});
+      const entries = (res.entries || []) as Array<{ name: string; characterClass: string; level: number; kills: number; bosses: number; day: number; score: number }>;
+      if (!entries.length) {
+        body.innerHTML = '<p class="muted-text">Masuk ke dalam dunia 3D untuk melihat peringkat skor survival aktif!</p>';
+        return;
+      }
+      body.innerHTML = entries
+        .map((e, i) => `
+          <div class="lb-row${i === 0 ? ' top1' : ''}">
+            <span class="lb-rank">#${i + 1}</span>
+            <div class="lb-info">
+              <strong>${escapeHtml(e.name)}</strong> <span class="muted-text">(${escapeHtml(e.characterClass)} • Lv.${e.level})</span>
+              <div class="muted-text" style="font-size:10px">Day ${e.day} • Kills ${e.kills} • Bosses ${e.bosses}</div>
+            </div>
+            <strong class="lb-score">${e.score.toLocaleString()}</strong>
+          </div>
+        `)
+        .join('');
+    } catch {
+      body.innerHTML = '<p class="muted-text">Leaderboard tersedia saat sedang berada di dalam sesi permainan.</p>';
+    }
+  }
+
+  // === SAVE SLOTS MANAGER (3 LOCAL BOOKMARKS + SQLITE WORLDS) ===
+  public async renderSaveSlots(onLoadWorld: (worldId: number, name: string) => void): Promise<void> {
+    const list = document.getElementById('save-slots-list');
+    if (!list) return;
+    list.innerHTML = '<p class="muted-text">Memuat Save Slots...</p>';
+
+    let serverWorlds: Array<{ id: number; name: string; seed: number; day_number: number; difficulty?: string }> = [];
+    try {
+      serverWorlds = await this.network.fetchWorlds();
+    } catch {}
+
+    let localSlots: Array<{ worldId: number; name: string; seed: number; day: number; savedAt: string } | null> = [null, null, null];
+    try {
+      const raw = localStorage.getItem('pw_save_slots_v1');
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) localSlots = [parsed[0] || null, parsed[1] || null, parsed[2] || null];
+      }
+    } catch {}
+
+    const persistSlots = () => {
+      try { localStorage.setItem('pw_save_slots_v1', JSON.stringify(localSlots)); } catch {}
+    };
+
+    const curRoom = this.network.currentRoom;
+    const curDay = this.hud.latestSnapshot?.survival?.dayNumber || 1;
+
+    list.innerHTML = '';
+    for (let i = 0; i < 3; i++) {
+      const slot = localSlots[i];
+      const card = document.createElement('div');
+      card.className = 'save-slot-card';
+      card.innerHTML = `
+        <div>
+          <strong>SLOT ${i + 1}: ${slot ? escapeHtml(slot.name) : 'Empty Slot'}</strong>
+          <div class="muted-text" style="font-size:10px">${slot ? `Day ${Number(slot.day) || 1} • Seed ${escapeHtml(String(slot.seed ?? ''))} • ${escapeHtml(slot.savedAt)}` : 'Klik SAVE saat bermain untuk menyimpan bookmark ke slot ini.'}</div>
+        </div>
+        <div class="inline-btns">
+          ${curRoom ? `<button type="button" class="px-btn px-btn-accent px-btn-xs" data-slot-save="${i}">💾 SAVE</button>` : ''}
+          ${slot ? `<button type="button" class="px-btn px-btn-primary px-btn-xs" data-slot-load="${i}">▶ LOAD</button>` : ''}
+          ${slot ? `<button type="button" class="px-btn px-btn-danger px-btn-xs" data-slot-del="${i}">✖</button>` : ''}
+        </div>
+      `;
+      card.querySelector(`[data-slot-save="${i}"]`)?.addEventListener('click', async () => {
+        if (!curRoom) return;
+        await this.network.send('game:save');
+        localSlots[i] = {
+          worldId: curRoom.worldId,
+          name: curRoom.worldName || curRoom.name,
+          seed: curRoom.seed,
+          day: curDay,
+          savedAt: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+        };
+        persistSlots();
+        this.audio.playSfx('build');
+        this.toast(`Saved to Slot ${i + 1}!`, 'success');
+        this.renderSaveSlots(onLoadWorld);
+      });
+      card.querySelector(`[data-slot-load="${i}"]`)?.addEventListener('click', () => {
+        if (slot) onLoadWorld(slot.worldId, slot.name);
+      });
+      card.querySelector(`[data-slot-del="${i}"]`)?.addEventListener('click', () => {
+        localSlots[i] = null;
+        persistSlots();
+        this.renderSaveSlots(onLoadWorld);
+      });
+      list.appendChild(card);
+    }
+
+    if (serverWorlds.length > 0) {
+      const hdr = document.createElement('div');
+      hdr.className = 'muted-text';
+      hdr.style.margin = '10px 0 4px';
+      hdr.textContent = `SQLite Server Worlds (${serverWorlds.length}):`;
+      list.appendChild(hdr);
+      for (const w of serverWorlds.slice(0, 6)) {
+        const row = document.createElement('div');
+        row.className = 'save-slot-card';
+        row.innerHTML = `
+          <div><strong>🌍 ${escapeHtml(w.name)}</strong><div class="muted-text" style="font-size:10px">Day ${w.day_number} • Seed ${w.seed} • ${escapeHtml(w.difficulty || 'normal').toUpperCase()}</div></div>
+          <button type="button" class="px-btn px-btn-primary px-btn-xs">▶ LOAD</button>
+        `;
+        row.querySelector('button')!.addEventListener('click', () => onLoadWorld(w.id, w.name));
+        list.appendChild(row);
+      }
+    }
   }
 }

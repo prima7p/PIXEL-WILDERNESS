@@ -84,10 +84,18 @@
               </label>
               <label>Class
                 <select id="select-hero-class">
-                  <option value="ranger">Ranger (+Speed, +Bow)</option>
+                  <option value="engineer">Dwarven Engineer (+20% Tower SPD, +35% Base)</option>
+                  <option value="necromancer">Soul Necromancer (22% Lifesteal, +ATK)</option>
+                  <option value="dragoon">Dragon Knight (+25% Boss DMG, +HP)</option>
+                  <option value="valkyrie">Frost Valkyrie (35% Slow, +Speed)</option>
+                  <option value="samurai">Shadow Samurai (+Speed, +Melee)</option>
+                  <option value="paladin">Radiant Paladin (+HP, +Defense)</option>
+                  <option value="tamer">Beast Tamer (+Speed, +XP)</option>
+                  <option value="alchemist">Chrono Alchemist (+Gather, +Base)</option>
+                  <option value="ranger" selected>Ranger (+Speed, +Bow)</option>
                   <option value="knight">Knight (+HP, +Melee)</option>
                   <option value="mage">Arcanist (+Stamina, +XP)</option>
-                  <option value="builder">Engineer (+Gather, +Base HP)</option>
+                  <option value="builder">Master Builder (+Gather, +Base HP)</option>
                 </select>
               </label>
             </div>
@@ -129,13 +137,16 @@
               <option value="easy">Easy</option>
               <option value="normal" selected>Normal</option>
               <option value="hard">Hard</option>
+              <option value="extreme">Extreme (Survival Protocol)</option>
             </select>
           </label>
           <label>Day/Night Cycle Length
             <select id="create-day-length">
-              <option value="120">Fast (2 min/day)</option>
-              <option value="240" selected>Standard (4 min/day)</option>
-              <option value="360">Relaxed (6 min/day)</option>
+              <option value="240">Blitz (4 min/day)</option>
+              <option value="600">Fast (10 min/day)</option>
+              <option value="1440" selected>Standard (24 min/day)</option>
+              <option value="2400">Relaxed (40 min/day)</option>
+              <option value="3600">Marathon (60 min/day)</option>
             </select>
           </label>
           <label>Or Load Saved World
@@ -197,13 +208,16 @@
                   <option value="easy">Easy</option>
                   <option value="normal">Normal</option>
                   <option value="hard">Hard</option>
+                  <option value="extreme">Extreme</option>
                 </select>
               </label>
               <label>Day Length (sec)
                 <select id="lobby-set-daylen">
-                  <option value="120">120s (Fast)</option>
-                  <option value="240">240s (Standard)</option>
-                  <option value="360">360s (Long)</option>
+                  <option value="240">240s (4m Blitz)</option>
+                  <option value="600">600s (10m Fast)</option>
+                  <option value="1440" selected>1440s (24m Standard)</option>
+                  <option value="2400">2400s (40m Relaxed)</option>
+                  <option value="3600">3600s (60m Marathon)</option>
                 </select>
               </label>
               <label>Max Players

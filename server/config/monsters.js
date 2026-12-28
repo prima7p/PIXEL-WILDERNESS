@@ -76,6 +76,7 @@ const MONSTERS = {
     xp: 65, fleeThreshold: 1.0,
     loot: [
       { item: 'crystal', min: 2, max: 4, chance: 1.0 },
+      { item: 'amethyst', min: 1, max: 2, chance: 0.65 },
       { item: 'gold_ore', min: 2, max: 4, chance: 0.9 }
     ]
   },
@@ -86,6 +87,7 @@ const MONSTERS = {
     xp: 55, fleeThreshold: 1.0,
     loot: [
       { item: 'crystal', min: 2, max: 3, chance: 1.0 },
+      { item: 'spirit_stone', min: 1, max: 1, chance: 0.45 },
       { item: 'rare_material', min: 1, max: 1, chance: 0.45 }
     ]
   },
@@ -224,6 +226,8 @@ const MONSTERS = {
     xp: 110, fleeThreshold: 0.1,
     loot: [
       { item: 'crystal', min: 2, max: 4, chance: 0.8 },
+      { item: 'glowcap', min: 1, max: 3, chance: 0.7 },
+      { item: 'amethyst', min: 1, max: 1, chance: 0.45 },
       { item: 'rare_material', min: 1, max: 1, chance: 0.35 }
     ]
   },
@@ -263,6 +267,8 @@ const MONSTERS = {
     xp: 190, fleeThreshold: 0,
     loot: [
       { item: 'crystal', min: 3, max: 5, chance: 0.9 },
+      { item: 'obsidian_shard', min: 2, max: 4, chance: 0.75 },
+      { item: 'ruby_gem', min: 1, max: 1, chance: 0.4 },
       { item: 'gold_ore', min: 3, max: 6, chance: 0.8 },
       { item: 'rare_material', min: 1, max: 2, chance: 0.6 }
     ]
@@ -276,7 +282,9 @@ const MONSTERS = {
     skillType: 'summon_aoe', summonType: 'slime', aoeRadius: 130, aoeDamage: 24,
     loot: [
       { item: 'wood', min: 15, max: 25, chance: 1.0 },
+      { item: 'moonpetal', min: 4, max: 7, chance: 1.0 },
       { item: 'crystal', min: 4, max: 7, chance: 1.0 },
+      { item: 'spirit_stone', min: 1, max: 2, chance: 1.0 },
       { item: 'rare_material', min: 2, max: 3, chance: 1.0 },
       { item: 'healing_potion', min: 2, max: 3, chance: 1.0 }
     ]
@@ -288,6 +296,8 @@ const MONSTERS = {
     skillType: 'frost_nova', aoeRadius: 165, aoeDamage: 32,
     loot: [
       { item: 'crystal', min: 6, max: 10, chance: 1.0 },
+      { item: 'mythril_ore', min: 4, max: 8, chance: 1.0 },
+      { item: 'amethyst', min: 2, max: 4, chance: 1.0 },
       { item: 'iron_ore', min: 10, max: 16, chance: 1.0 },
       { item: 'rare_material', min: 2, max: 4, chance: 1.0 }
     ]
@@ -310,6 +320,8 @@ const MONSTERS = {
     skillType: 'toxic_nova', aoeRadius: 170, aoeDamage: 36,
     loot: [
       { item: 'crystal', min: 8, max: 12, chance: 1.0 },
+      { item: 'glowcap', min: 4, max: 8, chance: 1.0 },
+      { item: 'antidote_elixir', min: 2, max: 3, chance: 1.0 },
       { item: 'coal', min: 12, max: 20, chance: 1.0 },
       { item: 'rare_material', min: 3, max: 5, chance: 1.0 }
     ]
@@ -321,6 +333,9 @@ const MONSTERS = {
     skillType: 'dragon_breath', aoeRadius: 210, aoeDamage: 52,
     loot: [
       { item: 'rare_material', min: 5, max: 8, chance: 1.0 },
+      { item: 'obsidian_shard', min: 8, max: 12, chance: 1.0 },
+      { item: 'ruby_gem', min: 3, max: 5, chance: 1.0 },
+      { item: 'spirit_stone', min: 2, max: 3, chance: 1.0 },
       { item: 'crystal', min: 12, max: 18, chance: 1.0 },
       { item: 'gold_ore', min: 15, max: 24, chance: 1.0 },
       { item: 'dragon_blade', min: 1, max: 1, chance: 1.0 }

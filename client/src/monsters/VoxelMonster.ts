@@ -27,12 +27,21 @@ export class VoxelMonster {
   private displayName: string;
   private lastPlateSig = '';
   private auraRing?: THREE.Mesh;
+  private contactShadow?: THREE.Mesh;
+  private bossOrbs?: THREE.Group;
+  private bossOrbGeo?: THREE.OctahedronGeometry;
+  private bossOrbMat?: THREE.MeshStandardMaterial;
+  private leanX = 0;
 
   public targetPos = new THREE.Vector3();
   private targetYaw = 0;
   private phase = Math.random() * Math.PI * 2;
   private state = 'idle';
+  private isSlowed = false;
+  private isBurning = false;
   private hitFlashTimer = 0;
+  private clonedMats = false;
+  private readonly ownMats: THREE.MeshStandardMaterial[] = [];
   private readonly savedEmissive = new Map<THREE.MeshStandardMaterial, { hex: number; intensity: number }>();
 
   constructor(models: VoxelModels, data: MonsterState) {
@@ -65,13 +74,57 @@ export class VoxelMonster {
     this.unitPlate.position.set(0, plateY, 0);
     this.root.add(this.unitPlate);
 
+    // Ground contact shadow disc scaled per creature footprint for crisp 3/4 Top-Down depth
+    const shadowRadius =
+      this.type === 'ancient_dragon' ? 1.45 :
+      this.isBoss ? 1.18 :
+      this.type === 'wild_horse' || this.type === 'frost_bear' || this.type === 'young_wyvern' ? 0.76 :
+      this.type === 'deer' || this.type === 'wild_boar' || this.type === 'wolf' || this.type === 'frost_wolf' || this.type === 'snow_golem' || this.type === 'ancient_guardian' ? 0.58 :
+      this.type === 'rabbit' || this.type === 'wolf_pup' || this.type === 'crystal_wisp' ? 0.36 : 0.48;
+    const shadowGeo = new THREE.CircleGeometry(shadowRadius, 14);
+    const shadowMat = new THREE.MeshBasicMaterial({
+      color: 0x050812,
+      transparent: true,
+      opacity: this.isBoss ? 0.46 : 0.38,
+      depthWrite: false
+    });
+    this.contactShadow = new THREE.Mesh(shadowGeo, shadowMat);
+    this.contactShadow.rotation.x = -Math.PI / 2;
+    this.contactShadow.position.y = 0.024;
+    this.root.add(this.contactShadow);
+
     if (this.isBoss) {
+      const bossAccent: Record<string, number> = {
+        forest_guardian: 0x4ade80,
+        frost_king: 0x38bdf8,
+        desert_colossus: 0xfbbf24,
+        swamp_abomination: 0xa3e635,
+        ancient_dragon: 0xf97316
+      };
+      const accentHex = bossAccent[this.type] ?? 0xf59e0b;
       const ringGeo = new THREE.RingGeometry(1.25, 1.55, 28);
-      const ringMat = new THREE.MeshBasicMaterial({ color: 0xf59e0b, side: THREE.DoubleSide, transparent: true, opacity: 0.45 });
+      const ringMat = new THREE.MeshBasicMaterial({ color: accentHex, side: THREE.DoubleSide, transparent: true, opacity: 0.48, depthWrite: false });
       this.auraRing = new THREE.Mesh(ringGeo, ringMat);
       this.auraRing.rotation.x = -Math.PI / 2;
       this.auraRing.position.y = 0.05;
       this.root.add(this.auraRing);
+
+      // 3 Orbiting Elemental Rune Crystals circling Colossal Bosses!
+      this.bossOrbs = new THREE.Group();
+      this.bossOrbGeo = new THREE.OctahedronGeometry(0.18, 0);
+      this.bossOrbMat = new THREE.MeshStandardMaterial({
+        color: 0xffffff,
+        emissive: accentHex,
+        emissiveIntensity: 1.15,
+        roughness: 0.25
+      });
+      for (let i = 0; i < 3; i++) {
+        const orb = new THREE.Mesh(this.bossOrbGeo, this.bossOrbMat);
+        const ang = (i * Math.PI * 2) / 3;
+        orb.position.set(Math.cos(ang) * 1.48, 1.65, Math.sin(ang) * 1.48);
+        this.bossOrbs.add(orb);
+      }
+      this.root.add(this.bossOrbs);
     }
 
     this.sync(data, true);
@@ -86,9 +139,11 @@ export class VoxelMonster {
   }
 
   private _plateLabel(): string {
-    if (this.disposition === 'tamed') return `🐺 ${this.displayName}`;
-    if (this.tameLabel) return `🐾 ${this.displayName}`;
-    return this.displayName;
+    const base =
+      this.disposition === 'tamed' ? `🐺 ${this.displayName}` :
+      this.tameLabel ? `🐾 ${this.displayName}` : this.displayName;
+    const fx = `${this.isSlowed ? ' ❄' : ''}${this.isBurning ? ' 🔥' : ''}`;
+    return `${base}${fx}`;
   }
 
   private _buildMonster64(): void {
@@ -372,10 +427,14 @@ export class VoxelMonster {
     this.tameLabel = data.tameLabel || null;
     this.ownerPlayerId = data.ownerPlayerId || null;
     this.displayName = data.name || this.displayName;
+    const prevSlow = this.isSlowed;
+    const prevBurn = this.isBurning;
+    this.isSlowed = Boolean(data.slowed);
+    this.isBurning = Boolean(data.burning);
 
     const ratio = Math.max(0, Math.min(1, data.hp / Math.max(1, data.maxHp)));
     const hpPct = Math.round(ratio * 100);
-    const sig = `${this.displayName}:${this.disposition}:${Boolean(this.tameLabel)}:${hpPct}`;
+    const sig = `${this.displayName}:${this.disposition}:${Boolean(this.tameLabel)}:${this.isSlowed ? 1 : 0}:${this.isBurning ? 1 : 0}:${hpPct}`;
     if (sig !== this.lastPlateSig) {
       this.lastPlateSig = sig;
       const [textCol, barCol] = this._plateColors();
@@ -388,6 +447,25 @@ export class VoxelMonster {
       );
     }
 
+    if (this.disposition === 'tamed' && !this.isBoss && !this.auraRing) {
+      const ringGeo = new THREE.RingGeometry(0.46, 0.58, 20);
+      const ringMat = new THREE.MeshBasicMaterial({
+        color: 0x22d3ee,
+        side: THREE.DoubleSide,
+        transparent: true,
+        opacity: 0.52,
+        depthWrite: false
+      });
+      this.auraRing = new THREE.Mesh(ringGeo, ringMat);
+      this.auraRing.rotation.x = -Math.PI / 2;
+      this.auraRing.position.y = 0.04;
+      this.root.add(this.auraRing);
+    }
+
+    if (prevSlow !== this.isSlowed || prevBurn !== this.isBurning) {
+      this._applyElementalTint();
+    }
+
     if (data.state === 'take_damage') {
       this.body.scale.set(1.14, 0.86, 1.14);
       this.triggerHitFlash(0.085);
@@ -396,23 +474,61 @@ export class VoxelMonster {
     }
   }
 
-  public triggerHitFlash(duration = 0.095, soft = false): void {
-    this.hitFlashTimer = Math.max(this.hitFlashTimer, soft ? duration * 0.75 : duration);
+  /**
+   * Lazily clones shared VoxelModels materials onto this monster instance so Hit-Flash
+   * and Frozen/Burning tints NEVER contaminate other monsters of the same species!
+   */
+  private _ensureOwnMaterials(): void {
+    if (this.clonedMats) return;
+    this.clonedMats = true;
     this.body.traverse((obj) => {
-      if (!(obj as THREE.Mesh).isMesh) return;
-      const mats = Array.isArray((obj as THREE.Mesh).material)
-        ? ((obj as THREE.Mesh).material as THREE.Material[])
-        : [(obj as THREE.Mesh).material as THREE.Material];
-      for (const mat of mats) {
-        const std = mat as THREE.MeshStandardMaterial;
-        if (!std || !std.emissive) continue;
-        if (!this.savedEmissive.has(std)) {
-          this.savedEmissive.set(std, { hex: std.emissive.getHex(), intensity: std.emissiveIntensity ?? 1 });
-        }
-        std.emissive.setHex(soft ? 0xfbbf24 : 0xffffff);
-        std.emissiveIntensity = soft ? 0.38 : 0.85;
+      const mesh = obj as THREE.Mesh;
+      if (!mesh.isMesh || !mesh.material) return;
+      if (Array.isArray(mesh.material)) {
+        mesh.material = mesh.material.map((mat) => {
+          const std = mat as THREE.MeshStandardMaterial;
+          if (!std || !std.emissive) return mat;
+          const clone = std.clone();
+          this.ownMats.push(clone);
+          this.savedEmissive.set(clone, { hex: clone.emissive.getHex(), intensity: clone.emissiveIntensity ?? 0 });
+          return clone;
+        });
+      } else {
+        const std = mesh.material as THREE.MeshStandardMaterial;
+        if (!std || !std.emissive) return;
+        const clone = std.clone();
+        this.ownMats.push(clone);
+        this.savedEmissive.set(clone, { hex: clone.emissive.getHex(), intensity: clone.emissiveIntensity ?? 0 });
+        mesh.material = clone;
       }
     });
+  }
+
+  private _applyElementalTint(): void {
+    if (this.hitFlashTimer > 0) return;
+    if (!this.isSlowed && !this.isBurning && !this.clonedMats) return;
+    this._ensureOwnMaterials();
+    for (const [std, prev] of this.savedEmissive.entries()) {
+      if (this.isBurning) {
+        std.emissive.setHex(0xf97316);
+        std.emissiveIntensity = 0.45;
+      } else if (this.isSlowed) {
+        std.emissive.setHex(0x38bdf8);
+        std.emissiveIntensity = 0.42;
+      } else {
+        std.emissive.setHex(prev.hex);
+        std.emissiveIntensity = prev.intensity;
+      }
+    }
+  }
+
+  public triggerHitFlash(duration = 0.095, soft = false): void {
+    this._ensureOwnMaterials();
+    this.hitFlashTimer = Math.max(this.hitFlashTimer, soft ? duration * 0.75 : duration);
+    for (const std of this.ownMats) {
+      std.emissive.setHex(soft ? 0xfbbf24 : 0xffffff);
+      std.emissiveIntensity = soft ? 0.38 : 0.85;
+    }
   }
 
   private _playCustomClip(state: string): void {
@@ -454,11 +570,8 @@ export class VoxelMonster {
     if (this.hitFlashTimer > 0) {
       this.hitFlashTimer -= dtSec;
       if (this.hitFlashTimer <= 0) {
-        for (const [std, prev] of this.savedEmissive.entries()) {
-          std.emissive.setHex(prev.hex);
-          std.emissiveIntensity = prev.intensity;
-        }
-        this.savedEmissive.clear();
+        this.hitFlashTimer = 0;
+        this._applyElementalTint();
       }
     }
 
@@ -466,28 +579,70 @@ export class VoxelMonster {
     const diff = Math.atan2(Math.sin(this.targetYaw - this.body.rotation.y), Math.cos(this.targetYaw - this.body.rotation.y));
     this.body.rotation.y += diff * Math.min(1, dtSec * 10);
 
-    const speed = this.state === 'chase' || this.state === 'attack' ? 9 : 4;
+    const speed = this.state === 'attack' ? 12 : this.state === 'chase' || this.state === 'flee' ? 9 : 4;
     this.phase += dtSec * speed;
+
+    const isHoverer = this.type === 'crystal_wisp' || this.type === 'young_wyvern' || this.type === 'ancient_dragon';
+    const isHopper = this.type === 'rabbit' || this.type === 'wolf_pup';
+    let liftY = 0;
 
     if (this.customModel?.mixer) {
       this._playCustomClip(this.state);
       this.customModel.mixer.update(dtSec);
     } else if (this.type.includes('slime')) {
       const bounce = Math.abs(Math.sin(this.phase));
-      this.body.position.y = bounce * 0.24;
-      this.body.scale.set(1 + (1 - bounce) * 0.12, 0.9 + bounce * 0.18, 1 + (1 - bounce) * 0.12);
+      liftY = bounce * 0.26;
+      this.body.position.y = liftY;
+      this.body.scale.set(1 + (1 - bounce) * 0.13, 0.88 + bounce * 0.2, 1 + (1 - bounce) * 0.13);
+    } else if (isHoverer) {
+      liftY = 0.18 + Math.sin(this.phase * 0.65) * 0.14;
+      this.body.position.y = liftY;
+    } else if (this.state === 'idle' || this.state === 'patrol') {
+      // Gentle living breathing idle vs lively patrol step
+      const moveAmp = this.state === 'patrol' ? (isHopper ? 0.22 : this.isBoss ? 0.14 : 0.10) : 0.025;
+      liftY = this.state === 'patrol' ? Math.abs(Math.sin(this.phase)) * moveAmp : Math.sin(this.phase * 0.65) * moveAmp;
+      this.body.position.y = Math.max(0, liftY);
+      if (this.hitFlashTimer <= 0) {
+        const breathe = 1 + Math.sin(this.phase * 0.6) * 0.025;
+        this.body.scale.set(breathe, 1 / Math.sqrt(breathe), breathe);
+      }
     } else {
-      this.body.position.y = Math.abs(Math.sin(this.phase)) * (this.isBoss ? 0.18 : 0.12);
+      const bounceAmp = isHopper ? 0.28 : this.isBoss ? 0.20 : 0.15;
+      liftY = Math.abs(Math.sin(this.phase)) * bounceAmp;
+      this.body.position.y = liftY;
+    }
+
+    // Dynamic forward lean for chase/flee & snappy attack lunge animation
+    let targetLeanX = 0;
+    if (this.state === 'attack') {
+      targetLeanX = 0.28 * Math.max(0, Math.sin(this.phase * 1.4));
+    } else if (this.state === 'chase' || this.state === 'flee') {
+      targetLeanX = isHoverer ? 0.16 : 0.12;
+    }
+    this.leanX += (targetLeanX - this.leanX) * Math.min(1, dtSec * 12);
+    this.body.rotation.x = this.leanX;
+
+    if (this.contactShadow) {
+      const sc = Math.max(0.72, 1 - Math.max(0, liftY) * 0.55);
+      this.contactShadow.scale.set(sc, sc, 1);
     }
 
     if (this.wings.length === 2) {
-      const flap = Math.sin(this.phase * 0.85) * 0.45;
+      const flap = Math.sin(this.phase * (this.state === 'chase' || this.state === 'attack' ? 1.2 : 0.85)) * 0.48;
       this.wings[0].rotation.z = flap;
       this.wings[1].rotation.z = -flap;
     }
     if (this.auraRing) {
       const pulse = 1 + Math.sin(this.phase * 0.5) * 0.08;
       this.auraRing.scale.set(pulse, pulse, 1);
+    }
+    if (this.bossOrbs) {
+      this.bossOrbs.rotation.y += dtSec * 1.35;
+      this.bossOrbs.position.y = Math.sin(this.phase * 0.5) * 0.18;
+      for (let i = 0; i < this.bossOrbs.children.length; i++) {
+        this.bossOrbs.children[i].rotation.y += dtSec * 2.4;
+        this.bossOrbs.children[i].rotation.x += dtSec * 1.6;
+      }
     }
   }
 
@@ -503,5 +658,14 @@ export class VoxelMonster {
       this.auraRing.geometry.dispose();
       (this.auraRing.material as THREE.Material).dispose();
     }
+    if (this.contactShadow) {
+      this.contactShadow.geometry.dispose();
+      (this.contactShadow.material as THREE.Material).dispose();
+    }
+    if (this.bossOrbGeo) this.bossOrbGeo.dispose();
+    if (this.bossOrbMat) this.bossOrbMat.dispose();
+    for (const m of this.ownMats) m.dispose();
+    this.ownMats.length = 0;
+    this.savedEmissive.clear();
   }
 }

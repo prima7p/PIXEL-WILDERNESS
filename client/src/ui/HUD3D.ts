@@ -1,4 +1,4 @@
-import { BIOME_COLORS, CHUNK_TILES, SERVER_TILE_PX, SKIN_HEX, WORLD_PIXEL_SIZE, WORLD_TILES, getHeroCostume, getHeroCostumeSheetImage } from '../core/constants.ts';
+import { BIOME_COLORS, CHUNK_TILES, escapeHtml, SERVER_TILE_PX, SKIN_HEX, WORLD_PIXEL_SIZE, WORLD_TILES, getHeroCostume, getHeroCostumeSheetImage } from '../core/constants.ts';
 import type {
   GameSettings,
   InventoryData,
@@ -357,11 +357,27 @@ export class HUD3D {
   private readonly objectiveCompassEl = document.getElementById('hud-objective-compass')!;
   private readonly interactPromptEl = document.getElementById('hud-interact-prompt')!;
   private readonly statusTrayEl = document.getElementById('hud-status-tray')!;
+  private readonly biomeBannerEl = document.getElementById('hud-biome-banner')!;
+  private readonly lootFeedEl = document.getElementById('hud-loot-feed')!;
   private readonly statusIcons: Record<string, string> = {};
+  private readonly portraitCache = new Map<string, HTMLImageElement | 'missing'>();
+  private readonly waveThreatBarEl = document.getElementById('wave-threat-bar')!;
+  private readonly waveThreatTitleEl = document.getElementById('wave-threat-title')!;
+  private readonly waveThreatLevelEl = document.getElementById('wave-threat-level')!;
+  private readonly waveThreatCountEl = document.getElementById('wave-threat-count')!;
+  private readonly waveThreatLanesEl = document.getElementById('wave-threat-lanes')!;
+  private readonly waveThreatFillEl = document.getElementById('wave-threat-fill')!;
+  private readonly teamPanelEl = document.getElementById('hud-team-panel')!;
+  private readonly teamCountEl = document.getElementById('hud-team-count')!;
+  private readonly teamListEl = document.getElementById('hud-team-list')!;
   private lastStatusSig = '';
+  private lastWaveSig = '';
+  private lastTeamSig = '';
   private lastTempIconKey = '';
   private lastAtmoClass = '';
   private lastMinimapDrawAt = 0;
+  private lastZoneBannerKey = '';
+  private biomeBannerTimer: number | null = null;
   private announcementTimer: number | null = null;
   private lastHpPct = 100;
   private lastBossPct = 100;
@@ -428,6 +444,7 @@ export class HUD3D {
     });
     this._buildStatusIcons128();
     this._mountVitalIcons();
+    this._mountDockIcons128();
   }
 
   private _buildStatusIcons128(): void {
@@ -452,6 +469,7 @@ export class HUD3D {
       debuff_raid: { frame: 'debuff', c1: '#c084fc', c2: '#4c1d95', c3: '#fde047', shape: 'moon' }
     };
 
+    // High-definition 24×24 logical emblem grid upscaled 2× Retina crisp to 48×48!
     const cv = document.createElement('canvas');
     cv.width = 48;
     cv.height = 48;
@@ -460,72 +478,242 @@ export class HUD3D {
 
     for (const [key, s] of Object.entries(specs)) {
       ctx.clearRect(0, 0, 48, 48);
-      const grid: Array<string | null> = new Array(16 * 16).fill(null);
+      const grid: Array<string | null> = new Array(24 * 24).fill(null);
       const px = (x: number, y: number, w: number, h: number, c: string) => {
-        for (let py = y; py < y + h; py++) {
-          for (let px2 = x; px2 < x + w; px2++) {
-            if (px2 >= 0 && px2 < 16 && py >= 0 && py < 16) grid[py * 16 + px2] = c;
+        for (let py = Math.floor(y); py < Math.floor(y + h); py++) {
+          for (let px2 = Math.floor(x); px2 < Math.floor(x + w); px2++) {
+            if (px2 >= 0 && px2 < 24 && py >= 0 && py < 24) grid[py * 24 + px2] = c;
           }
         }
       };
 
-      // Shape-coded frame (colorblind safe!)
+      // Shape-coded 128-Bit metallic crest frame (accessible by shape + color!)
       if (s.frame === 'buff') {
-        px(2, 1, 12, 13, '#0b1120'); px(1, 2, 14, 10, '#0b1120'); px(4, 14, 8, 1, '#0b1120');
-        px(3, 2, 10, 11, '#102920'); px(2, 3, 12, 8, '#102920');
-        px(3, 2, 10, 1, '#4ade80'); px(2, 3, 1, 8, '#22c55e'); px(13, 3, 1, 8, '#15803d'); px(4, 13, 8, 1, '#15803d');
+        // Heraldic Emerald-Gold Shield
+        px(3, 1, 18, 17, '#090e1a'); px(2, 2, 20, 14, '#090e1a'); px(5, 18, 14, 3, '#090e1a'); px(8, 21, 8, 2, '#090e1a');
+        px(4, 2, 16, 15, '#0e2920'); px(3, 3, 18, 12, '#0e2920'); px(6, 17, 12, 3, '#0e2920'); px(9, 20, 6, 2, '#0e2920');
+        px(4, 2, 16, 1, '#86efac'); px(3, 3, 1, 12, '#4ade80'); px(20, 3, 1, 12, '#15803d');
+        px(6, 19, 12, 1, '#15803d'); px(9, 21, 6, 1, '#14532d');
       } else if (s.frame === 'debuff') {
-        px(1, 1, 14, 14, '#0b1120');
-        px(2, 2, 12, 12, '#290d16');
-        px(2, 2, 12, 1, '#ef4444'); px(2, 13, 12, 1, '#991b1b');
-        px(2, 2, 1, 12, '#ef4444'); px(13, 2, 1, 12, '#991b1b');
-        px(1, 1, 2, 2, '#f43f5e'); px(13, 1, 2, 2, '#f43f5e');
-        px(1, 13, 2, 2, '#991b1b'); px(13, 13, 2, 2, '#991b1b');
+        // Spiked Crimson-Gold Warning Emblem
+        px(1, 1, 22, 22, '#090e1a');
+        px(2, 2, 20, 20, '#2b0b15');
+        px(2, 2, 20, 1, '#f87171'); px(2, 2, 1, 20, '#ef4444');
+        px(2, 21, 20, 1, '#991b1b'); px(21, 2, 1, 20, '#991b1b');
+        px(1, 1, 3, 3, '#fde047'); px(20, 1, 3, 3, '#fde047');
+        px(1, 20, 3, 3, '#b91c1c'); px(20, 20, 3, 3, '#b91c1c');
       } else {
-        px(2, 1, 12, 14, '#0b1120'); px(1, 2, 14, 12, '#0b1120');
-        px(2, 2, 12, 12, '#131c2e');
-        px(3, 2, 10, 1, '#475569');
+        // Beveled Charcoal-Bronze Vital Crest
+        px(3, 1, 18, 22, '#090e1a'); px(1, 3, 22, 18, '#090e1a');
+        px(3, 2, 18, 20, '#131d31'); px(2, 3, 20, 18, '#131d31');
+        px(4, 2, 16, 1, '#d4a64a'); px(2, 4, 1, 16, '#8b602c');
+        px(4, 21, 16, 1, '#3b2b18'); px(21, 4, 1, 16, '#3b2b18');
       }
 
       const { c1, c2, c3, shape } = s;
       if (shape === 'heart') {
-        px(4, 5, 3, 4, c1); px(9, 5, 3, 4, c1); px(5, 6, 6, 4, c1); px(6, 10, 4, 2, c2); px(7, 12, 2, 1, c2); px(5, 5, 2, 2, c3);
+        px(5, 7, 6, 6, c2); px(13, 7, 6, 6, c2); px(6, 11, 12, 5, c2); px(8, 16, 8, 2, c2); px(10, 18, 4, 2, c2);
+        px(6, 7, 5, 5, c1); px(13, 7, 5, 5, c1); px(7, 10, 10, 5, c1); px(9, 15, 6, 2, c1); px(11, 17, 2, 1, c1);
+        px(7, 8, 3, 2, c3); px(7, 8, 2, 1, '#ffffff');
       } else if (shape === 'bolt') {
-        px(8, 3, 3, 4, c1); px(5, 6, 6, 3, c1); px(6, 9, 4, 4, c2); px(8, 4, 2, 2, c3);
+        px(11, 4, 6, 6, c2); px(7, 10, 10, 4, c2); px(9, 14, 6, 6, c2);
+        px(12, 4, 4, 6, c1); px(8, 10, 8, 3, c1); px(10, 13, 4, 6, c1);
+        px(12, 5, 2, 4, c3); px(10, 10, 4, 2, '#ffffff');
       } else if (shape === 'meat') {
-        px(4, 6, 7, 5, c1); px(5, 5, 5, 6, c1); px(5, 6, 3, 2, c3); px(10, 7, 3, 2, '#f8fafc');
+        px(5, 9, 11, 8, c2); px(6, 8, 9, 9, c1); px(7, 9, 5, 3, c3); px(8, 9, 2, 1, '#ffffff');
+        px(15, 11, 4, 3, '#cbd5e1'); px(18, 10, 2, 5, '#ffffff');
       } else if (shape === 'drop') {
-        px(7, 3, 2, 3, c1); px(5, 6, 6, 5, c1); px(6, 11, 4, 2, c2); px(6, 7, 2, 2, c3);
+        px(11, 4, 2, 4, c2); px(9, 8, 6, 4, c2); px(7, 12, 10, 6, c2); px(9, 18, 6, 2, c2);
+        px(11, 5, 2, 4, c1); px(8, 11, 8, 6, c1); px(10, 17, 4, 2, c1);
+        px(9, 12, 2, 4, c3); px(9, 12, 1, 2, '#ffffff');
       } else if (shape === 'star') {
-        px(7, 3, 2, 10, c1); px(3, 7, 10, 2, c1); px(5, 5, 6, 6, c1); px(7, 6, 2, 2, c3);
+        px(11, 4, 2, 16, c2); px(4, 11, 16, 2, c2); px(7, 7, 10, 10, c2);
+        px(11, 5, 2, 14, c1); px(5, 11, 14, 2, c1); px(8, 8, 8, 8, c1);
+        px(10, 9, 4, 4, c3); px(11, 10, 2, 2, '#ffffff');
       } else if (shape === 'thermo') {
-        px(7, 3, 2, 7, '#cbd5e1'); px(6, 9, 4, 4, c1); px(7, 6, 2, 5, c1); px(7, 10, 1, 1, c3);
+        px(10, 4, 4, 11, '#94a3b8'); px(11, 5, 2, 9, '#e2e8f0');
+        px(8, 14, 8, 6, c2); px(9, 15, 6, 4, c1); px(11, 8, 2, 8, c1); px(10, 15, 2, 2, c3);
       } else if (shape === 'flame') {
-        px(6, 4, 4, 8, c1); px(5, 7, 6, 5, c1); px(7, 3, 2, 2, c2); px(7, 7, 2, 4, c3);
+        px(9, 6, 6, 13, c2); px(7, 11, 10, 8, c2); px(11, 4, 2, 4, c2);
+        px(9, 8, 6, 10, c1); px(8, 12, 8, 6, c1); px(10, 11, 4, 6, c3); px(11, 13, 2, 3, '#ffffff');
       } else if (shape === 'shield') {
-        px(4, 4, 8, 6, c1); px(5, 10, 6, 2, c2); px(7, 12, 2, 1, c2); px(5, 5, 3, 3, c3);
+        px(6, 5, 12, 10, c2); px(8, 15, 8, 3, c2); px(10, 18, 4, 2, c2);
+        px(7, 6, 10, 9, c1); px(9, 15, 6, 2, c1); px(8, 7, 4, 5, c3); px(8, 7, 2, 2, '#ffffff');
       } else if (shape === 'boot') {
-        px(5, 4, 4, 6, c1); px(5, 9, 7, 3, c1); px(6, 5, 2, 3, c3); px(3, 6, 2, 2, '#38bdf8');
+        px(7, 6, 6, 9, c2); px(7, 14, 11, 5, c2);
+        px(8, 7, 4, 8, c1); px(8, 14, 9, 4, c1); px(9, 8, 2, 5, c3);
+        px(4, 8, 3, 2, '#38bdf8'); px(3, 11, 4, 2, '#bae6fd');
       } else if (shape === 'paw') {
-        px(6, 8, 4, 4, c1); px(4, 5, 2, 2, c3); px(7, 4, 2, 2, c3); px(10, 5, 2, 2, c3);
+        px(8, 12, 8, 6, c2); px(9, 12, 6, 5, c1); px(10, 13, 3, 2, c3);
+        px(6, 8, 3, 3, c3); px(10, 6, 4, 3, c3); px(15, 8, 3, 3, c3);
       } else if (shape === 'skull') {
-        px(5, 4, 6, 5, c1); px(6, 9, 4, 3, c2); px(6, 6, 1, 2, '#0b1120'); px(9, 6, 1, 2, '#0b1120'); px(6, 4, 3, 1, c3);
+        px(7, 5, 10, 9, c2); px(9, 14, 6, 4, c2);
+        px(8, 6, 8, 8, c1); px(10, 14, 4, 3, c1); px(9, 6, 4, 2, c3);
+        px(9, 9, 2, 3, '#090e1a'); px(13, 9, 2, 3, '#090e1a'); px(11, 13, 2, 2, '#090e1a');
       } else if (shape === 'snow') {
-        px(7, 3, 2, 10, c1); px(3, 7, 10, 2, c1); px(5, 5, 2, 2, c3); px(9, 9, 2, 2, c3); px(9, 5, 2, 2, c3); px(5, 9, 2, 2, c3);
+        px(11, 4, 2, 16, c1); px(4, 11, 16, 2, c1);
+        px(6, 6, 3, 3, c3); px(15, 6, 3, 3, c3); px(6, 15, 3, 3, c3); px(15, 15, 3, 3, c3);
+        px(10, 10, 4, 4, '#ffffff');
       } else if (shape === 'moon') {
-        px(5, 4, 5, 8, c1); px(7, 5, 4, 6, '#290d16'); px(6, 4, 2, 3, c3);
+        px(8, 5, 8, 14, c2); px(6, 8, 10, 8, c2);
+        px(9, 6, 6, 12, c1); px(7, 9, 8, 6, c1);
+        px(12, 7, 5, 10, '#2b0b15'); px(9, 8, 2, 4, c3); px(16, 7, 2, 2, '#fde047');
       }
 
-      for (let y = 0; y < 16; y++) {
-        for (let x = 0; x < 16; x++) {
-          const col = grid[y * 16 + x];
+      for (let y = 0; y < 24; y++) {
+        for (let x = 0; x < 24; x++) {
+          const col = grid[y * 24 + x];
           if (!col) continue;
           ctx.fillStyle = col;
-          ctx.fillRect(x * 3, y * 3, 3, 3);
+          ctx.fillRect(x * 2, y * 2, 2, 2);
         }
       }
       this.statusIcons[key] = cv.toDataURL();
     }
+  }
+
+  /**
+   * Generates 14 handcrafted 128-Bit pixel-art UI icons (20×20 -> 40×40 2× Retina) for the HUD Dock
+   * replacing all OS emoji icons with unified RPG pixel iconography!
+   */
+  private _mountDockIcons128(): void {
+    const cv = document.createElement('canvas');
+    cv.width = 40;
+    cv.height = 40;
+    const ctx = cv.getContext('2d')!;
+    ctx.imageSmoothingEnabled = false;
+
+    const makeIcon = (draw: (px: (x: number, y: number, w: number, h: number, c: string) => void) => void): string => {
+      const grid: Array<string | null> = new Array(20 * 20).fill(null);
+      const px = (x: number, y: number, w: number, h: number, c: string) => {
+        for (let py = Math.floor(y); py < Math.floor(y + h); py++) {
+          for (let px2 = Math.floor(x); px2 < Math.floor(x + w); px2++) {
+            if (px2 >= 1 && px2 < 19 && py >= 1 && py < 19) grid[py * 20 + px2] = c;
+          }
+        }
+      };
+      draw(px);
+
+      const filled = (x: number, y: number) => x >= 0 && y >= 0 && x < 20 && y < 20 && grid[y * 20 + x] !== null;
+      ctx.clearRect(0, 0, 40, 40);
+      for (let y = 0; y < 20; y++) {
+        for (let x = 0; x < 20; x++) {
+          let col = grid[y * 20 + x];
+          if (!col && (filled(x - 1, y) || filled(x + 1, y) || filled(x, y - 1) || filled(x, y + 1))) {
+            col = '#0a0f1d';
+          }
+          if (!col) continue;
+          ctx.fillStyle = col;
+          ctx.fillRect(x * 2, y * 2, 2, 2);
+        }
+      }
+      return cv.toDataURL();
+    };
+
+    const dockIcons: Record<string, string> = {
+      bag: makeIcon((px) => {
+        px(7, 3, 6, 3, '#78350f'); px(8, 4, 4, 2, '#d97706');
+        px(4, 6, 12, 11, '#92400e'); px(5, 7, 10, 9, '#b45309'); px(5, 7, 10, 4, '#d97706');
+        px(4, 11, 12, 2, '#5c2c0c'); px(8, 10, 4, 4, '#facc15'); px(9, 11, 2, 2, '#fef9c3');
+      }),
+      craft: makeIcon((px) => {
+        // Steel Anvil + Golden Forge Hammer
+        px(3, 10, 14, 3, '#94a3b8'); px(4, 10, 11, 1, '#f8fafc');
+        px(6, 13, 8, 3, '#475569'); px(4, 16, 12, 2, '#64748b');
+        px(9, 3, 3, 7, '#b45309'); px(7, 2, 7, 3, '#f59e0b'); px(8, 2, 4, 1, '#fef08a');
+      }),
+      shop: makeIcon((px) => {
+        // Golden Coin Pouch + Shimmer Coin
+        px(7, 3, 6, 3, '#b45309'); px(6, 5, 8, 2, '#f59e0b');
+        px(4, 7, 12, 10, '#ca8a04'); px(5, 8, 10, 8, '#facc15'); px(6, 8, 4, 5, '#fef08a');
+        px(9, 10, 2, 5, '#92400e'); px(8, 11, 4, 1, '#92400e'); px(8, 13, 4, 1, '#92400e');
+      }),
+      build: makeIcon((px) => {
+        // Castle Battlement Tower
+        px(4, 4, 3, 3, '#94a3b8'); px(9, 4, 3, 3, '#cbd5e1'); px(14, 4, 3, 3, '#94a3b8');
+        px(4, 7, 13, 10, '#64748b'); px(5, 7, 6, 10, '#94a3b8'); px(5, 7, 11, 2, '#e2e8f0');
+        px(8, 12, 4, 5, '#1e293b'); px(9, 13, 2, 4, '#f59e0b');
+      }),
+      quest: makeIcon((px) => {
+        // Wax-Sealed Parchment Scroll
+        px(4, 4, 12, 12, '#d6b47c'); px(5, 5, 10, 10, '#f3e4c3'); px(4, 3, 12, 2, '#b5894b'); px(4, 15, 12, 2, '#b5894b');
+        px(7, 7, 6, 1, '#78350f'); px(7, 9, 5, 1, '#78350f'); px(7, 11, 4, 1, '#78350f');
+        px(12, 11, 4, 4, '#dc2626'); px(13, 12, 2, 2, '#fca5a5');
+      }),
+      codex: makeIcon((px) => {
+        // Gold-Bound RPG Spellbook
+        px(4, 3, 12, 14, '#581c87'); px(5, 4, 10, 12, '#7e22ce'); px(4, 3, 3, 14, '#3b0764');
+        px(14, 4, 2, 12, '#fef3c7'); px(8, 7, 4, 6, '#facc15'); px(9, 8, 2, 4, '#ffffff');
+      }),
+      journal: makeIcon((px) => {
+        // Emerald Field Survival Notebook
+        px(4, 3, 12, 14, '#065f46'); px(5, 4, 10, 12, '#10b981'); px(4, 3, 3, 14, '#064e3b');
+        px(14, 4, 2, 12, '#fef3c7'); px(8, 6, 5, 1, '#fef08a'); px(8, 9, 5, 1, '#fef08a'); px(8, 12, 4, 1, '#fef08a');
+      }),
+      rank: makeIcon((px) => {
+        // Golden Survival Trophy Cup
+        px(5, 3, 10, 7, '#d97706'); px(6, 4, 8, 5, '#fbbf24'); px(7, 4, 3, 3, '#fef9c3');
+        px(3, 4, 2, 4, '#f59e0b'); px(15, 4, 2, 4, '#f59e0b');
+        px(8, 10, 4, 3, '#b45309'); px(6, 13, 8, 3, '#f59e0b');
+      }),
+      map: makeIcon((px) => {
+        // Folded World Atlas with Red X
+        px(3, 5, 5, 11, '#d6b47c'); px(8, 4, 5, 11, '#f3e4c3'); px(13, 5, 4, 11, '#d6b47c');
+        px(5, 8, 3, 4, '#4ade80'); px(9, 7, 3, 3, '#38bdf8');
+        px(12, 10, 3, 3, '#ef4444'); px(13, 11, 1, 1, '#fef08a');
+      }),
+      skills: makeIcon((px) => {
+        // Heraldic Sapphire Shield + Star
+        px(4, 3, 12, 9, '#1d4ed8'); px(6, 12, 8, 3, '#1d4ed8'); px(8, 15, 4, 2, '#1e3a8a');
+        px(5, 4, 10, 8, '#38bdf8'); px(7, 12, 6, 2, '#38bdf8');
+        px(9, 6, 2, 6, '#fde047'); px(7, 8, 6, 2, '#fde047'); px(9, 8, 2, 2, '#ffffff');
+      }),
+      skill: makeIcon((px) => {
+        // Blazing Signature Lightning Starburst [Space]
+        px(9, 2, 4, 5, '#f59e0b'); px(7, 6, 6, 4, '#fbbf24');
+        px(5, 9, 10, 3, '#fde047'); px(8, 11, 5, 4, '#f59e0b');
+        px(7, 14, 4, 4, '#fbbf24'); px(8, 7, 4, 4, '#ffffff');
+      }),
+      mount: makeIcon((px) => {
+        // Armored Warhorse Head Crest
+        px(6, 9, 8, 8, '#7c4a26'); px(7, 5, 7, 6, '#9a5b32'); px(12, 6, 4, 4, '#9a5b32');
+        px(8, 3, 2, 3, '#7c4a26'); px(5, 6, 3, 7, '#f59e0b');
+        px(11, 7, 2, 2, '#38bdf8'); px(12, 9, 4, 2, '#facc15');
+      }),
+      guide: makeIcon((px) => {
+        // Radiant Speech Emblem
+        px(3, 4, 14, 10, '#0284c7'); px(4, 5, 12, 8, '#38bdf8'); px(5, 5, 10, 2, '#bae6fd');
+        px(6, 14, 4, 3, '#0284c7'); px(7, 14, 2, 2, '#38bdf8');
+        px(6, 8, 2, 2, '#fef08a'); px(9, 8, 2, 2, '#fef08a'); px(12, 8, 2, 2, '#fef08a');
+      }),
+      cam: makeIcon((px) => {
+        // Crystal Lens 3D Camera
+        px(3, 6, 14, 10, '#334155'); px(4, 7, 12, 8, '#475569'); px(7, 4, 6, 3, '#64748b');
+        px(7, 8, 6, 6, '#0ea5e9'); px(8, 9, 4, 4, '#7dd3fc'); px(8, 9, 2, 2, '#ffffff');
+      }),
+      theme: makeIcon((px) => {
+        // Radiant Prism Crystal Star
+        px(9, 2, 2, 16, '#facc15'); px(2, 9, 16, 2, '#38bdf8');
+        px(6, 6, 8, 8, '#c084fc'); px(7, 7, 6, 6, '#fde047'); px(9, 9, 2, 2, '#ffffff');
+      }),
+      save: makeIcon((px) => {
+        // Emerald Save Rune Disk
+        px(4, 3, 12, 14, '#15803d'); px(5, 4, 10, 12, '#22c55e');
+        px(6, 4, 7, 5, '#e2e8f0'); px(10, 5, 2, 3, '#334155');
+        px(6, 11, 8, 5, '#fef08a'); px(7, 12, 6, 1, '#854d0e');
+      }),
+      pause: makeIcon((px) => {
+        // Beveled Brass Gear Cog
+        px(8, 2, 4, 16, '#d97706'); px(2, 8, 16, 4, '#d97706');
+        px(4, 4, 12, 12, '#f59e0b'); px(5, 5, 10, 10, '#fde047');
+        px(7, 7, 6, 6, '#1e293b'); px(8, 8, 4, 4, '#0f172a');
+      })
+    };
+
+    document.querySelectorAll<HTMLImageElement>('img[data-dock-ico]').forEach((img) => {
+      const key = img.dataset.dockIco || '';
+      if (dockIcons[key]) img.src = dockIcons[key];
+    });
   }
 
   private _mountVitalIcons(): void {
@@ -654,6 +842,65 @@ export class HUD3D {
     this.announcementTimer = window.setTimeout(() => el.classList.add('hidden'), 5000);
   }
 
+  pushLootFeed(itemId: string, quantity: number, itemDef?: { name: string; rarity: string }): void {
+    if (!itemId || quantity <= 0) return;
+    const icons = this.getIcons();
+    const rarityColors: Record<string, string> = {
+      common: '#e2e8f0', uncommon: '#4ade80', rare: '#60a5fa', epic: '#c084fc', legendary: '#fbbf24'
+    };
+    const rarity = (itemDef?.rarity || 'common').toLowerCase();
+    const col = rarityColors[rarity] || '#e2e8f0';
+    const chip = document.createElement('div');
+    chip.className = 'loot-chip';
+    chip.style.borderColor = col;
+    chip.innerHTML = `${icons[itemId] ? `<img src="${icons[itemId]}" alt="${itemId}"/>` : ''}<span style="color:${col}">+${quantity} ${itemDef?.name || itemId.replace(/_/g, ' ')}</span>`;
+    this.lootFeedEl.appendChild(chip);
+    while (this.lootFeedEl.children.length > 4) this.lootFeedEl.removeChild(this.lootFeedEl.firstChild!);
+    window.setTimeout(() => {
+      chip.style.opacity = '0';
+      window.setTimeout(() => chip.remove(), 220);
+    }, 2600);
+  }
+
+  private _checkZoneBanner(self: PlayerState, biomeNames: Record<string, { name: string }>): void {
+    let zoneKey = `biome:${self.biome}`;
+    let label = biomeNames[self.biome]?.name || 'Green Forest';
+    let accent = '#d4a64a';
+
+    const biomeIcons: Record<string, [string, string]> = {
+      green_forest: ['🌲', '#4ade80'],
+      snow_mountain: ['❄', '#7dd3fc'],
+      desert: ['☀', '#fbbf24'],
+      dark_swamp: ['☠', '#a3e635'],
+      ancient_dungeon: ['🐉', '#c084fc']
+    };
+    const [bIcon, bCol] = biomeIcons[self.biome] || ['✦', '#fde047'];
+    label = `${bIcon} ${label}`;
+    accent = bCol;
+
+    for (const sb of this.overviewMap?.subBiomes || []) {
+      if (Math.hypot(self.x - sb.x, self.y - sb.y) <= sb.radius * SERVER_TILE_PX) {
+        zoneKey = `sub:${sb.id}`;
+        label = `${sb.icon} ${sb.name}`;
+        accent = sb.color;
+        break;
+      }
+    }
+
+    if (!this.lastZoneBannerKey) {
+      this.lastZoneBannerKey = zoneKey;
+      return;
+    }
+    if (zoneKey === this.lastZoneBannerKey) return;
+    this.lastZoneBannerKey = zoneKey;
+    this.biomeBannerEl.textContent = label;
+    this.biomeBannerEl.style.borderColor = accent;
+    this.biomeBannerEl.style.color = accent;
+    this.biomeBannerEl.classList.remove('hidden');
+    if (this.biomeBannerTimer !== null) clearTimeout(this.biomeBannerTimer);
+    this.biomeBannerTimer = window.setTimeout(() => this.biomeBannerEl.classList.add('hidden'), 2600);
+  }
+
   setBuildHint(name: string | null): void {
     const el = document.getElementById('hud-build-hint')!;
     if (name) {
@@ -714,7 +961,10 @@ export class HUD3D {
       this.hpGhostEl.style.width = `${hpPct}%`;
     }
     this.lastHpPct = hpPct;
-    this.lowHpVignette.classList.toggle('hidden', isLow || !(hpPct > 0 && hpPct <= 30));
+    const isLowHp = hpPct > 0 && hpPct <= 30;
+    this.lowHpVignette.classList.toggle('hidden', isLow || !isLowHp);
+    document.getElementById('ico-vital-hp')?.classList.toggle('hp-heartbeat', !isLow && isLowHp);
+    this._checkZoneBanner(self, biomeNames);
 
     this._setBar('stamina', self.stamina, self.maxStamina, `${self.stamina}`);
     this._setBar('hunger', self.hunger, self.maxHunger, `${self.hunger}`);
@@ -770,7 +1020,7 @@ export class HUD3D {
     document.getElementById('hud-player-count')!.textContent = `👥 ${snap.players.length} Online`;
     document.getElementById('hud-room-code')!.textContent = roomCode || 'SOLO';
 
-    let activeBoss: { name: string; hp: number; maxHp: number } | null = null;
+    let activeBoss: { name: string; type?: string; hp: number; maxHp: number } | null = null;
     let bestD = 700;
     for (const b of snap.bosses || []) {
       const d = Math.hypot(b.x - self.x, b.y - self.y);
@@ -784,6 +1034,18 @@ export class HUD3D {
       bossWrap.classList.remove('hidden');
       document.getElementById('boss-bar-name')!.textContent = `☠ BOSS: ${activeBoss.name}`;
       document.getElementById('boss-bar-hp')!.textContent = `${activeBoss.hp} / ${activeBoss.maxHp}`;
+      const bossPortraitEl = document.getElementById('boss-bar-portrait') as HTMLImageElement | null;
+      if (bossPortraitEl) {
+        const bossKey = activeBoss.type || activeBoss.name.toLowerCase().replace(/\s+/g, '_');
+        const pFile = this.getWorld()?.assets.manifest?.portraits?.[bossKey];
+        if (pFile) {
+          const nextSrc = `/assets/portraits/${pFile}`;
+          if (bossPortraitEl.getAttribute('src') !== nextSrc) bossPortraitEl.src = nextSrc;
+          bossPortraitEl.classList.remove('hidden');
+        } else {
+          bossPortraitEl.classList.add('hidden');
+        }
+      }
       const pct = Math.max(0, Math.min(100, (activeBoss.hp / Math.max(1, activeBoss.maxHp)) * 100));
       document.getElementById('boss-bar-fill')!.style.width = `${pct}%`;
       if (isLow) {
@@ -814,9 +1076,117 @@ export class HUD3D {
       }
     }
     if (!(isLow && invOpen)) {
+      this._updateWaveThreatBar(snap);
+      this._updateTeamStatusPanel(snap, self, biomeNames);
       this._updateObjectiveCompass(self, snap.bosses || [], snap.hordes || []);
       this._updateInteractPrompt(self);
     }
+  }
+
+  private _updateWaveThreatBar(snap: WorldSnapshotPayload): void {
+    const hordes = snap.hordes || [];
+    const monsters = snap.monsters || [];
+    const isNight = Boolean(snap.survival?.isNight);
+    const self = (snap.players || []).find((p) => p.hp > 0);
+    let nearbyHostiles = 0;
+    let activeRaiders = 0;
+    for (const m of monsters) {
+      if (m.hp <= 0 || m.disposition === 'passive' || m.disposition === 'tamed') continue;
+      const d = self ? Math.hypot(m.x - self.x, m.y - self.y) : 0;
+      if (d <= 28 * SERVER_TILE_PX) nearbyHostiles++;
+      if (m.isBoss || m.disposition === 'hostile') activeRaiders++;
+    }
+    const incomingHordeCount = hordes.reduce((sum, h) => sum + (h.remaining || 0), 0);
+    const totalThreat = incomingHordeCount + (isNight ? activeRaiders : nearbyHostiles);
+    const show = hordes.length > 0 || isNight || nearbyHostiles >= 4;
+    if (!show) {
+      if (this.lastWaveSig !== 'hidden') {
+        this.lastWaveSig = 'hidden';
+        this.waveThreatBarEl.classList.add('hidden');
+      }
+      return;
+    }
+
+    const waveNum = hordes[0]?.waveNumber || snap.survival?.dayNumber || 1;
+    const lanes = hordes.length ? Array.from(new Set(hordes.map((h) => h.lane))).join(' • ') : 'Perimeter Watch';
+    const breaching = hordes.some((h) => h.state === 'breaching');
+    const level: 'low' | 'med' | 'high' | 'extreme' =
+      breaching || totalThreat >= 22 ? 'extreme' :
+      hordes.length > 0 || totalThreat >= 12 ? 'high' :
+      isNight || nearbyHostiles >= 6 ? 'med' : 'low';
+    const pct = Math.max(10, Math.min(100, Math.round((totalThreat / 28) * 100)));
+
+    const sig = `${waveNum}:${lanes}:${level}:${totalThreat}:${breaching ? 1 : 0}:${isNight ? 1 : 0}`;
+    if (sig === this.lastWaveSig) return;
+    this.lastWaveSig = sig;
+
+    this.waveThreatBarEl.classList.remove('hidden');
+    this.waveThreatTitleEl.textContent = breaching
+      ? `🔥 WAVE #${waveNum} — PERIMETER BREACH!`
+      : hordes.length > 0
+      ? `⚠ WAVE #${waveNum} — INCOMING ASSAULT`
+      : isNight
+      ? `🌙 NIGHT ${snap.survival?.dayNumber || 1} — SURVIVAL WATCH`
+      : `⚔ AREA THREAT — WILDERNESS ALERT`;
+    this.waveThreatLevelEl.className = `threat-badge threat-${level}`;
+    this.waveThreatLevelEl.textContent =
+      level === 'extreme' ? '☠ EXTREME' :
+      level === 'high' ? '⚠ HIGH THREAT' :
+      level === 'med' ? '▲ ELEVATED' : '✓ LOW';
+    this.waveThreatCountEl.textContent = hordes.length > 0
+      ? `👹 ${incomingHordeCount} Incoming • ${activeRaiders} Active`
+      : `👹 ${isNight ? activeRaiders : nearbyHostiles} Hostiles Nearby`;
+    this.waveThreatLanesEl.textContent = hordes.length > 0 ? `Lanes: ${lanes}` : isNight ? 'Defend Base' : 'Stay Alert';
+    this.waveThreatFillEl.style.width = `${pct}%`;
+  }
+
+  private _updateTeamStatusPanel(
+    snap: WorldSnapshotPayload,
+    self: PlayerState,
+    biomeNames: Record<string, { name: string }>
+  ): void {
+    const players = snap.players || [];
+    if (players.length <= 1) {
+      if (this.lastTeamSig !== 'solo') {
+        this.lastTeamSig = 'solo';
+        this.teamPanelEl.classList.add('hidden');
+      }
+      return;
+    }
+
+    const teammates = players.filter((p) => p.id !== self.id).slice(0, 5);
+    const sig = teammates
+      .map((p) => `${p.id}:${p.name}:${p.level}:${Math.round(p.hp)}:${p.maxHp}:${p.alive ? 1 : 0}:${p.biome}:${Math.round(Math.hypot(p.x - self.x, p.y - self.y) / 64)}`)
+      .join('|');
+    if (sig === this.lastTeamSig) return;
+    this.lastTeamSig = sig;
+
+    this.teamPanelEl.classList.remove('hidden');
+    this.teamCountEl.textContent = `${players.length} Online`;
+    const portraits = this.getWorld()?.assets.manifest?.portraits || {};
+    this.teamListEl.innerHTML = teammates
+      .map((p) => {
+        const hpPct = Math.max(0, Math.min(100, Math.round((p.hp / Math.max(1, p.maxHp)) * 100)));
+        const distM = Math.round(Math.hypot(p.x - self.x, p.y - self.y) / SERVER_TILE_PX);
+        const biomeShort = (biomeNames[p.biome]?.name || p.biome).split(' ')[0];
+        const statusTag = p.alive ? `${distM}m • ${escapeHtml(biomeShort)}` : '☠ DOWN';
+        const pFile = portraits[p.characterClass || 'ranger'];
+        return `
+          <div class="team-member-row${p.alive ? '' : ' is-down'}">
+            <div class="team-member-body">
+              ${pFile ? `<img src="/assets/portraits/${pFile}" alt="" class="team-member-avatar" />` : ''}
+              <div class="team-member-col">
+                <div class="team-member-top">
+                  <span class="team-member-name">${escapeHtml(p.name)} <em class="muted-text">Lv.${p.level}</em></span>
+                  <span class="team-member-meta">${statusTag}</span>
+                </div>
+                <div class="team-hp-track"><div class="team-hp-fill" style="width:${hpPct}%"></div></div>
+              </div>
+            </div>
+          </div>
+        `;
+      })
+      .join('');
   }
 
   private _updateObjectiveCompass(
@@ -973,8 +1343,21 @@ export class HUD3D {
         node.img.style.display = '';
         node.hasSrc = true;
       }
-      const nextVal = String(resources[k] ?? 0);
-      if (node.txt.data !== nextVal) node.txt.data = nextVal;
+      const prevVal = Number(node.txt.data) || 0;
+      const nextNum = resources[k] ?? 0;
+      const nextVal = String(nextNum);
+      if (node.txt.data !== nextVal) {
+        node.txt.data = nextVal;
+        if (nextNum > prevVal && prevVal > 0 && !document.body.classList.contains('perf-low')) {
+          const chip = node.img.parentElement;
+          if (chip) {
+            chip.classList.remove('res-bump');
+            void chip.offsetWidth;
+            chip.classList.add('res-bump');
+            window.setTimeout(() => chip.classList.remove('res-bump'), 280);
+          }
+        }
+      }
     }
 
     const row = document.getElementById('hotbar-slots')!;
@@ -1041,7 +1424,14 @@ export class HUD3D {
     if (activeSlot) {
       const activeDef = itemDefs[activeSlot.itemId];
       const label = activeDef ? activeDef.name : activeSlot.itemId.replace(/_/g, ' ');
+      const rarityColors: Record<string, string> = {
+        common: '#fde047', uncommon: '#4ade80', rare: '#38bdf8', epic: '#c084fc', legendary: '#facc15'
+      };
+      const rarityKey = (activeDef?.rarity || 'common').toLowerCase();
+      const accent = rarityColors[rarityKey] || '#fde047';
       this.activeLabelEl.textContent = `${label}${activeSlot.quantity > 1 ? ` ×${activeSlot.quantity}` : ''}`;
+      this.activeLabelEl.style.borderColor = accent;
+      this.activeLabelEl.style.color = accent;
       this.activeLabelEl.classList.remove('hidden');
     } else {
       this.activeLabelEl.classList.add('hidden');
@@ -1077,6 +1467,39 @@ export class HUD3D {
       }
     }
 
+    // Auto-upgrade to forged HD Pixel Art portrait PNG ONLY when registered in manifest.json (zero 404 probes!)
+    const portraitFile = this.getWorld()?.assets.manifest?.portraits?.[cls];
+    if (portraitFile) {
+      const cachedPortrait = this.portraitCache.get(cls);
+      if (cachedPortrait instanceof HTMLImageElement && cachedPortrait.complete && cachedPortrait.naturalWidth > 0) {
+        const bgHex =
+          cls === 'engineer' ? '#36210c' :
+          cls === 'necromancer' ? '#1c0b2e' :
+          cls === 'dragoon' ? '#381010' :
+          cls === 'valkyrie' ? '#0c273b' :
+          cls === 'samurai' ? '#0c2233' :
+          cls === 'paladin' ? '#33240d' :
+          cls === 'tamer' ? '#2e1226' :
+          cls === 'alchemist' ? '#1a1336' :
+          cls === 'mage' ? '#2e1065' :
+          cls === 'knight' ? '#1e293b' :
+          cls === 'builder' ? '#451a03' : '#143326';
+        c.fillStyle = bgHex;
+        c.fillRect(0, 0, W, H);
+        c.drawImage(cachedPortrait, 0, 0, W, H);
+        return;
+      } else if (cachedPortrait === undefined) {
+        this.portraitCache.set(cls, 'missing');
+        const probe = new Image();
+        probe.onload = () => {
+          this.portraitCache.set(cls, probe);
+          this.lastAvatarSig = '';
+        };
+        probe.onerror = () => this.portraitCache.set(cls, 'missing');
+        probe.src = `/assets/portraits/${portraitFile}`;
+      }
+    }
+
     c.save();
     c.scale(W / 44, H / 44);
 
@@ -1087,7 +1510,18 @@ export class HUD3D {
     };
 
     // 128-Bit Twilight RPG Portrait Backdrop + Golden Aura Rim
-    const bgHex = cls === 'mage' ? '#2e1065' : cls === 'knight' ? '#1e293b' : cls === 'builder' ? '#451a03' : '#143326';
+    const bgHex =
+      cls === 'engineer' ? '#362109' :
+      cls === 'necromancer' ? '#1c0b2e' :
+      cls === 'dragoon' ? '#360d0d' :
+      cls === 'valkyrie' ? '#0b2538' :
+      cls === 'samurai' ? '#0c2233' :
+      cls === 'paladin' ? '#33240d' :
+      cls === 'tamer' ? '#2e1226' :
+      cls === 'alchemist' ? '#1a1336' :
+      cls === 'mage' ? '#2e1065' :
+      cls === 'knight' ? '#1e293b' :
+      cls === 'builder' ? '#451a03' : '#143326';
     px(0, 0, 44, 44, bgHex);
     px(2, 2, 40, 20, 'rgba(255,255,255,0.06)');
     px(6, 6, 32, 32, 'rgba(253,224,71,0.08)');
@@ -1118,7 +1552,41 @@ export class HUD3D {
     px(20, 23, 4, 1, '#a16244');
 
     // Detailed 128-Bit Class Headgear with ink outline & highlights
-    if (cls === 'ranger') {
+    if (cls === 'engineer') {
+      px(7, 5, 30, 9, '#0b1120'); px(9, 6, 26, 7, '#b45309'); px(12, 4, 20, 4, '#f59e0b');
+      px(12, 10, 8, 5, '#0b1120'); px(13, 11, 6, 3, '#38bdf8'); px(14, 11, 2, 1, '#e0f2fe');
+      px(24, 10, 8, 5, '#0b1120'); px(25, 11, 6, 3, '#38bdf8'); px(26, 11, 2, 1, '#e0f2fe');
+      px(14, 24, 16, 6, '#92400e'); px(16, 25, 12, 3, '#d97706');
+    } else if (cls === 'necromancer') {
+      px(6, 3, 32, 14, '#0b1120'); px(8, 5, 28, 10, '#1e1b4b'); px(10, 6, 24, 5, '#3b0764');
+      px(18, 2, 8, 4, '#a855f7'); px(20, 3, 4, 2, '#22d3ee');
+      px(16, 17, 4, 4, '#a855f7'); px(24, 17, 4, 4, '#a855f7');
+    } else if (cls === 'dragoon') {
+      px(8, 4, 28, 11, '#0b1120'); px(10, 6, 24, 8, '#991b1b'); px(12, 6, 20, 3, '#dc2626');
+      px(3, 1, 7, 9, '#f97316'); px(4, 2, 3, 5, '#fde047');
+      px(34, 1, 7, 9, '#f97316'); px(37, 2, 3, 5, '#fde047');
+      px(18, 3, 8, 5, '#facc15');
+    } else if (cls === 'valkyrie') {
+      px(9, 4, 26, 11, '#0b1120'); px(10, 6, 24, 8, '#e0f2fe'); px(12, 7, 20, 3, '#ffffff');
+      px(2, 2, 9, 9, '#38bdf8'); px(4, 3, 5, 5, '#f0f9ff');
+      px(33, 2, 9, 9, '#38bdf8'); px(35, 3, 5, 5, '#f0f9ff');
+      px(19, 4, 6, 4, '#0284c7');
+    } else if (cls === 'samurai') {
+      px(3, 6, 38, 6, '#0b1120'); px(4, 7, 36, 4, '#b45309'); px(10, 4, 24, 4, '#f59e0b');
+      px(18, 2, 8, 4, '#fef08a'); px(13, 25, 18, 4, '#dc2626');
+    } else if (cls === 'paladin') {
+      px(9, 4, 26, 11, '#0b1120'); px(10, 6, 24, 8, '#e2e8f0'); px(12, 7, 20, 3, '#ffffff');
+      px(4, 3, 6, 7, '#fde047'); px(34, 3, 6, 7, '#fde047'); px(19, 2, 6, 5, '#38bdf8');
+    } else if (cls === 'tamer') {
+      px(8, 6, 28, 8, '#0b1120'); px(9, 7, 26, 6, '#9d174d');
+      px(8, 1, 6, 7, '#f472b6'); px(10, 3, 2, 3, '#fdf2f8');
+      px(30, 1, 6, 7, '#f472b6'); px(32, 3, 2, 3, '#fdf2f8');
+      px(12, 25, 20, 4, '#22d3ee');
+    } else if (cls === 'alchemist') {
+      px(8, 5, 28, 9, '#0b1120'); px(10, 6, 24, 7, '#581c87'); px(13, 4, 18, 4, '#9333ea');
+      px(13, 10, 7, 4, '#0b1120'); px(14, 11, 5, 2, '#4ade80');
+      px(24, 10, 7, 4, '#0b1120'); px(25, 11, 5, 2, '#4ade80');
+    } else if (cls === 'ranger') {
       px(8, 5, 28, 9, '#0b1120');
       px(9, 7, 26, 6, '#166534');
       px(13, 3, 18, 5, '#22c55e');
@@ -1158,6 +1626,13 @@ export class HUD3D {
     const row = document.getElementById('hotbar-slots');
     const slotEl = row?.children?.[slotIdx] as HTMLElement | undefined;
     if (!slotEl) return;
+    const lowOrCalm = document.body.classList.contains('perf-low') || document.body.classList.contains('reduced-motion');
+    if (!lowOrCalm) {
+      slotEl.classList.remove('slot-pop');
+      void slotEl.offsetWidth;
+      slotEl.classList.add('slot-pop');
+      window.setTimeout(() => slotEl.classList.remove('slot-pop'), 260);
+    }
     slotEl.querySelectorAll('.slot-cd-sweep').forEach((n) => n.remove());
     const sweep = document.createElement('span');
     sweep.className = 'slot-cd-sweep';
@@ -1484,16 +1959,5 @@ export class HUD3D {
       drawMiniTag('E·SWAMP', W * 0.84, H * 0.52);
       drawMiniTag('S·FOREST', W * 0.5, H * 0.88);
     }
-
-    // North compass shield badge
-    ctx.fillStyle = this.mapStyle === 'parchment' ? 'rgba(62, 42, 22, 0.88)' : 'rgba(10, 15, 24, 0.88)';
-    ctx.fillRect(W / 2 - 9, 2, 18, 13);
-    ctx.strokeStyle = this.mapStyle === 'tactical' ? '#22d3ee' : '#d4a64a';
-    ctx.lineWidth = 1;
-    ctx.strokeRect(W / 2 - 9, 2, 18, 13);
-    ctx.font = 'bold 10px "Courier New", monospace';
-    ctx.textAlign = 'center';
-    ctx.fillStyle = '#f87171';
-    ctx.fillText('N', W / 2, 12);
   }
 }

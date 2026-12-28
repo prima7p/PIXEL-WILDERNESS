@@ -384,14 +384,15 @@ export class UIManager {
         container.innerHTML = '<p class="muted-text">No active rooms right now. Click "Create World / Room" to host one!</p>';
         return;
       }
+      const esc = (v) => String(v ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
       container.innerHTML = '';
       for (const r of rooms) {
         const card = document.createElement('div');
         card.className = 'room-card';
         card.innerHTML = `
           <div>
-            <strong>${r.name}</strong> <span class="code-pill-sm">${r.code}</span>
-            <div class="muted-text" style="margin:2px 0">World: ${r.worldName} • ${r.difficulty.toUpperCase()} • ${r.status.toUpperCase()} • ${r.playerCount}/${r.maxPlayers} Players</div>
+            <strong>${esc(r.name)}</strong> <span class="code-pill-sm">${esc(r.code)}</span>
+            <div class="muted-text" style="margin:2px 0">World: ${esc(r.worldName)} • ${esc(r.difficulty.toUpperCase())} • ${esc(r.status.toUpperCase())} • ${r.playerCount}/${r.maxPlayers} Players</div>
           </div>
           <button class="px-btn px-btn-primary px-btn-sm">JOIN</button>
         `;
@@ -399,7 +400,8 @@ export class UIManager {
         container.appendChild(card);
       }
     } catch (err) {
-      container.innerHTML = `<p class="muted-text">Error: ${err.message}</p>`;
+      const escErr = String(err?.message || err).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+      container.innerHTML = `<p class="muted-text">Error: ${escErr}</p>`;
     }
   }
 
@@ -431,8 +433,12 @@ export class UIManager {
     document.getElementById('lobby-player-count').textContent = `${room.players.length}/${room.maxPlayers}`;
 
     const isHost = room.hostUserId === this.app.network.user?.id;
-    document.getElementById('lobby-set-difficulty').value = room.settings?.difficulty || 'normal';
-    document.getElementById('lobby-set-daylen').value = String(room.settings?.dayLengthSec || 240);
+    const diffSel = document.getElementById('lobby-set-difficulty');
+    const daySel = document.getElementById('lobby-set-daylen');
+    const diffVal = room.settings?.difficulty || 'normal';
+    const dayVal = String(room.settings?.dayLengthSec || 1440);
+    if (Array.from(diffSel.options).some((o) => o.value === diffVal)) diffSel.value = diffVal;
+    if (Array.from(daySel.options).some((o) => o.value === dayVal)) daySel.value = dayVal;
     document.getElementById('lobby-set-max').value = String(room.maxPlayers || 4);
 
     ['lobby-set-difficulty', 'lobby-set-daylen', 'lobby-set-max', 'btn-apply-lobby-settings'].forEach((id) => {
@@ -441,6 +447,7 @@ export class UIManager {
     document.getElementById('btn-start-game').classList.toggle('hidden', !isHost);
     document.getElementById('lobby-waiting-hint').classList.toggle('hidden', isHost);
 
+    const esc = (v) => String(v ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
     const list = document.getElementById('lobby-player-list');
     list.innerHTML = '';
     for (const p of room.players) {
@@ -449,7 +456,7 @@ export class UIManager {
       row.innerHTML = `
         <span>
           <span style="display:inline-block;width:10px;height:10px;background:${SKIN_HEX[p.skinColor] || '#48c774'};margin-right:6px"></span>
-          <strong>${p.displayName}</strong> (${p.characterClass}) ${p.isHost ? '👑 HOST' : ''}
+          <strong>${esc(p.displayName)}</strong> (${esc(p.characterClass)}) ${p.isHost ? '👑 HOST' : ''}
         </span>
       `;
       if (isHost && !p.isHost) {

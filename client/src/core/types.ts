@@ -55,6 +55,15 @@ export interface BuildingDef {
   damage?: number;
   range?: number;
   fireRateMs?: number;
+  splashRadius?: number;
+  slowFactor?: number;
+  slowDurationMs?: number;
+  burnDps?: number;
+  burnDurationMs?: number;
+  chainCount?: number;
+  chainRadius?: number;
+  evolutionNames?: string[];
+  apexSkill?: string;
   description: string;
 }
 
@@ -160,6 +169,7 @@ export interface BuildingState {
   maxHp: number;
   targetMode?: string;
   kills?: number;
+  nextUpgradeCost?: Record<string, number> | null;
   storage?: Array<InventorySlot | null>;
   state?: { ready?: boolean; readyAt?: number };
 }

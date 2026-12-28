@@ -130,6 +130,16 @@ export function getHeroCostumeSheetImage(skinId: string, onLoad?: () => void): H
   return img;
 }
 
+/** Escape untrusted user/server strings before inserting into HTML templates. */
+export function escapeHtml(raw: unknown): string {
+  return String(raw ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
 export const SKIN_HEX: Record<string, string> = {
   zoro: '#e879f9',
   commando: '#facc15',

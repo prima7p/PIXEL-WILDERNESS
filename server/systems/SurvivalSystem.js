@@ -15,7 +15,6 @@ class SurvivalSystem {
     this.weather = worldManager.worldRow?.weather || 'clear';
     this.weatherTimerSec = 180;
     this.dayLengthSec = worldManager.settings?.dayLengthSec || 1440; // 24 min/day = 1 real sec per in-game min!
-    this.wasNight = this.isNight();
   }
 
   isNight() {
@@ -100,17 +99,19 @@ class SurvivalSystem {
     const armorItem = player.equipment?.armor ? ITEMS[player.equipment.armor] : null;
     const tempResist = armorItem?.tempResist || 0;
 
-    // Check nearby campfires and roof shelter
+    // Check nearby campfires, torches (warmth only), and roof shelter
+    let nearWarmth = false;
     let nearCampfire = false;
     let underRoof = false;
     for (const b of this.world.buildingSystem.buildings.values()) {
-      const def = BUILDINGS[b.type];
+      const def = Object.hasOwn(BUILDINGS, b.type) ? BUILDINGS[b.type] : null;
       if (!def) continue;
       const bx = b.gridX * TILE_SIZE + TILE_SIZE / 2;
       const by = b.gridY * TILE_SIZE + TILE_SIZE / 2;
       const dist = Math.hypot(player.x - bx, player.y - by);
       if ((b.type === 'campfire' || b.type === 'torch') && dist <= (def.warmthRadius || 150)) {
-        nearCampfire = true;
+        nearWarmth = true;
+        if (b.type === 'campfire') nearCampfire = true;
       }
       if (def.providesShelter && dist <= TILE_SIZE * 1.4) {
         underRoof = true;
@@ -127,11 +128,13 @@ class SurvivalSystem {
       player.stamina = Math.min(player.maxStamina, player.stamina + regenRate * dtSec);
     }
 
-    // Hunger & Thirst gradual decay (balanced for relaxed 24-minute days across 1 km²!)
+    // Hunger & Thirst gradual decay scaled by Difficulty (Easy / Normal / Hard / Extreme!)
+    const diff = this.world.settings?.difficulty || 'normal';
+    const diffMult = diff === 'easy' ? 0.72 : diff === 'hard' ? 1.32 : diff === 'extreme' ? 1.68 : 1.0;
     const exertion = player.isSprinting && player.isMoving ? 1.65 : 1.0;
     const heatThirstMult = biomeId === 'desert' ? 1.55 : 1.0;
-    player.hunger = Math.max(0, player.hunger - 0.14 * exertion * dtSec);
-    player.thirst = Math.max(0, player.thirst - 0.18 * exertion * heatThirstMult * dtSec);
+    player.hunger = Math.max(0, player.hunger - 0.14 * exertion * diffMult * dtSec);
+    player.thirst = Math.max(0, player.thirst - 0.18 * exertion * heatThirstMult * diffMult * dtSec);
 
     // Rain slightly refreshes thirst outdoors
     if (this.weather === 'rain' && !underRoof) {
@@ -146,15 +149,16 @@ class SurvivalSystem {
       if (this.weather === 'snow') targetTemp -= 10;
       if (this.weather === 'sandstorm') targetTemp += 7;
     }
-    if (nearCampfire) {
+    if (nearWarmth) {
       targetTemp = Math.max(targetTemp + 16, 22);
     }
     // Smooth interpolation toward ambient temperature
     player.temperature += (targetTemp - player.temperature) * Math.min(1, dtSec * 0.4);
 
-    // Campfire gentle healing
+    // Campfire gentle healing (campfires ONLY — torches grant warmth/light without free healing!)
+    const campfireHeal = BUILDINGS.campfire?.healPerSec || 2.5;
     if (nearCampfire && player.hp < player.maxHp && player.hunger > 15) {
-      player.hp = Math.min(player.maxHp, player.hp + 3.0 * dtSec);
+      player.hp = Math.min(player.maxHp, player.hp + campfireHeal * dtSec);
     }
 
     // Starvation / Dehydration damage
@@ -162,15 +166,13 @@ class SurvivalSystem {
       this.world.combatSystem.applyEnvironmentDamage(player, 2.2 * dtSec, 'survival', now);
     }
 
-    // Extreme temperature stress (mitigated by armor/roof/campfire)
-    if (!nearCampfire && !underRoof) {
-      if (player.temperature < -2) {
-        const chillDmg = (Math.abs(player.temperature + 2) * 0.18) * (1 - tempResist);
-        this.world.combatSystem.applyEnvironmentDamage(player, chillDmg * dtSec, 'cold', now);
-      } else if (player.temperature > 42) {
-        const heatDmg = ((player.temperature - 42) * 0.2) * (1 - tempResist);
-        this.world.combatSystem.applyEnvironmentDamage(player, heatDmg * dtSec, 'heat', now);
-      }
+    // Extreme temperature stress: warmth/roof prevents freezing; ONLY roof/armor mitigates extreme desert heat!
+    if (!nearWarmth && !underRoof && player.temperature < -2) {
+      const chillDmg = (Math.abs(player.temperature + 2) * 0.18) * (1 - tempResist);
+      this.world.combatSystem.applyEnvironmentDamage(player, chillDmg * dtSec, 'cold', now);
+    } else if (!underRoof && player.temperature > 42) {
+      const heatDmg = ((player.temperature - 42) * 0.2) * (1 - tempResist);
+      this.world.combatSystem.applyEnvironmentDamage(player, heatDmg * dtSec, 'heat', now);
     }
 
     // Tile hazards: Swamp poison pools & Dungeon spike traps
