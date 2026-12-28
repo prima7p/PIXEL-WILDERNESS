@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { CHUNK_TILES, SERVER_TILE_PX, toServerX, toServerY, toWorldX, toWorldZ } from '../core/constants.ts';
+import { CHUNK_TILES, SERVER_TILE_PX, WORLD_TILES, getHeroCostume, toServerX, toServerY, toWorldX, toWorldZ } from '../core/constants.ts';
 import { AssetLoader } from '../core/AssetLoader.ts';
 import { GameRenderer } from '../core/Renderer.ts';
 import { TextureFactory } from '../core/TextureFactory.ts';
@@ -79,7 +79,11 @@ export class GameWorld3D {
   private dioramaMixers: THREE.AnimationMixer[] = [];
   private dioramaHeroSlot: THREE.Group | null = null;
   private dioramaHeroMixer: THREE.AnimationMixer | null = null;
+  private dioramaHeroSpriteTex: THREE.Texture | null = null;
+  private dioramaHeroSpriteFrames = 8;
+  private dioramaHeroSpriteClock = 0;
   private dioramaHeroClass = 'ranger';
+  private dioramaHeroSkin = 'zoro';
   private dioramaFireLight: THREE.PointLight | null = null;
   private dioramaEmbers: Array<{ mesh: THREE.Mesh; baseAngle: number; radius: number; y: number; speed: number }> = [];
   private dioramaEmberMat: THREE.MeshBasicMaterial | null = null;
@@ -110,6 +114,7 @@ export class GameWorld3D {
   private lastSplashAt = 0;
   private lastPoisonAt = 0;
   private lastPruneAt = 0;
+  private lastChunkRecoverAt = 0;
   private selfPoisoned = false;
   private selfMounted = false;
   private hitstopSec = 0;
@@ -311,8 +316,49 @@ export class GameWorld3D {
 
   private _populateDioramaHero(): void {
     if (!this.dioramaHeroSlot) return;
+    if (this.dioramaHeroSpriteTex) {
+      this.dioramaHeroSpriteTex.dispose();
+      this.dioramaHeroSpriteTex = null;
+    }
     this.dioramaHeroSlot.clear();
     this.dioramaHeroMixer = null;
+
+    const costume = getHeroCostume(this.dioramaHeroSkin);
+    if (costume) {
+      const rows = costume.rows || 3;
+      const idleV = (rows - 1) / rows;
+      const tex = new THREE.TextureLoader().load(costume.sheetUrl, (loaded) => {
+        loaded.magFilter = THREE.NearestFilter;
+        loaded.minFilter = THREE.NearestFilter;
+        loaded.generateMipmaps = false;
+        loaded.colorSpace = THREE.SRGBColorSpace;
+        loaded.wrapS = THREE.RepeatWrapping;
+        loaded.wrapT = THREE.ClampToEdgeWrapping;
+        loaded.repeat.set(1 / costume.frames, 1 / rows);
+        loaded.offset.set(0, idleV);
+        loaded.needsUpdate = true;
+      });
+      tex.magFilter = THREE.NearestFilter;
+      tex.minFilter = THREE.NearestFilter;
+      tex.generateMipmaps = false;
+      tex.colorSpace = THREE.SRGBColorSpace;
+      tex.wrapS = THREE.RepeatWrapping;
+      tex.wrapT = THREE.ClampToEdgeWrapping;
+      tex.repeat.set(1 / costume.frames, 1 / rows);
+      tex.offset.set(0, idleV);
+
+      const mat = new THREE.SpriteMaterial({ map: tex, transparent: true, alphaTest: 0.2, depthWrite: false });
+      const sp = new THREE.Sprite(mat);
+      const sc = costume.worldScale * 1.15;
+      sp.scale.set(sc, sc, 1);
+      sp.position.set(0, sc * 0.43, 0);
+      this.dioramaHeroSlot.add(this.models.createBlobShadow(1.25, 1.1, 0.03));
+      this.dioramaHeroSlot.add(sp);
+      this.dioramaHeroSpriteTex = tex;
+      this.dioramaHeroSpriteFrames = costume.frames;
+      return;
+    }
+
     const cls = this.dioramaHeroClass || 'ranger';
     const inst = this.assets.instantiateModel([`player_${cls}`, cls, 'player_ranger']);
     if (inst) {
@@ -326,9 +372,12 @@ export class GameWorld3D {
     }
   }
 
-  public setMenuPreviewHero(characterClass: string): void {
-    if (!characterClass || this.dioramaHeroClass === characterClass) return;
-    this.dioramaHeroClass = characterClass;
+  public setMenuPreviewHero(characterClass: string, skinColor?: string): void {
+    const nextCls = characterClass || this.dioramaHeroClass;
+    const nextSkin = skinColor ?? this.dioramaHeroSkin;
+    if (this.dioramaHeroClass === nextCls && this.dioramaHeroSkin === nextSkin) return;
+    this.dioramaHeroClass = nextCls;
+    this.dioramaHeroSkin = nextSkin;
     this._populateDioramaHero();
   }
 
@@ -347,6 +396,33 @@ export class GameWorld3D {
       this._selfPosCache.z = 80;
     }
     return this._selfPosCache;
+  }
+
+  /**
+   * Immediately snaps the local hero, camera, and nearby queued chunks to `(wx, wz)`
+   * (used on Fast Travel & Respawn so chunk pruning NEVER deletes destination chunks!).
+   */
+  public snapSelfTo(wx: number, wz: number): void {
+    const self = this.selfPlayerId != null ? this.players.get(this.selfPlayerId) : null;
+    if (self) {
+      self.targetPos.set(wx, 0, wz);
+      self.root.position.set(wx, 0, wz);
+    }
+    this.camera.snapTo(wx, wz);
+    this.lastPruneAt = performance.now();
+
+    const pcx = Math.floor(wx / CHUNK_TILES);
+    const pcz = Math.floor(wz / CHUNK_TILES);
+    for (let i = this.pendingChunks.length - 1; i >= 0; i--) {
+      const c = this.pendingChunks[i];
+      if (Math.max(Math.abs(c.chunkX - pcx), Math.abs(c.chunkY - pcz)) <= 1) {
+        this.pendingChunks.splice(i, 1);
+        if (!this.chunks.hasChunk(c.chunkX, c.chunkY)) {
+          this.chunks.addChunk(c);
+        }
+      }
+    }
+    this._updateDistanceCulling(wx, wz);
   }
 
   public applyVisualSettings(settings: GameSettings): void {
@@ -493,6 +569,16 @@ export class GameWorld3D {
       this.keysDown.delete(e.key.toLowerCase());
     });
 
+    // Clear held keys if browser tab loses focus so WASD NEVER gets stuck!
+    window.addEventListener('blur', () => {
+      this.keysDown.clear();
+      this.leftMouseHeld = false;
+      if (this.active) {
+        this.lastInputSig = '0,0,0';
+        this.network.sendFast('player:input', { dx: 0, dy: 0, sprint: false });
+      }
+    });
+
     dom.addEventListener('contextmenu', (e) => e.preventDefault());
 
     dom.addEventListener('mousemove', (e) => {
@@ -507,6 +593,10 @@ export class GameWorld3D {
     });
 
     dom.addEventListener('mousedown', (e) => {
+      // Blur chat/input focus immediately when clicking the 3D game world so WASD always responds!
+      if (this._isTyping()) {
+        (document.activeElement as HTMLElement | null)?.blur();
+      }
       if (!this.active || this.isBlocked()) return;
       this.audio.unlock();
 
@@ -575,6 +665,8 @@ export class GameWorld3D {
     // 2. Monster attack
     const mon = this._findMonsterNear(hit.x, hit.z, 1.35);
     if (mon) {
+      const selfEnt = this.selfPlayerId != null ? this.players.get(this.selfPlayerId) : null;
+      if (selfEnt) selfEnt.setLocalFacing(hit.x - selfEnt.root.position.x);
       this.network.send('player:attack', {
         targetX: toServerX(hit.x),
         targetY: toServerY(hit.z),
@@ -617,6 +709,8 @@ export class GameWorld3D {
     }
 
     // 5. Directional swing / bow shot
+    const selfEnt = this.selfPlayerId != null ? this.players.get(this.selfPlayerId) : null;
+    if (selfEnt) selfEnt.setLocalFacing(hit.x - selfEnt.root.position.x);
     this.network.send('player:attack', {
       targetX: toServerX(hit.x),
       targetY: toServerY(hit.z)
@@ -683,11 +777,21 @@ export class GameWorld3D {
     const net = this.network;
 
     net.on('world:init', (data: WorldInitPayload) => this.handleWorldInit(data));
-    net.on('world:chunks', (data: { chunks: ChunkData[]; resources: ResourceNodeState[] }) => {
+    net.on('world:chunks', (data: { centerChunkX?: number; centerChunkY?: number; chunks: ChunkData[]; resources: ResourceNodeState[] }) => {
       const selfPos = this._selfWorldPos();
-      const pcx = Math.floor(selfPos.x / CHUNK_TILES);
-      const pcz = Math.floor(selfPos.z / CHUNK_TILES);
+      // Prefer server-provided destination centerChunk so Fast Travel / Respawn chunks build
+      // right at the destination even if world:chunks arrives 1 frame before snapshot/teleport cb!
+      const pcx = typeof data.centerChunkX === 'number' ? data.centerChunkX : Math.floor(selfPos.x / CHUNK_TILES);
+      const pcz = typeof data.centerChunkY === 'number' ? data.centerChunkY : Math.floor(selfPos.z / CHUNK_TILES);
+      const focusX = typeof data.centerChunkX === 'number' ? (pcx + 0.5) * CHUNK_TILES : selfPos.x;
+      const focusZ = typeof data.centerChunkY === 'number' ? (pcz + 0.5) * CHUNK_TILES : selfPos.z;
+      // Build immediate nearby trees/rocks ONLY when teleporting / spawning into an unloaded area
+      // (during normal walking, incoming chunks are 32m off-screen ahead -> zero socket-handler stutter!)
+      const hadCenterChunk = this.chunks.hasChunk(pcx, pcz);
       let builtImmediate = 0;
+
+      // Reset prune cooldown whenever destination chunks arrive so they can NEVER be pruned mid-teleport!
+      this.lastPruneAt = performance.now();
 
       // Immediately build the 3x3 terrain chunks right under/around the player so Frame 1 (spawn / fast travel)
       // NEVER shows an empty blue sky void; queue outer chunks sorted nearest-first for stutter-free streaming!
@@ -707,27 +811,27 @@ export class GameWorld3D {
         }
       }
 
-      // Build immediate nearby trees/rocks around Spawn synchronously (up to 18 nodes within 16m),
-      // and queue remaining nodes nearest-first so visible forest populates instantaneously!
       const incomingRes = [...(data.resources || [])].sort((a, b) => {
-        const da = (toWorldX(a.x) - selfPos.x) ** 2 + (toWorldZ(a.y) - selfPos.z) ** 2;
-        const db = (toWorldX(b.x) - selfPos.x) ** 2 + (toWorldZ(b.y) - selfPos.z) ** 2;
+        const da = (toWorldX(a.x) - focusX) ** 2 + (toWorldZ(a.y) - focusZ) ** 2;
+        const db = (toWorldX(b.x) - focusX) ** 2 + (toWorldZ(b.y) - focusZ) ** 2;
         return da - db;
       });
       let immediateRes = 0;
       for (const r of incomingRes) {
         if (r.depleted) continue;
-        const d2 = (toWorldX(r.x) - selfPos.x) ** 2 + (toWorldZ(r.y) - selfPos.z) ** 2;
-        if (immediateRes < 18 && d2 <= 16 * 16) {
-          this._upsertResource(r);
-          immediateRes++;
-        } else {
-          this.pendingResources.push(r);
+        if (!hadCenterChunk && immediateRes < 18) {
+          const d2 = (toWorldX(r.x) - focusX) ** 2 + (toWorldZ(r.y) - focusZ) ** 2;
+          if (d2 <= 16 * 16) {
+            this._upsertResource(r);
+            immediateRes++;
+            continue;
+          }
         }
+        this.pendingResources.push(r);
       }
 
       if (builtImmediate > 0 || immediateRes > 0) {
-        this._updateDistanceCulling(selfPos.x, selfPos.z);
+        this._updateDistanceCulling(focusX, focusZ);
       }
     });
     net.on('world:snapshot', (snap: WorldSnapshotPayload) => this.handleSnapshot(snap));
@@ -968,16 +1072,29 @@ export class GameWorld3D {
     const stoneMat = this.textures.getVoxelMaterial('stone_block');
     const crystalMat = this.models.mat(0x22d3ee, 0x0ea5e9);
     const goldMat = this.models.mat(0xfbbf24, 0x78350f);
+    const waystoneRingGeo = new THREE.RingGeometry(0.95, 1.18, 28);
+    waystoneRingGeo.rotateX(-Math.PI / 2);
+    const waystoneRingMat = new THREE.MeshBasicMaterial({
+      color: 0x38bdf8,
+      transparent: true,
+      opacity: 0.45,
+      side: THREE.DoubleSide,
+      depthWrite: false
+    });
     for (const w of data.overviewMap?.waystones || []) {
       const grp = new THREE.Group();
       grp.position.set(toWorldX(w.x), 0, toWorldZ(w.y));
+      grp.add(this.models.createBlobShadow(2.05, 2.05, 0.028));
+      const runeRing = new THREE.Mesh(waystoneRingGeo, waystoneRingMat);
+      runeRing.position.y = 0.045;
+      grp.add(runeRing);
       grp.add(this.models.box(1.15, 0.35, 1.15, stoneMat, 0, 0.175, 0));
       grp.add(this.models.cyl(0.28, 0.38, 1.35, 6, stoneMat, 0, 0.95, 0));
       grp.add(this.models.box(0.55, 0.14, 0.55, goldMat, 0, 1.65, 0));
       const gem = this.models.octa(0.36, crystalMat, 0, 2.35, 0, false);
       gem.name = 'waystone_gem';
       grp.add(gem);
-      const plate = this.models.createUnitPlate(`🌀 ${w.name}`, '#a5f3fc', '#22d3ee', 1, false);
+      const plate = this.models.createUnitPlate(`🌀 ${w.name}`, '#a5f3fc', '#22d3ee', -1, false);
       plate.position.set(0, 3.3, 0);
       grp.add(plate);
       this.scene.add(grp);
@@ -992,6 +1109,7 @@ export class GameWorld3D {
     for (const portal of data.overviewMap?.wavePortals || []) {
       const grp = new THREE.Group();
       grp.position.set(toWorldX(portal.x), 0, toWorldZ(portal.y));
+      grp.add(this.models.createBlobShadow(3.9, 3.4, 0.028));
       grp.add(this.models.box(3.4, 0.4, 3.4, obsidianMat, 0, 0.2, 0));
       grp.add(this.models.box(0.55, 3.6, 0.55, obsidianMat, -1.25, 2.0, 0));
       grp.add(this.models.box(0.55, 3.6, 0.55, obsidianMat, 1.25, 2.0, 0));
@@ -1003,7 +1121,7 @@ export class GameWorld3D {
       const core = this.models.octa(0.45, coreMat, 0, 2.1, 0, false);
       core.name = 'portal_core';
       grp.add(core);
-      const plate = this.models.createUnitPlate(`🔥 ${portal.name}`, '#fca5a5', '#ef4444', 1, false);
+      const plate = this.models.createUnitPlate(`🔥 ${portal.name}`, '#fca5a5', '#ef4444', -1, false);
       plate.position.set(0, 4.9, 0);
       grp.add(plate);
       this.scene.add(grp);
@@ -1128,10 +1246,12 @@ export class GameWorld3D {
     }
   }
 
-  private _drainStreamingQueues(budgetMs = 6.0): void {
+  private _drainStreamingQueues(budgetMs = 3.0): void {
     if (this.pendingChunks.length === 0 && this.pendingResources.length === 0) return;
     const start = performance.now();
-    const maxChunks = this.perfPreset === 'low' ? 2 : 3;
+    // Ultra-small per-frame chunk/resource budget on LOW (1 chunk or 3 trees/frame) so
+    // riding Mount 10 m/s across chunk borders NEVER drops frames on Intel UHD 620!
+    const maxChunks = this.perfPreset === 'low' ? 1 : 2;
     let builtChunks = 0;
     while (this.pendingChunks.length > 0 && builtChunks < maxChunks && performance.now() - start < budgetMs) {
       const c = this.pendingChunks.shift()!;
@@ -1140,7 +1260,7 @@ export class GameWorld3D {
         builtChunks++;
       }
     }
-    const maxRes = this.perfPreset === 'low' ? 10 : 18;
+    const maxRes = this.perfPreset === 'low' ? 3 : 8;
     let builtRes = 0;
     while (this.pendingResources.length > 0 && builtRes < maxRes && performance.now() - start < budgetMs) {
       const r = this.pendingResources.shift()!;
@@ -1255,7 +1375,9 @@ export class GameWorld3D {
     this._cullFrustum.setFromProjectionMatrix(this._cullProjMatrix);
 
     this.chunks.updateChunkVisibility(centerX, centerZ, this.perfPreset, this._cullFrustum);
-    const maxR = this.perfPreset === 'low' ? 19 : this.perfPreset === 'medium' ? 26 : 42;
+    // Safe culling radius: 1280x720 default viewport corner distance is ~16.2m, so 19m on LOW
+    // guarantees zero visible pop-in inside the screen while culling ~80% of off-screen objects!
+    const maxR = this.perfPreset === 'low' ? 17.8 : this.perfPreset === 'medium' ? 26 : 44;
     const maxR2 = maxR * maxR;
     const mobR2 = (maxR + 4.0) * (maxR + 4.0);
     const landmarkR2 = (maxR + 7.5) * (maxR + 7.5);
@@ -1387,6 +1509,10 @@ export class GameWorld3D {
         for (const mx of this.dioramaMixers) mx.update(dtSec);
         this.dioramaHeroMixer?.update(dtSec);
       }
+      if (this.dioramaHeroSpriteTex) {
+        this.dioramaHeroSpriteClock = (this.dioramaHeroSpriteClock + dtSec * 9.5) % this.dioramaHeroSpriteFrames;
+        this.dioramaHeroSpriteTex.offset.x = Math.floor(this.dioramaHeroSpriteClock) / this.dioramaHeroSpriteFrames;
+      }
 
       if (this.dioramaFireLight) {
         this.dioramaFireLight.intensity = isLowMenu ? 2.9 : 2.9 + Math.sin(now * 0.012) * 0.55 + Math.cos(now * 0.027) * 0.25;
@@ -1437,8 +1563,8 @@ export class GameWorld3D {
       return;
     }
 
-    // Incrementally build queued outer chunks & resources within a small frame budget (zero stutter!)
-    this._drainStreamingQueues(isLow ? 5.0 : 7.5);
+    // Incrementally build queued outer chunks & resources within a tight frame budget (zero movement stutter!)
+    this._drainStreamingQueues(isLow ? 2.5 : 5.5);
 
     if (++this.visCullTick % 6 === 0) {
       this._updateDistanceCulling(selfPos.x, selfPos.z);
@@ -1503,8 +1629,9 @@ export class GameWorld3D {
         }
       }
     }
+    // Gently animate water caustics on ALL presets (only 6 float ops/frame -> zero CPU/GPU cost!)
+    this.textures.updateAnimatedTextures(dtSec);
     if (!isLow) {
-      this.textures.updateAnimatedTextures(dtSec);
       this.chunks.update(dtSec);
     }
     // Prune far-away chunks & resource nodes strictly synchronized with server sentChunks eviction (>5 chunks),
@@ -1540,6 +1667,27 @@ export class GameWorld3D {
           if (Math.abs(rcx - pcx) > keepChunks || Math.abs(rcz - pcz) > keepChunks) {
             this.pendingResources.splice(i, 1);
           }
+        }
+      }
+      // Self-healing watchdog: if ANY immediate 3x3 chunk under/around the player is missing
+      // from both loaded chunks and pendingChunks, automatically request re-sync from server!
+      if (now - this.lastChunkRecoverAt > 1500) {
+        const maxChunkIdx = Math.floor(WORLD_TILES / CHUNK_TILES) - 1;
+        let missingNear = false;
+        for (let dz = -1; dz <= 1 && !missingNear; dz++) {
+          for (let dx = -1; dx <= 1; dx++) {
+            const cx = pcx + dx;
+            const cz = pcz + dz;
+            if (cx < 0 || cz < 0 || cx > maxChunkIdx || cz > maxChunkIdx) continue;
+            if (!this.chunks.hasChunk(cx, cz) && !this.pendingChunks.some((c) => c.chunkX === cx && c.chunkY === cz)) {
+              missingNear = true;
+              break;
+            }
+          }
+        }
+        if (missingNear) {
+          this.lastChunkRecoverAt = now;
+          this.network.sendFast('world:requestChunks', { cx: pcx, cy: pcz });
         }
       }
     }
@@ -1603,6 +1751,9 @@ export class GameWorld3D {
         .normalize();
       dx = Number(moveVec.x.toFixed(3));
       dy = Number(moveVec.z.toFixed(3));
+      if (Math.abs(dx) > 0.02 && this.selfPlayerId != null) {
+        this.players.get(this.selfPlayerId)?.setLocalFacing(dx);
+      }
 
       const tileUnder = this.chunks.getTileAt(selfPos.x, selfPos.z);
       if ((tileUnder === 2 || tileUnder === 4) && now - this.lastSplashAt > 240) {

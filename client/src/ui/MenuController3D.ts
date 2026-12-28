@@ -1,4 +1,4 @@
-import { SKIN_HEX, escapeHtml } from '../core/constants.ts';
+import { HERO_COSTUMES, SKIN_HEX, escapeHtml, getHeroCostume, getHeroCostumeSheetImage } from '../core/constants.ts';
 import type { GameSettings, RoomState } from '../core/types.ts';
 import type { NetworkClient } from '../network/NetworkClient.ts';
 import type { AudioEngine } from '../systems/AudioEngine.ts';
@@ -27,7 +27,9 @@ const CLASS_META: Record<string, { label: string; perks: string[]; accent: strin
  */
 export class MenuController3D {
   public activeScreen = 'screen-main-menu';
-  public selectedSkin = 'emerald';
+  public selectedSkin = 'zoro';
+  private portraitFrame = 0;
+  private portraitTimer: number | null = null;
   private pendingConfirm: (() => void) | null = null;
   private menuFxTick = 0;
   private menuFxRafId: number | null = null;
@@ -44,6 +46,12 @@ export class MenuController3D {
     private readonly getWorld: () => GameWorld3D | null,
     private readonly quickConsume: (ids: string[], emptyMsg: string) => void
   ) {
+    try {
+      const savedSkin = localStorage.getItem('pw_hero_costume');
+      if (savedSkin && (SKIN_HEX[savedSkin] || getHeroCostume(savedSkin))) {
+        this.selectedSkin = savedSkin;
+      }
+    } catch {}
     this._initSwatches();
     this._bindAuth();
     this._bindMenus();
@@ -163,6 +171,7 @@ export class MenuController3D {
     this.hud.setVisible(id === 'playing');
     if (id !== 'playing') this.closeAllModals();
     this._syncMenuFxLoop();
+    this._syncPortraitLoop();
   }
 
   openModal(id: string): void {
@@ -252,22 +261,63 @@ export class MenuController3D {
     }
   }
 
+  private _syncPortraitLoop(): void {
+    const active = this.activeScreen === 'screen-main-menu' && !document.hidden;
+    if (active && this.portraitTimer === null) {
+      this.portraitTimer = window.setInterval(() => {
+        if (this.activeScreen !== 'screen-main-menu' || document.hidden) return;
+        this.portraitFrame = (this.portraitFrame + 1) % 8;
+        this._drawHeroPortrait(this.portraitFrame);
+      }, 135);
+    } else if (!active && this.portraitTimer !== null) {
+      clearInterval(this.portraitTimer);
+      this.portraitTimer = null;
+    }
+  }
+
   private _initSwatches(): void {
     const row = document.getElementById('skin-swatch-row')!;
     row.innerHTML = '';
-    for (const [id, hex] of Object.entries(SKIN_HEX)) {
-      const div = document.createElement('div');
-      div.className = `skin-swatch${id === this.selectedSkin ? ' selected' : ''}`;
-      div.style.background = hex;
-      div.dataset.skin = id;
-      div.addEventListener('click', () => this._selectSkin(id));
-      row.appendChild(div);
+    for (const c of HERO_COSTUMES) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = `costume-card${c.id === this.selectedSkin ? ' selected' : ''}`;
+      btn.dataset.skin = c.id;
+      btn.title = `${c.name} (${c.badge})`;
+      btn.innerHTML = `<img class="costume-thumb" src="${c.gifUrl}" alt="${c.shortName}" /><span class="costume-name">${c.shortName}</span>`;
+      btn.addEventListener('click', () => {
+        this.audio.playSfx('ui_click');
+        this._selectSkin(c.id);
+      });
+      row.appendChild(btn);
     }
+    // 6th card: Classic 3D Voxel Hero
+    const classicBtn = document.createElement('button');
+    classicBtn.type = 'button';
+    classicBtn.className = `costume-card${!getHeroCostume(this.selectedSkin) ? ' selected' : ''}`;
+    classicBtn.dataset.skin = 'emerald';
+    classicBtn.title = 'Classic 3D Voxel Hero';
+    classicBtn.innerHTML = `<div class="costume-classic-dot">🧱</div><span class="costume-name">Classic 3D</span>`;
+    classicBtn.addEventListener('click', () => {
+      this.audio.playSfx('ui_click');
+      this._selectSkin('emerald');
+    });
+    row.appendChild(classicBtn);
+    this._syncPortraitLoop();
   }
 
   private _selectSkin(id: string): void {
     this.selectedSkin = id;
-    document.querySelectorAll<HTMLElement>('.skin-swatch').forEach((s) => s.classList.toggle('selected', s.dataset.skin === id));
+    try { localStorage.setItem('pw_hero_costume', id); } catch {}
+    const costume = getHeroCostume(id);
+    const activeKey = costume ? costume.id : 'emerald';
+    document.querySelectorAll<HTMLElement>('.costume-card').forEach((s) => s.classList.toggle('selected', s.dataset.skin === activeKey));
+    const badge = document.getElementById('selected-costume-badge');
+    if (badge) {
+      badge.textContent = costume ? costume.badge : '🧱 CLASSIC 3D';
+      badge.style.borderColor = costume ? costume.accent : '#4ade80';
+      badge.style.color = costume ? costume.accent : '#86efac';
+    }
     this._syncHeroPreview();
   }
 
@@ -329,11 +379,6 @@ export class MenuController3D {
         ctx.fillStyle = col;
         ctx.fillRect(Math.round(p.x), Math.round(p.y), p.sz, p.sz);
       }
-
-      // Gently animate breathing on the 64x64 Hero Preview Portrait every 12 frames
-      if (this.menuFxTick % 12 === 0) {
-        this._drawHeroPortrait(Math.floor(this.menuFxTick / 12) % 2);
-      }
     };
     this.menuFxStep = animateMenuVfx;
     document.addEventListener('visibilitychange', () => this._syncMenuFxLoop());
@@ -343,16 +388,23 @@ export class MenuController3D {
   private _syncHeroPreview(): void {
     const cls = (document.getElementById('select-hero-class') as HTMLSelectElement | null)?.value || 'ranger';
     const meta = CLASS_META[cls] || CLASS_META.ranger;
+    const costume = getHeroCostume(this.selectedSkin);
     const perksEl = document.getElementById('hero-class-perks');
     if (perksEl) {
       perksEl.innerHTML = meta.perks.map((p) => `<span>${p}</span>`).join('');
     }
+    const titleEl = document.querySelector('.hero-preview-title');
+    if (titleEl) {
+      titleEl.textContent = costume ? `${costume.name.toUpperCase()}` : 'LIVE 128-BIT HERO';
+    }
     const stageTag = document.getElementById('hero-stage-tag');
     if (stageTag) {
-      stageTag.textContent = `${meta.label} • LIVE 3D HERO ISLAND`;
+      stageTag.textContent = costume
+        ? `${costume.shortName.toUpperCase()} (${meta.label}) • LIVE 3D HERO ISLAND`
+        : `${meta.label} • LIVE 3D HERO ISLAND`;
     }
-    this.getWorld()?.setMenuPreviewHero(cls);
-    this._drawHeroPortrait(0);
+    this.getWorld()?.setMenuPreviewHero(cls, this.selectedSkin);
+    this._drawHeroPortrait(this.portraitFrame);
   }
 
   private _drawHeroPortrait(breath: number): void {
@@ -361,10 +413,28 @@ export class MenuController3D {
     const c = cv.getContext('2d');
     if (!c) return;
     const cls = (document.getElementById('select-hero-class') as HTMLSelectElement | null)?.value || 'ranger';
-    const tunic = SKIN_HEX[this.selectedSkin] || '#48c774';
+    const costume = getHeroCostume(this.selectedSkin);
     c.imageSmoothingEnabled = false;
     c.setTransform(1, 0, 0, 1, 0, 0);
     c.clearRect(0, 0, cv.width, cv.height);
+
+    if (costume) {
+      // Sleek dark studio spotlight backdrop + live animated frame from 768x96 costume sprite sheet!
+      const grad = c.createRadialGradient(cv.width / 2, cv.height * 0.56, 8, cv.width / 2, cv.height * 0.56, cv.width * 0.58);
+      grad.addColorStop(0, `${costume.accent}44`);
+      grad.addColorStop(1, '#0c111e');
+      c.fillStyle = grad;
+      c.fillRect(0, 0, cv.width, cv.height);
+
+      const sheet = getHeroCostumeSheetImage(costume.id, () => this._drawHeroPortrait(this.portraitFrame));
+      if (sheet && sheet.complete && sheet.naturalWidth >= 96) {
+        const fi = Math.abs(breath) % costume.frames;
+        c.drawImage(sheet, fi * 96, 0, 96, 96, 0, 2, cv.width, cv.height);
+        return;
+      }
+    }
+
+    const tunic = SKIN_HEX[this.selectedSkin] || '#48c774';
     c.save();
     c.scale(cv.width / 64, cv.height / 64);
 

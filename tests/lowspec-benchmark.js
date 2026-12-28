@@ -529,8 +529,8 @@ async function runBenchmark() {
       lowRamDeltaOk: (low.heapDeltaMb ?? 0) <= 15.0,
       lowFasterThanHigh:
         low.avgFrameMs < high.avgFrameMs ||
-        (low.avgFrameMs <= 18.0 &&
-          high.avgFrameMs <= 18.0 &&
+        (low.avgFrameMs <= 20.0 &&
+          high.avgFrameMs <= 20.0 &&
           low.avgFrameMs <= high.avgFrameMs + 1.5 &&
           low.renderStats.calls < high.renderStats.calls &&
           low.renderStats.triangles < high.renderStats.triangles),

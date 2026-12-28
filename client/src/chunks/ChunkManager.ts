@@ -27,6 +27,8 @@ export class ChunkManager {
   private readonly chunks = new Map<string, THREE.Group>();
   private readonly chunkMeta = new Map<string, { cx: number; cz: number; centerX: number; centerZ: number; sphere: THREE.Sphere }>();
   private readonly chunkTiles = new Map<string, number[]>();
+  private readonly chunkDataCache = new Map<string, ChunkData>();
+  private tilesVersion = 0;
   private detailPreset: 'low' | 'medium' | 'high' = 'medium';
   private clock = 0;
 
@@ -129,9 +131,12 @@ export class ChunkManager {
   addChunk(chunk: ChunkData): void {
     const key = `${chunk.chunkX},${chunk.chunkY}`;
     if (this.chunks.has(key)) return;
+    this.chunkDataCache.set(key, chunk);
+    const lowDetail = this.detailPreset === 'low';
 
     const group = new THREE.Group();
     group.name = `chunk_${key}`;
+    group.userData.builtLowOnly = lowDetail;
 
     const buckets = new Map<number, Array<{ x: number; z: number; gx: number; gz: number }>>();
     const tufts: Array<{ x: number; z: number; h: number }> = [];
@@ -613,6 +618,7 @@ export class ChunkManager {
       }
       curbs.instanceMatrix.needsUpdate = true;
       curbs.computeBoundingSphere();
+      curbs.userData.isCoreTerrain = true;
       group.add(curbs);
     }
 
@@ -649,13 +655,14 @@ export class ChunkManager {
       }
       mesh.instanceMatrix.needsUpdate = true;
       mesh.computeBoundingSphere();
+      mesh.userData.isCoreTerrain = true;
       group.add(mesh);
     };
     addFoams(waterFoams, this.foamMat);
     addFoams(poisonFoams, this.poisonFoamMat);
 
-    // === FLOATING WATER LILY PADS & PINK LOTUS BLOSSOMS ===
-    if (lilies.length > 0) {
+    // === FLOATING WATER LILY PADS & PINK LOTUS BLOSSOMS (MEDIUM/HIGH only — skipped on LOW for fast chunk build!) ===
+    if (!lowDetail && lilies.length > 0) {
       const padMesh = new THREE.InstancedMesh(this.lilyGeo, this.lilyMat, lilies.length);
       const lotuses = lilies.filter((l) => l.hasLotus);
       for (let i = 0; i < lilies.length; i++) {
@@ -687,7 +694,7 @@ export class ChunkManager {
     }
 
     // === SHORELINE CATTAIL REEDS ===
-    if (reeds.length > 0) {
+    if (!lowDetail && reeds.length > 0) {
       const reedMesh = new THREE.InstancedMesh(this.reedGeo, this.reedMat, reeds.length * 2);
       let idx = 0;
       for (const r of reeds) {
@@ -725,6 +732,8 @@ export class ChunkManager {
       lamps.instanceMatrix.needsUpdate = true;
       posts.computeBoundingSphere();
       lamps.computeBoundingSphere();
+      posts.userData.isCoreTerrain = true;
+      lamps.userData.isCoreTerrain = true;
       group.add(posts, lamps);
     }
 
@@ -751,11 +760,13 @@ export class ChunkManager {
       flames.instanceMatrix.needsUpdate = true;
       bases.computeBoundingSphere();
       flames.computeBoundingSphere();
+      bases.userData.isCoreTerrain = true;
+      flames.userData.isCoreTerrain = true;
       group.add(bases, flames);
     }
 
     // === DEEP FOREST FERNS & FALLEN MOSSY LOGS ===
-    if (ferns.length > 0) {
+    if (!lowDetail && ferns.length > 0) {
       const fernMesh = new THREE.InstancedMesh(this.fernGeo, this.fernMat, ferns.length * 2);
       let idx = 0;
       for (const f of ferns) {
@@ -773,7 +784,7 @@ export class ChunkManager {
       group.add(fernMesh);
     }
 
-    if (logs.length > 0) {
+    if (!lowDetail && logs.length > 0) {
       const logMesh = new THREE.InstancedMesh(this.logGeo, this.mossyLogMat, logs.length);
       logMesh.castShadow = true;
       logMesh.receiveShadow = true;
@@ -791,7 +802,7 @@ export class ChunkManager {
     }
 
     // === DESERT DRY SCRUB & BROKEN RUINED PILLARS ===
-    if (scrubs.length > 0) {
+    if (!lowDetail && scrubs.length > 0) {
       const scrubMesh = new THREE.InstancedMesh(this.tuftGeo, this.scrubMat, scrubs.length * 2);
       let idx = 0;
       for (const sc of scrubs) {
@@ -808,7 +819,7 @@ export class ChunkManager {
       group.add(scrubMesh);
     }
 
-    if (ruinPillars.length > 0) {
+    if (!lowDetail && ruinPillars.length > 0) {
       const pilMesh = new THREE.InstancedMesh(this.pillarGeo, this.ruinPillarMat, ruinPillars.length);
       pilMesh.castShadow = true;
       pilMesh.receiveShadow = true;
@@ -827,7 +838,7 @@ export class ChunkManager {
     }
 
     // === SCATTERED BIOME PEBBLES & BOULDERS ===
-    if (pebbles.length > 0) {
+    if (!lowDetail && pebbles.length > 0) {
       const pebMesh = new THREE.InstancedMesh(this.pebbleGeo, this.pebbleMat, pebbles.length);
       pebMesh.receiveShadow = true;
       for (let i = 0; i < pebbles.length; i++) {
@@ -860,6 +871,7 @@ export class ChunkManager {
       }
       mush.instanceMatrix.needsUpdate = true;
       mush.computeBoundingSphere();
+      mush.userData.isCoreTerrain = true;
       group.add(mush);
     }
 
@@ -876,11 +888,12 @@ export class ChunkManager {
       }
       shards.instanceMatrix.needsUpdate = true;
       shards.computeBoundingSphere();
+      shards.userData.isCoreTerrain = true;
       group.add(shards);
     }
 
     // === CRYSTAL FOREST CRIMSON SHARDS ===
-    if (rubyShards.length > 0) {
+    if (!lowDetail && rubyShards.length > 0) {
       const rShards = new THREE.InstancedMesh(this.crystalGeo, this.rubyCrystalMat, rubyShards.length);
       for (let i = 0; i < rubyShards.length; i++) {
         const f = rubyShards[i];
@@ -916,11 +929,13 @@ export class ChunkManager {
       embers.instanceMatrix.needsUpdate = true;
       bases.computeBoundingSphere();
       embers.computeBoundingSphere();
+      bases.userData.isCoreTerrain = true;
+      embers.userData.isCoreTerrain = true;
       group.add(bases, embers);
     }
 
     // === RED SPOTTED WOODLAND TOADSTOOLS ===
-    if (redToadstools.length > 0) {
+    if (!lowDetail && redToadstools.length > 0) {
       const stems = new THREE.InstancedMesh(this.stemGeo, this.toadstoolStemMat, redToadstools.length);
       const caps = new THREE.InstancedMesh(this.capGeo, this.toadstoolCapMat, redToadstools.length);
       for (let i = 0; i < redToadstools.length; i++) {
@@ -943,7 +958,7 @@ export class ChunkManager {
     }
 
     // === INSTANCED 3D MEADOW GRASS TUFTS ===
-    if (tufts.length > 0) {
+    if (!lowDetail && tufts.length > 0) {
       const tuftMesh = new THREE.InstancedMesh(this.tuftGeo, this.grassTuftMat, tufts.length);
       for (let i = 0; i < tufts.length; i++) {
         dummy.position.set(tufts[i].x, 0.11, tufts[i].z);
@@ -973,6 +988,7 @@ export class ChunkManager {
       flowerMesh.instanceMatrix.needsUpdate = true;
       if (flowerMesh.instanceColor) flowerMesh.instanceColor.needsUpdate = true;
       flowerMesh.computeBoundingSphere();
+      flowerMesh.userData.isCoreTerrain = true;
       group.add(flowerMesh);
     }
 
@@ -994,6 +1010,7 @@ export class ChunkManager {
       sphere: new THREE.Sphere(new THREE.Vector3(centerX, 0.5, centerZ), CHUNK_TILES * 0.82)
     });
     this.chunkTiles.set(key, chunk.tiles);
+    this.tilesVersion++;
   }
 
   /**
@@ -1003,6 +1020,28 @@ export class ChunkManager {
   setDetailPreset(preset: 'low' | 'medium' | 'high'): void {
     this.detailPreset = preset;
     const showDecor = preset !== 'low';
+    if (showDecor) {
+      // Rebuild any chunks that were previously built in fast low-only mode so full foliage appears cleanly!
+      const toRebuild: ChunkData[] = [];
+      for (const [key, group] of this.chunks.entries()) {
+        if (group.userData.builtLowOnly) {
+          const cd = this.chunkDataCache.get(key);
+          if (cd) toRebuild.push(cd);
+        }
+      }
+      for (const cd of toRebuild) {
+        const key = `${cd.chunkX},${cd.chunkY}`;
+        const old = this.chunks.get(key);
+        if (old) {
+          this.scene.remove(old);
+          old.traverse((obj) => {
+            if ((obj as THREE.InstancedMesh).isInstancedMesh) (obj as THREE.InstancedMesh).dispose();
+          });
+          this.chunks.delete(key);
+        }
+        this.addChunk(cd);
+      }
+    }
     for (const group of this.chunks.values()) {
       for (const child of group.children) {
         if (!child.userData.isCoreTerrain) {
@@ -1014,6 +1053,14 @@ export class ChunkManager {
 
   public hasChunk(cx: number, cy: number): boolean {
     return this.chunks.has(`${cx},${cy}`);
+  }
+
+  public getChunkTiles(cx: number, cz: number): number[] | undefined {
+    return this.chunkTiles.get(`${cx},${cz}`);
+  }
+
+  public getTilesVersion(): number {
+    return this.tilesVersion;
   }
 
   /**
@@ -1087,6 +1134,7 @@ export class ChunkManager {
         this.chunks.delete(key);
         this.chunkMeta.delete(key);
         this.chunkTiles.delete(key);
+        this.chunkDataCache.delete(key);
         removed++;
       }
     }
@@ -1125,5 +1173,7 @@ export class ChunkManager {
     this.chunks.clear();
     this.chunkMeta.clear();
     this.chunkTiles.clear();
+    this.chunkDataCache.clear();
+    this.tilesVersion++;
   }
 }

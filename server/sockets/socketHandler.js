@@ -412,6 +412,12 @@ function registerSocketHandlers(io, roomManager, repo) {
       if (typeof cb === 'function') cb(res);
     });
 
+    socket.on('world:requestChunks', () => {
+      const ctx = activeContext();
+      if (!ctx) return;
+      ctx.world.resendNearbyChunksForPlayer(ctx.player);
+    });
+
     // === MULTIPLAYER CHAT & UTILITY COMMANDS ===
     onSafe('chat:send', (payload, cb) => {
       const now = Date.now();

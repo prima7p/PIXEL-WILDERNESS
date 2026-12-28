@@ -57,6 +57,10 @@ export class VoxelMonster {
     this.root.add(this.body);
     this._buildMonster64();
 
+    // Soft stylized ground contact shadow scaled to creature silhouette
+    const shR = this.isBoss ? 2.85 : this.type === 'wild_horse' || this.type === 'frost_bear' ? 1.55 : this.type === 'rabbit' ? 0.72 : 1.12;
+    this.root.add(models.createBlobShadow(shR, shR * 0.9, 0.03));
+
     const plateY = this.isBoss ? 4.05 : this.type === 'wild_horse' ? 2.35 : this.type === 'rabbit' ? 1.35 : 1.95;
     this.displayName = data.name;
     const [textCol, barCol] = this._plateColors();

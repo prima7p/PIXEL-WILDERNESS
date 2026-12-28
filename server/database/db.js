@@ -20,6 +20,9 @@ class DatabaseAdapter {
     this.db.exec('PRAGMA foreign_keys = ON;');
     if (dbPath !== ':memory:') {
       this.db.exec('PRAGMA journal_mode = WAL;');
+      this.db.exec('PRAGMA synchronous = NORMAL;');
+      this.db.exec('PRAGMA temp_store = MEMORY;');
+      this.db.exec('PRAGMA cache_size = -16000;');
     }
   }
 

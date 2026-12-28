@@ -44,6 +44,7 @@ class WorldManager {
     this.players = new Map(); // playerId -> active player state
     this.socketToPlayerId = new Map(); // socketId -> playerId
     this.loadedChunks = new Map(); // "cx,cy" -> chunk object
+    this.dirtyChunks = new Map(); // batched chunk persistence (zero disk I/O during movement!)
 
     // Instantiate modular game systems
     this.generator = new WorldGenerator(this.seed);
@@ -126,6 +127,10 @@ class WorldManager {
       existing.connected = true;
       existing.sentChunks = new Set();
       this.socketToPlayerId.set(socket.id, existing.id);
+      // Safety: never leave a reconnecting player stuck defeated at 0 HP
+      if (existing.hp <= 0 || (!existing.alive && Date.now() >= (existing.respawnAt || 0))) {
+        this.combatSystem.respawnPlayer(existing);
+      }
       this.sendFullStateToPlayer(existing);
       return existing;
     }
@@ -438,10 +443,8 @@ class WorldManager {
       };
     } else {
       chunk = this.generator.generateChunk(cx, cy);
-      this.repo.saveWorldChunk(this.worldId, cx, cy, chunk.biome, {
-        tiles: chunk.tiles,
-        resourceNodes: chunk.resourceNodes
-      });
+      // Queue for batched SQLite save instead of synchronous disk fsync inside the movement loop!
+      this.dirtyChunks.set(key, chunk);
     }
 
     this.loadedChunks.set(key, chunk);
@@ -503,10 +506,31 @@ class WorldManager {
     if (newlyLoaded.length > 0) {
       const nodes = this.resourceSystem.getNodesInChunks(newKeys);
       this.emitToPlayer(player, 'world:chunks', {
+        centerChunkX: pcx,
+        centerChunkY: pcy,
         chunks: newlyLoaded,
         resources: nodes
       });
     }
+  }
+
+  /**
+   * Self-healing chunk recovery: if a client detects any missing chunk in its immediate 3x3
+   * area (e.g. after Fast Travel, respawn, or brief packet drop), cleanly re-streams the 5x5 grid.
+   */
+  resendNearbyChunksForPlayer(player) {
+    if (!player) return;
+    const now = Date.now();
+    if (player.lastChunkRecoverAt && now - player.lastChunkRecoverAt < 900) return;
+    player.lastChunkRecoverAt = now;
+    const pcx = Math.floor(player.x / (TILE_SIZE * CHUNK_TILES));
+    const pcy = Math.floor(player.y / (TILE_SIZE * CHUNK_TILES));
+    for (let dy = -2; dy <= 2; dy++) {
+      for (let dx = -2; dx <= 2; dx++) {
+        player.sentChunks.delete(`${pcx + dx},${pcy + dy}`);
+      }
+    }
+    this._streamNearbyChunksForPlayer(player);
   }
 
   sendFullStateToPlayer(player) {
@@ -661,6 +685,17 @@ class WorldManager {
         timeOfDay: this.survivalSystem.timeOfDay,
         weather: this.survivalSystem.weather
       });
+      if (this.dirtyChunks.size > 0) {
+        this.repo.db.transaction(() => {
+          for (const chunk of this.dirtyChunks.values()) {
+            this.repo.saveWorldChunk(this.worldId, chunk.chunkX, chunk.chunkY, chunk.biome, {
+              tiles: chunk.tiles,
+              resourceNodes: chunk.resourceNodes
+            });
+          }
+        });
+        this.dirtyChunks.clear();
+      }
       for (const p of this.players.values()) {
         this.repo.savePlayer(p);
         this.repo.saveInventory(p.id, p.inventory);

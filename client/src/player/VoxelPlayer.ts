@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { SKIN_HEX, toWorldX, toWorldZ } from '../core/constants.ts';
+import { SKIN_HEX, getHeroCostume, toWorldX, toWorldZ } from '../core/constants.ts';
 import type { InstantiatedModel } from '../core/AssetLoader.ts';
 import type { PlayerState } from '../core/types.ts';
 import type { VoxelModels } from '../world/VoxelModels.ts';
@@ -54,6 +54,14 @@ export class VoxelPlayer {
   private readonly models: VoxelModels;
 
   private customModel: InstantiatedModel | null = null;
+  private costumeSprite: THREE.Sprite | null = null;
+  private costumeTex: THREE.Texture | null = null;
+  private costumeFrames = 8;
+  private costumeRows = 3;
+  private costumeBaseScale = 2.25;
+  private costumeFlipX = false;
+  private costumeFrameClock = 0;
+  private costumeLastRow = 0;
   private activeAction: THREE.AnimationAction | null = null;
   private activeClipName: string | null = null;
 
@@ -83,6 +91,9 @@ export class VoxelPlayer {
   private leanX = 0;
 
   public targetPos = new THREE.Vector3();
+  private serverVelX = 0;
+  private serverVelZ = 0;
+  private lastSyncPerfMs = 0;
   private targetYaw = 0;
   private animPhase = 0;
   private currentAnim = 'idle';
@@ -106,6 +117,9 @@ export class VoxelPlayer {
     this.root.add(this.bodyGroup);
     this._buildBody();
     this.root.add(this.heroEvoGroup);
+
+    // Soft stylized ground contact shadow under every hero (zero shadow-map overhead!)
+    this.root.add(models.createBlobShadow(1.05, 0.95, 0.032));
 
     this.lastLabel = `${data.name} Lv.${data.level}`;
     const hpRatio = data.hp / Math.max(1, data.maxHp);
@@ -152,7 +166,19 @@ export class VoxelPlayer {
     this.sync(data, true);
   }
 
+  private _disposeCostumeSprite(): void {
+    if (this.costumeSprite) {
+      (this.costumeSprite.material as THREE.SpriteMaterial).dispose();
+      this.costumeSprite = null;
+    }
+    if (this.costumeTex) {
+      this.costumeTex.dispose();
+      this.costumeTex = null;
+    }
+  }
+
   private _buildBody(): void {
+    this._disposeCostumeSprite();
     if (this.customModel?.mixer) {
       this.customModel.mixer.stopAllAction();
       this.customModel.mixer.uncacheRoot(this.customModel.mixer.getRoot());
@@ -168,7 +194,57 @@ export class VoxelPlayer {
     this.rightLeg = undefined;
     this.cape = undefined;
 
-    // Check for custom `.glb` / `.gltf` player model first (`player_<class>` or `player`)
+    // 1. Check for HD-2D Animated Pixel-Art Hero Costume (Santoryu / Commando / Akatsuki / Naruto / Dark Knight!)
+    //    Uses 768x288 3-row sprite sheet: Row 0 = Lively Idle, Row 1 = Articulated Run, Row 2 = Epic Attack!
+    const costume = getHeroCostume(this.skinColor);
+    if (costume) {
+      const rows = costume.rows || 3;
+      const idleV = (rows - 1) / rows;
+      const tex = new THREE.TextureLoader().load(costume.sheetUrl, (loaded) => {
+        loaded.magFilter = THREE.NearestFilter;
+        loaded.minFilter = THREE.NearestFilter;
+        loaded.generateMipmaps = false;
+        loaded.colorSpace = THREE.SRGBColorSpace;
+        loaded.wrapS = THREE.RepeatWrapping;
+        loaded.wrapT = THREE.ClampToEdgeWrapping;
+        loaded.repeat.set(1 / costume.frames, 1 / rows);
+        loaded.offset.set(0, idleV);
+        loaded.needsUpdate = true;
+      });
+      tex.magFilter = THREE.NearestFilter;
+      tex.minFilter = THREE.NearestFilter;
+      tex.generateMipmaps = false;
+      tex.colorSpace = THREE.SRGBColorSpace;
+      tex.wrapS = THREE.RepeatWrapping;
+      tex.wrapT = THREE.ClampToEdgeWrapping;
+      tex.repeat.set(1 / costume.frames, 1 / rows);
+      tex.offset.set(0, idleV);
+
+      const mat = new THREE.SpriteMaterial({
+        map: tex,
+        transparent: true,
+        alphaTest: 0.2,
+        depthWrite: false
+      });
+      const sprite = new THREE.Sprite(mat);
+      sprite.scale.set(costume.worldScale, costume.worldScale, 1);
+      // Ground line in 96x96 frame is row y=88 (8px from bottom -> 8/96 = 0.083)
+      sprite.position.set(0, costume.worldScale * 0.42, 0);
+      sprite.renderOrder = 5;
+
+      this.costumeTex = tex;
+      this.costumeSprite = sprite;
+      this.costumeFrames = costume.frames;
+      this.costumeRows = rows;
+      this.costumeBaseScale = costume.worldScale;
+      this.costumeLastRow = 0;
+      this.bodyGroup.add(sprite);
+      this.lastWeapon = null;
+      this.lastArmor = null;
+      return;
+    }
+
+    // 2. Check for custom `.glb` / `.gltf` player model (`player_<class>` or `player`)
     const custom = this.models.assets.instantiateModel([`player_${this.characterClass}`, 'player']);
     if (custom) {
       this.customModel = custom;
@@ -428,16 +504,43 @@ export class VoxelPlayer {
     }
   }
 
+  /** Instant zero-latency horizontal flip when local player presses A/D or aims left/right! */
+  public setLocalFacing(dirX: number): void {
+    if (Math.abs(dirX) > 0.02) {
+      this.costumeFlipX = dirX < 0;
+    }
+  }
+
   sync(data: PlayerState, snap = false): void {
     const wx = toWorldX(data.x);
     const wz = toWorldZ(data.y);
-    if (!snap) {
+    const nowPerf = performance.now();
+    const jumpDist = Math.hypot(wx - this.root.position.x, wz - this.root.position.z);
+    const shouldSnap = snap || jumpDist > 12;
+    if (!shouldSnap) {
       const dx = wx - this.targetPos.x;
       const dz = wz - this.targetPos.z;
-      if (Math.hypot(dx, dz) > 0.015) this.targetYaw = Math.atan2(dx, dz);
+      const dtSnap = Math.max(0.03, Math.min(0.25, (nowPerf - this.lastSyncPerfMs) / 1000));
+      if (Math.hypot(dx, dz) > 0.015) {
+        this.targetYaw = Math.atan2(dx, dz);
+        if (Math.abs(dx) > 0.02) this.costumeFlipX = dx < 0;
+        const vx = Math.max(-14, Math.min(14, dx / dtSnap));
+        const vz = Math.max(-14, Math.min(14, dz / dtSnap));
+        this.serverVelX = this.serverVelX * 0.35 + vx * 0.65;
+        this.serverVelZ = this.serverVelZ * 0.35 + vz * 0.65;
+      } else {
+        this.serverVelX = 0;
+        this.serverVelZ = 0;
+      }
+    } else {
+      this.serverVelX = 0;
+      this.serverVelZ = 0;
     }
+    if (data.facing === 'left') this.costumeFlipX = true;
+    else if (data.facing === 'right') this.costumeFlipX = false;
+    this.lastSyncPerfMs = nowPerf;
     this.targetPos.set(wx, 0, wz);
-    if (snap) this.root.position.copy(this.targetPos);
+    if (shouldSnap) this.root.position.copy(this.targetPos);
 
     if (data.skinColor !== this.skinColor || data.characterClass !== this.characterClass) {
       this.skinColor = data.skinColor || 'emerald';
@@ -598,9 +701,17 @@ export class VoxelPlayer {
   }
 
   update(dtSec: number): void {
-    this.root.position.lerp(this.targetPos, Math.min(1, dtSec * 14));
+    // Bounded velocity dead-reckoning between 15 Hz server snapshots -> silky 60 FPS movement with zero step-stutter!
+    const isMovingAnim = this.currentAnim === 'walk' || this.currentAnim === 'run';
+    const sinceSyncSec = (performance.now() - this.lastSyncPerfMs) / 1000;
+    const extSec = isMovingAnim && sinceSyncSec < 0.11 ? Math.min(0.09, sinceSyncSec) : 0;
+    const goalX = this.targetPos.x + this.serverVelX * extSec;
+    const goalZ = this.targetPos.z + this.serverVelZ * extSec;
+    const follow = 1 - Math.exp(-18 * dtSec);
+    this.root.position.x += (goalX - this.root.position.x) * follow;
+    this.root.position.z += (goalZ - this.root.position.z) * follow;
     const diff = Math.atan2(Math.sin(this.targetYaw - this.bodyGroup.rotation.y), Math.cos(this.targetYaw - this.bodyGroup.rotation.y));
-    this.bodyGroup.rotation.y += diff * Math.min(1, dtSec * 12);
+    this.bodyGroup.rotation.y += diff * (1 - Math.exp(-14 * dtSec));
     this.mountGroup.rotation.y = this.bodyGroup.rotation.y;
 
     const speed = this.isMounted ? (this.currentAnim === 'run' ? 18 : 5) : this.currentAnim === 'run' ? 14 : this.currentAnim === 'walk' ? 9 : 4;
@@ -665,6 +776,82 @@ export class VoxelPlayer {
     this.leanX += (targetLeanX - this.leanX) * Math.min(1, dtSec * 14);
     this.bodyGroup.rotation.x = this.leanX;
     this.bodyGroup.position.y = mountSeatY;
+
+    // HD-2D 3-State Animated Pixel-Art Costume Sprite (Idle / Articulated Run / Signature Attack — only 2 GPU triangles!)
+    if (this.costumeSprite && this.costumeTex) {
+      const isAction = this.currentAnim === 'attack' || this.currentAnim === 'gather' || this.currentAnim === 'build';
+      const isMoving = !this.isMounted && (this.currentAnim === 'walk' || this.currentAnim === 'run');
+      const row = isAction ? 2 : isMoving ? 1 : 0;
+
+      // Reset frame clock cleanly when entering Attack so Wind-up -> Impact -> Recovery always plays in full!
+      if (row !== this.costumeLastRow) {
+        if (row === 2) this.costumeFrameClock = 0;
+        this.costumeLastRow = row;
+      }
+
+      const fps =
+        row === 2 ? 20 :
+        this.currentAnim === 'run' ? 16 :
+        this.currentAnim === 'walk' ? 12 : 9.5;
+      this.costumeFrameClock = (this.costumeFrameClock + dtSec * fps) % this.costumeFrames;
+      const fi = Math.floor(this.costumeFrameClock);
+      const rowV = (this.costumeRows - 1 - row) / this.costumeRows;
+      const invRows = 1 / this.costumeRows;
+
+      if (this.costumeFlipX) {
+        this.costumeTex.repeat.set(-1 / this.costumeFrames, invRows);
+        this.costumeTex.offset.set((fi + 1) / this.costumeFrames, rowV);
+      } else {
+        this.costumeTex.repeat.set(1 / this.costumeFrames, invRows);
+        this.costumeTex.offset.set(fi / this.costumeFrames, rowV);
+      }
+
+      const mat = this.costumeSprite.material as THREE.SpriteMaterial;
+      const baseY = this.costumeBaseScale * 0.42;
+      let sx = this.costumeBaseScale;
+      let sy = this.costumeBaseScale;
+      let hopY = 0;
+      let tilt = 0;
+
+      if (this.currentAnim === 'death') {
+        tilt = Math.PI / 2;
+        hopY = -0.35;
+        mat.color.setHex(0x888899);
+      } else if (this.currentAnim === 'hurt') {
+        mat.color.setHex(0xff7777);
+        sx *= 1.1;
+        sy *= 0.9;
+        tilt = (this.costumeFlipX ? 0.12 : -0.12);
+      } else {
+        mat.color.setHex(0xffffff);
+        if (isAction) {
+          // Punchy combat lunge pop on peak slash frames (fi = 2..4)
+          const strike = fi >= 2 && fi <= 4 ? 1.0 : 0.3;
+          sx *= 1 + strike * 0.08;
+          sy *= 1 - strike * 0.03;
+          hopY = strike * 0.06;
+          tilt = (this.costumeFlipX ? 0.08 : -0.08) * strike;
+        } else if (this.isMounted) {
+          hopY = this.mountGroup.position.y;
+          tilt = Math.sin(this.animPhase) * (this.currentAnim === 'run' ? 0.05 : 0.015);
+        } else if (isMoving) {
+          hopY = Math.abs(Math.sin(this.animPhase)) * (this.currentAnim === 'run' ? 0.14 : 0.08);
+          tilt = Math.sin(this.animPhase) * (this.currentAnim === 'run' ? 0.055 : 0.035);
+          sx *= 1 + Math.sin(this.animPhase * 2) * 0.03;
+          sy *= 1 - Math.sin(this.animPhase * 2) * 0.025;
+        } else {
+          // Unmistakable living heroic idle breathing so the character NEVER looks frozen!
+          const breath = Math.sin(this.animPhase * 0.95);
+          sx *= 1 - breath * 0.022;
+          sy *= 1 + breath * 0.032;
+          hopY = Math.max(0, breath) * 0.04;
+        }
+      }
+      this.costumeSprite.scale.set(sx, sy, 1);
+      this.costumeSprite.position.y = baseY + hopY;
+      mat.rotation = tilt;
+      return;
+    }
 
     // Custom `.glb` model path: drive glTF AnimationMixer + smooth banking
     if (this.customModel) {
@@ -740,6 +927,7 @@ export class VoxelPlayer {
   }
 
   dispose(): void {
+    this._disposeCostumeSprite();
     if (this.customModel?.mixer) {
       this.customModel.mixer.stopAllAction();
       this.customModel.mixer.uncacheRoot(this.customModel.root);

@@ -12,6 +12,8 @@ export class VoxelModels {
   public readonly assets: AssetLoader;
   private readonly colorMatCache = new Map<string, THREE.MeshStandardMaterial>();
   private readonly geoCache = new Map<string, THREE.BufferGeometry>();
+  private blobShadowGeo: THREE.PlaneGeometry | null = null;
+  private blobShadowMat: THREE.MeshBasicMaterial | null = null;
 
   constructor(textures: TextureFactory, assets: AssetLoader) {
     this.textures = textures;
@@ -77,8 +79,54 @@ export class VoxelModels {
     return this.mesh(this._geo(`o:${r}`, () => new THREE.OctahedronGeometry(r, 0)), material, x, y, z, castShadow);
   }
 
+  /**
+   * Shared ultra-lightweight soft oval ground contact shadow (2 triangles, 1 shared 64×64 CanvasTexture).
+   * Gives Nintendo/Tunic-style depth & grounding to every hero, animal, tree, rock, and building
+   * with ZERO real-time shadow-map GPU overhead (works identically on LOW, MEDIUM, and HIGH!).
+   */
+  createBlobShadow(radiusX = 1.0, radiusZ = radiusX, y = 0.032): THREE.Mesh {
+    if (!this.blobShadowGeo || !this.blobShadowMat) {
+      const cv = document.createElement('canvas');
+      cv.width = 64;
+      cv.height = 64;
+      const ctx = cv.getContext('2d')!;
+      const grad = ctx.createRadialGradient(32, 32, 3, 32, 32, 30);
+      grad.addColorStop(0, 'rgba(10, 16, 26, 0.56)');
+      grad.addColorStop(0.52, 'rgba(10, 16, 26, 0.32)');
+      grad.addColorStop(0.82, 'rgba(10, 16, 26, 0.10)');
+      grad.addColorStop(1, 'rgba(10, 16, 26, 0)');
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, 64, 64);
+
+      const tex = new THREE.CanvasTexture(cv);
+      tex.colorSpace = THREE.SRGBColorSpace;
+      tex.needsUpdate = true;
+
+      this.blobShadowGeo = new THREE.PlaneGeometry(1, 1);
+      this.blobShadowGeo.rotateX(-Math.PI / 2);
+      this.blobShadowMat = new THREE.MeshBasicMaterial({
+        map: tex,
+        transparent: true,
+        depthWrite: false,
+        polygonOffset: true,
+        polygonOffsetFactor: -1
+      });
+    }
+    const mesh = new THREE.Mesh(this.blobShadowGeo, this.blobShadowMat);
+    mesh.scale.set(radiusX, 1, radiusZ);
+    mesh.position.y = y;
+    mesh.renderOrder = 2;
+    return mesh;
+  }
+
   // === 14 64-BIT LOW-POLY RESOURCE NODES ===
   createResourceVisual(type: string, skipMixer = false): { group: THREE.Group; mixer?: THREE.AnimationMixer } {
+    const shadowR =
+      type.includes('tree') ? 1.75 :
+      type === 'giant_mushroom' || type === 'mossy_boulder' ? 1.38 :
+      type.includes('bush') || type === 'herb_patch' ? 1.02 :
+      type === 'hollow_log' ? 1.45 : 1.18;
+
     const custom = this.assets.instantiateModel([`resource_${type}`, type], { skipMixer });
     if (custom) {
       if (custom.mixer && custom.clips.size > 0) {
@@ -88,9 +136,12 @@ export class VoxelModels {
           custom.mixer.update(Math.random() * idleClip.duration);
         }
       }
+      custom.root.add(this.createBlobShadow(shadowR, shadowR * 0.92, 0.028));
       return { group: custom.root, mixer: custom.mixer };
     }
-    return { group: this.createResourceMesh(type) };
+    const group = this.createResourceMesh(type);
+    group.add(this.createBlobShadow(shadowR, shadowR * 0.92, 0.028));
+    return { group };
   }
 
   createResourceMesh(type: string): THREE.Group {
@@ -532,30 +583,48 @@ export class VoxelModels {
     const ctx = canvas.getContext('2d')!;
     ctx.clearRect(0, 0, canvas.width, canvas.height);
 
-    // Crisp name label
-    ctx.font = 'bold 20px "Courier New", monospace';
+    const hasBar = hpRatio >= 0;
+    const fontSize = text.length > 22 ? 15 : text.length > 16 ? 17 : 20;
+    const textY = hasBar ? 20 : 32;
+
+    if (!hasBar) {
+      // Crisp floating landmark plaque pill for Waystones & Wave Portals
+      ctx.font = `bold ${fontSize}px "Courier New", monospace`;
+      const tw = Math.min(238, Math.ceil(ctx.measureText(text).width) + 20);
+      const px = Math.round((256 - tw) / 2);
+      ctx.fillStyle = 'rgba(9, 14, 26, 0.80)';
+      ctx.fillRect(px, 16, tw, 30);
+      ctx.strokeStyle = barColor;
+      ctx.lineWidth = 2;
+      ctx.strokeRect(px + 1, 17, tw - 2, 28);
+    }
+
+    // Crisp name label (auto-scaled so long titles never clip!)
+    ctx.font = `bold ${fontSize}px "Courier New", monospace`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.lineWidth = 5;
     ctx.strokeStyle = '#090c14';
-    ctx.strokeText(text, 128, 20);
+    ctx.strokeText(text, 128, textY, 244);
     ctx.fillStyle = textColor;
-    ctx.fillText(text, 128, 20);
+    ctx.fillText(text, 128, textY, 244);
 
-    // Crisp horizontal HP bar directly beneath name
-    const barW = 144;
-    const barH = 12;
-    const bx = (256 - barW) / 2;
-    const by = 40;
-    ctx.fillStyle = '#090c14';
-    ctx.fillRect(bx - 2, by - 2, barW + 4, barH + 4);
-    ctx.fillStyle = '#1e293b';
-    ctx.fillRect(bx, by, barW, barH);
-    const ratio = Math.max(0, Math.min(1, hpRatio));
-    ctx.fillStyle = ratio < 0.28 ? '#ef4444' : barColor;
-    ctx.fillRect(bx, by, Math.round(barW * ratio), barH);
-    ctx.fillStyle = 'rgba(255,255,255,0.22)';
-    ctx.fillRect(bx, by, Math.round(barW * ratio), 3);
+    if (hasBar) {
+      // Crisp horizontal HP bar directly beneath name
+      const barW = 144;
+      const barH = 12;
+      const bx = (256 - barW) / 2;
+      const by = 40;
+      ctx.fillStyle = '#090c14';
+      ctx.fillRect(bx - 2, by - 2, barW + 4, barH + 4);
+      ctx.fillStyle = '#1e293b';
+      ctx.fillRect(bx, by, barW, barH);
+      const ratio = Math.max(0, Math.min(1, hpRatio));
+      ctx.fillStyle = ratio < 0.28 ? '#ef4444' : barColor;
+      ctx.fillRect(bx, by, Math.round(barW * ratio), barH);
+      ctx.fillStyle = 'rgba(255,255,255,0.26)';
+      ctx.fillRect(bx, by, Math.round(barW * ratio), 3);
+    }
 
     tex!.needsUpdate = true;
   }

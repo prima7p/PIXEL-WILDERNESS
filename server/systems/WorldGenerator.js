@@ -684,7 +684,7 @@ class WorldGenerator {
     const step = 8; // 1024 / 8 = 128×128 crisp cartographic grid (~16 KB!)
     const size = Math.floor(WORLD_TILES / step);
     const biomes = new Array(size * size);
-    const tileChars = new Array(size * size);
+    const tileIds = new Array(size * size);
 
     for (let y = 0; y < size; y++) {
       for (let x = 0; x < size; x++) {
@@ -692,9 +692,57 @@ class WorldGenerator {
         const ty = y * step + 4;
         const idx = y * size + x;
         biomes[idx] = this.getBiomeAtTile(tx, ty);
-        tileChars[idx] = this.getTileAt(tx, ty).toString(36);
+        tileIds[idx] = this.getTileAt(tx, ty);
       }
     }
+
+    const stampTile = (tx, ty, tileId) => {
+      const ox = Math.floor(tx / step);
+      const oy = Math.floor(ty / step);
+      if (ox >= 0 && oy >= 0 && ox < size && oy < size) {
+        tileIds[oy * size + ox] = tileId;
+      }
+    };
+
+    // Preserve thin strategic features so step=8 sampling NEVER skips the circular Ring Moat River,
+    // 64x64 Central Base cross/perimeter roads, 4 bridge chokepoints, or Continental Mount Roads!
+    const cx = this.centerTile;
+    const cy = this.centerTile;
+    for (let ty = cy - 98; ty <= cy + 98; ty += 2) {
+      for (let tx = cx - 98; tx <= cx + 98; tx += 2) {
+        if (this._isRingMoatRiver(tx, ty)) {
+          stampTile(tx, ty, TILES.WATER);
+        }
+      }
+    }
+
+    // Stamp Central 64x64 Base 4-way cross roads & perimeter ring road
+    for (let d = -this.baseHalfSize; d <= this.baseHalfSize; d += 2) {
+      stampTile(cx + d, cy, TILES.STONE_PATH);
+      stampTile(cx, cy + d, TILES.STONE_PATH);
+      stampTile(cx + d, cy - this.baseHalfSize, TILES.STONE_PATH);
+      stampTile(cx + d, cy + this.baseHalfSize, TILES.STONE_PATH);
+      stampTile(cx - this.baseHalfSize, cy + d, TILES.STONE_PATH);
+      stampTile(cx + this.baseHalfSize, cy + d, TILES.STONE_PATH);
+    }
+
+    // Stamp all 4 narrow Bridge Chokepoints over the Ring River
+    for (const ch of this.chokepoints) {
+      for (let d = -10; d <= 10; d += 2) {
+        if (ch.lane === 'N' || ch.lane === 'S') stampTile(ch.tileX, ch.tileY + d, TILES.STONE_PATH);
+        else stampTile(ch.tileX + d, ch.tileY, TILES.STONE_PATH);
+      }
+    }
+
+    // Stamp EVERY carved Invasion Highway & Continental Mount Road in O(|roadTiles|) (~1ms!)
+    for (const key of this.roadTiles) {
+      const comma = key.indexOf(',');
+      const tx = Number(key.slice(0, comma));
+      const ty = Number(key.slice(comma + 1));
+      stampTile(tx, ty, TILES.STONE_PATH);
+    }
+
+    const tileChars = tileIds.map((t) => t.toString(36));
 
     return {
       size,

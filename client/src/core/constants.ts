@@ -26,6 +26,110 @@ export function toServerY(worldZ: number): number {
   return worldZ * SERVER_TILE_PX;
 }
 
+export interface HeroCostumeDef {
+  id: string;
+  name: string;
+  shortName: string;
+  badge: string;
+  accent: string;
+  sheetUrl: string;
+  gifUrl: string;
+  frames: number;
+  rows: number;
+  worldScale: number;
+  bustCrop: [number, number, number, number]; // [sx, sy, sw, sh] in 96x96 frame 0 for HUD avatar
+}
+
+export const HERO_COSTUMES: readonly HeroCostumeDef[] = [
+  {
+    id: 'zoro',
+    name: 'Santoryu 3-Pedang',
+    shortName: 'Santoryu',
+    badge: '⚔ 3-SWORD',
+    accent: '#e879f9',
+    sheetUrl: '/assets/sprites/hero_zoro_sheet.png?v=3',
+    gifUrl: '/assets/sprites/hero_zoro_idle.gif?v=3',
+    frames: 8,
+    rows: 3,
+    worldScale: 2.35,
+    bustCrop: [28, 22, 42, 42]
+  },
+  {
+    id: 'commando',
+    name: 'Commando Tactical',
+    shortName: 'Commando',
+    badge: '🔫 TACTICAL',
+    accent: '#facc15',
+    sheetUrl: '/assets/sprites/hero_commando_sheet.png?v=3',
+    gifUrl: '/assets/sprites/hero_commando_idle.gif?v=3',
+    frames: 8,
+    rows: 3,
+    worldScale: 2.15,
+    bustCrop: [24, 14, 48, 48]
+  },
+  {
+    id: 'akatsuki',
+    name: 'Jubah Awan Merah',
+    shortName: 'Awan Merah',
+    badge: '☁ SHINOBI',
+    accent: '#ef4444',
+    sheetUrl: '/assets/sprites/hero_akatsuki_sheet.png?v=3',
+    gifUrl: '/assets/sprites/hero_akatsuki_idle.gif?v=3',
+    frames: 8,
+    rows: 3,
+    worldScale: 2.25,
+    bustCrop: [28, 12, 40, 40]
+  },
+  {
+    id: 'naruto',
+    name: 'Ninja Rasengan',
+    shortName: 'Rasengan',
+    badge: '🌀 CHAKRA',
+    accent: '#38bdf8',
+    sheetUrl: '/assets/sprites/hero_naruto_sheet.png?v=3',
+    gifUrl: '/assets/sprites/hero_naruto_idle.gif?v=3',
+    frames: 8,
+    rows: 3,
+    worldScale: 2.25,
+    bustCrop: [24, 18, 48, 48]
+  },
+  {
+    id: 'dark_knight',
+    name: 'Crimson Dark Knight',
+    shortName: 'Dark Knight',
+    badge: '🛡 KNIGHT',
+    accent: '#c084fc',
+    sheetUrl: '/assets/sprites/hero_dark_knight_sheet.png?v=3',
+    gifUrl: '/assets/sprites/hero_dark_knight_idle.gif?v=3',
+    frames: 8,
+    rows: 3,
+    worldScale: 2.35,
+    bustCrop: [24, 14, 48, 48]
+  }
+] as const;
+
+const COSTUME_MAP = new Map<string, HeroCostumeDef>(HERO_COSTUMES.map((c) => [c.id, c]));
+const COSTUME_IMG_CACHE = new Map<string, HTMLImageElement>();
+
+export function getHeroCostume(skinId: string | null | undefined): HeroCostumeDef | null {
+  return skinId ? (COSTUME_MAP.get(skinId) || null) : null;
+}
+
+export function getHeroCostumeSheetImage(skinId: string, onLoad?: () => void): HTMLImageElement | null {
+  const def = getHeroCostume(skinId);
+  if (!def) return null;
+  let img = COSTUME_IMG_CACHE.get(def.id);
+  if (!img) {
+    img = new Image();
+    img.src = def.sheetUrl;
+    COSTUME_IMG_CACHE.set(def.id, img);
+  }
+  if (onLoad && !(img.complete && img.naturalWidth > 0)) {
+    img.addEventListener('load', onLoad, { once: true });
+  }
+  return img;
+}
+
 /** Escape untrusted user/server strings before inserting into HTML templates. */
 export function escapeHtml(raw: unknown): string {
   return String(raw ?? '')
@@ -37,6 +141,11 @@ export function escapeHtml(raw: unknown): string {
 }
 
 export const SKIN_HEX: Record<string, string> = {
+  zoro: '#e879f9',
+  commando: '#facc15',
+  akatsuki: '#ef4444',
+  naruto: '#f97316',
+  dark_knight: '#c084fc',
   emerald: '#48c774',
   crimson: '#e05252',
   cobalt: '#4b8bf5',

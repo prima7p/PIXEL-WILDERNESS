@@ -573,6 +573,46 @@ body.theme-obsidian .hero-preview-canvas { background: radial-gradient(circle at
 .custom-row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
 .skin-picker-wrap { margin-bottom: 8px; }
 .field-label { display: block; font-size: 12px; color: #cbd5e1; margin-bottom: 6px; }
+.costume-picker-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 5px; gap: 6px; }
+.costume-active-tag {
+  font-size: 9.5px; font-weight: 800; color: #fde047;
+  background: rgba(15, 23, 42, 0.85); border: 1px solid #f5c542; padding: 1px 6px; letter-spacing: 0.4px;
+}
+.costume-card-grid {
+  display: grid; grid-template-columns: repeat(3, 1fr); gap: 5px;
+}
+.costume-card {
+  position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center;
+  gap: 2px; padding: 4px 3px 3px; cursor: pointer;
+  background: linear-gradient(180deg, rgba(22, 28, 44, 0.92), rgba(11, 15, 25, 0.96));
+  border: 2px solid #394861; color: #cbd5e1; font-family: var(--pixel-font);
+  transition: transform 0.1s, border-color 0.14s, background 0.14s;
+}
+.costume-card:hover {
+  transform: translateY(-1px); border-color: #93c5fd; color: #ffffff;
+  background: linear-gradient(180deg, rgba(34, 45, 70, 0.95), rgba(14, 20, 34, 0.98));
+}
+.costume-card.selected {
+  border-color: #fde047; color: #fde047;
+  background: linear-gradient(180deg, rgba(48, 36, 18, 0.95), rgba(18, 22, 36, 0.98));
+  box-shadow: 0 0 0 1px #fde047, inset 0 0 12px rgba(250, 204, 21, 0.22);
+}
+.costume-card.selected::after {
+  content: "✓"; position: absolute; top: 2px; right: 3px;
+  font-size: 9px; font-weight: 900; color: #4ade80;
+}
+.costume-thumb {
+  width: 46px; height: 46px; object-fit: contain; image-rendering: pixelated; display: block;
+}
+.costume-classic-dot {
+  width: 34px; height: 34px; margin: 6px 0; border: 2px solid rgba(255, 255, 255, 0.4);
+  display: flex; align-items: center; justify-content: center; font-size: 16px;
+  background: linear-gradient(180deg, #48c774, #1e7c44);
+}
+.costume-name {
+  font-size: 9px; font-weight: 800; line-height: 1.1; text-align: center; white-space: nowrap;
+  overflow: hidden; text-overflow: ellipsis; max-width: 100%;
+}
 .skin-swatch-row { display: flex; gap: 8px; flex-wrap: wrap; }
 .skin-swatch {
   width: 26px; height: 26px; border: 2px solid rgba(255, 255, 255, 0.22); cursor: pointer;
